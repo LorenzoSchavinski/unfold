@@ -295,7 +295,8 @@ public partial class PopupCardWindow : Window
         ExampleText.Text = showExample ? exampleContent!.Trim() : string.Empty;
         ExampleBorder.Visibility = showExample ? Visibility.Visible : Visibility.Collapsed;
 
-        bool showDocs = settings.ShowOfficialDocsLink && PopupSlot.TryGetHttpsUri(def.OfficialDocsUrl, out Uri? docsUri);
+        Uri? docsUri = null;
+        bool showDocs = settings.ShowOfficialDocsLink && PopupSlot.TryGetHttpsUri(def.OfficialDocsUrl, out docsUri);
         if (showDocs && docsUri is not null)
         {
             _officialDocsUrl = docsUri.AbsoluteUri;

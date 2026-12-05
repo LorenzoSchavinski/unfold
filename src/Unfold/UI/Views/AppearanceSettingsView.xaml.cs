@@ -81,7 +81,7 @@ public partial class AppearanceSettingsView : UserControl, IDisposable
         if (!Dispatcher.CheckAccess())
         {
             if (!Dispatcher.HasShutdownStarted)
-                _ = Dispatcher.BeginInvoke(() => { if (!_isDisposed) ApplySettingsToUi(_settingsStore.Current); });
+                Dispatcher.BeginInvoke(() => { if (!_isDisposed) ApplySettingsToUi(_settingsStore.Current); });
             return;
         }
         if (!_isUpdatingSettings) ApplySettingsToUi(_settingsStore.Current);
