@@ -69,13 +69,13 @@ public sealed class TrayIconService : IDisposable
 
         _notifyIcon = new WinForms.NotifyIcon
         {
-            ContextMenuStrip = _contextMenu,
-            Visible = true
+            ContextMenuStrip = _contextMenu
         };
         _notifyIcon.MouseClick += OnNotifyIconMouseClick;
 
         _settingsStore.SettingsChanged += OnSettingsChanged;
         RefreshState();
+        _notifyIcon.Visible = true;
     }
 
     public void RefreshState()
