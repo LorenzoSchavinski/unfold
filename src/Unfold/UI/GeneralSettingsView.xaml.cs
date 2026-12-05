@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Shapes;
+using Unfold.Capture;
 using Unfold.Models;
 using Unfold.Providers;
 using Unfold.Services;
@@ -15,8 +16,15 @@ namespace Unfold.UI;
 
 public partial class GeneralSettingsView : UserControl, IDisposable
 {
+    private const int MinHoverTriggerDelayMs = 80;
+    private const int MaxHoverTriggerDelayMs = 800;
     private const int MinLockSpeedMs = 250;
     private const int MaxLockSpeedMs = 1200;
+
+    private static readonly AiProviderKind[] Providers = [AiProviderKind.Auto, AiProviderKind.ClaudeCli, AiProviderKind.CodexCli];
+    private static readonly SpeedTierKind[] SpeedTiers = [SpeedTierKind.Default, SpeedTierKind.Fast, SpeedTierKind.Priority];
+    private static readonly HoverModifierKey[] HoverModifiers = [HoverModifierKey.Alt, HoverModifierKey.Ctrl, HoverModifierKey.Shift];
+    private static readonly LockMode[] LockModes = [LockMode.HoverHold, LockMode.ClickOrKey, LockMode.Both];
 
     private readonly SettingsStore _settingsStore;
     private readonly UnfoldLookupService _lookupService;
@@ -26,17 +34,29 @@ public partial class GeneralSettingsView : UserControl, IDisposable
     private bool _isUpdatingSettings;
     private bool _isDisposed;
 
+    private sealed record OcrLanguageOption(string Tag, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
     public GeneralSettingsView(SettingsStore settingsStore, UnfoldLookupService lookupService)
     {
         _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
         _lookupService = lookupService ?? throw new ArgumentNullException(nameof(lookupService));
-        _sliderDragCompletedHandler = HoverLockSpeedSlider_DragCompleted;
+        _sliderDragCompletedHandler = Slider_DragCompleted;
 
         _isLoading = true;
         try
         {
             InitializeComponent();
+            ClaudeModelComboBox.ItemsSource = ProviderModelCatalog.ClaudeModels;
+            CodexModelComboBox.ItemsSource = ProviderModelCatalog.CodexModels;
+            EffortComboBox.ItemsSource = ProviderModelCatalog.EffortLevels;
+            OutputLanguageComboBox.ItemsSource = ProviderModelCatalog.OutputLanguages;
+            TranslateLanguageComboBox.ItemsSource = ProviderModelCatalog.TranslateLanguages;
+            PopulateReadingLanguages();
 
+            HoverTriggerDelaySlider.AddHandler(Thumb.DragCompletedEvent, _sliderDragCompletedHandler);
             HoverLockSpeedSlider.AddHandler(Thumb.DragCompletedEvent, _sliderDragCompletedHandler);
             _settingsStore.SettingsChanged += OnSettingsChanged;
 
@@ -51,44 +71,55 @@ public partial class GeneralSettingsView : UserControl, IDisposable
 
     public void OnActivated()
     {
-        if (!_isDisposed)
-        {
-            RefreshProviderAvailability();
-        }
+        if (!_isDisposed) RefreshProviderAvailability();
     }
 
     public void Dispose()
     {
-        if (_isDisposed)
+        if (_isDisposed) return;
+
+        if (!_isLoading)
         {
-            return;
+            CommitModelText(ClaudeModelComboBox);
+            CommitModelText(CodexModelComboBox);
         }
 
         _isDisposed = true;
         _settingsStore.SettingsChanged -= OnSettingsChanged;
+        HoverTriggerDelaySlider.RemoveHandler(Thumb.DragCompletedEvent, _sliderDragCompletedHandler);
         HoverLockSpeedSlider.RemoveHandler(Thumb.DragCompletedEvent, _sliderDragCompletedHandler);
+    }
+
+    private void PopulateReadingLanguages()
+    {
+        IReadOnlyList<(string Tag, string DisplayName)> installed = WinRtOcrCapture.GetInstalledLanguages();
+        var options = new List<OcrLanguageOption>(installed.Count + 1) { new("Auto", "Auto (Windows default)") };
+        foreach ((string tag, string displayName) in installed)
+        {
+            options.Add(new OcrLanguageOption(tag, string.IsNullOrWhiteSpace(displayName) ? tag : $"{displayName} ({tag})"));
+        }
+
+        ReadingLanguageComboBox.ItemsSource = options;
+        if (installed.Count == 0)
+        {
+            OcrLanguagesHintText.Text = "No Windows OCR languages detected. Add a language in Windows Settings -> Language.";
+            return;
+        }
+
+        string tags = string.Join(", ", installed.Select(static l => l.Tag));
+        bool hasPt = installed.Any(static l => l.Tag.StartsWith("pt", StringComparison.OrdinalIgnoreCase));
+        OcrLanguagesHintText.Text = hasPt
+            ? $"Windows OCR installed: {tags}."
+            : $"Windows OCR installed: {tags}. Add Portuguese in Windows Settings -> Language for Portuguese screen reading.";
     }
 
     private void OnSettingsChanged(AppSettings _)
     {
-        if (_isDisposed)
-        {
-            return;
-        }
-
+        if (_isDisposed) return;
         if (!Dispatcher.CheckAccess())
         {
             if (!Dispatcher.HasShutdownStarted)
-            {
-                _ = Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    if (!_isDisposed)
-                    {
-                        ApplySettingsToUi(_settingsStore.Current);
-                    }
-                }));
-            }
-
+                Dispatcher.BeginInvoke(new Action(() => { if (!_isDisposed) ApplySettingsToUi(_settingsStore.Current); }));
             return;
         }
 
@@ -102,37 +133,39 @@ public partial class GeneralSettingsView : UserControl, IDisposable
         ApplySettingsToUi(current);
     }
 
-    private void ApplySettingsToUi(AppSettings settings)
+    private void ApplySettingsToUi(AppSettings s)
     {
         _isLoading = true;
         try
         {
-            LearningModeCheckBox.IsChecked = settings.LearningModeEnabled;
-            ProviderComboBox.SelectedIndex = ProviderToIndex(settings.Provider);
+            LearningModeCheckBox.IsChecked = s.LearningModeEnabled;
+            ProviderComboBox.SelectedIndex = IndexOf(Providers, s.Provider);
+            SetEditableComboText(ClaudeModelComboBox, s.ClaudeModel);
+            SetEditableComboText(CodexModelComboBox, s.CodexModel);
+            SelectStringItem(EffortComboBox, s.EffortLevel);
+            SpeedModeComboBox.SelectedIndex = IndexOf(SpeedTiers, s.SpeedTier);
 
-            if (!string.Equals(ClaudeModelTextBox.Text, settings.ClaudeModel, StringComparison.Ordinal))
-            {
-                ClaudeModelTextBox.Text = settings.ClaudeModel;
-            }
+            SelectReadingLanguage(s.ReadingLanguage);
+            SelectStringItem(OutputLanguageComboBox, s.OutputLanguage);
+            SelectStringItem(TranslateLanguageComboBox, s.TranslateLanguage);
+            ShowTranslateToggleCheckBox.IsChecked = s.ShowTranslateToggle;
 
-            if (!string.Equals(CodexModelTextBox.Text, settings.CodexModel, StringComparison.Ordinal))
-            {
-                CodexModelTextBox.Text = settings.CodexModel;
-            }
+            HoverModifierComboBox.SelectedIndex = IndexOf(HoverModifiers, s.HoverModifier);
+            int triggerDelay = ClampMs(s.HoverTriggerDelayMs, MinHoverTriggerDelayMs, MaxHoverTriggerDelayMs);
+            HoverTriggerDelaySlider.Value = triggerDelay;
+            HoverTriggerDelayValueText.Text = $"{triggerDelay} ms";
 
-            HoverModifierComboBox.SelectedIndex = HoverModifierToIndex(settings.HoverModifier);
-            LockModeComboBox.SelectedIndex = LockModeToIndex(settings.PopupLockMode);
+            LockModeComboBox.SelectedIndex = IndexOf(LockModes, s.PopupLockMode, fallback: 2);
+            int lockDelay = ClampMs(s.HoverLockDelayMs, MinLockSpeedMs, MaxLockSpeedMs);
+            HoverLockSpeedSlider.Value = lockDelay;
+            HoverLockSpeedValueText.Text = $"{lockDelay} ms";
 
-            int clampedLockDelay = ClampLockDelayMs(settings.HoverLockDelayMs);
-            HoverLockSpeedSlider.Value = clampedLockDelay;
-            HoverLockSpeedValueText.Text = $"{clampedLockDelay} ms";
-
-            PreloadNestedTermsCheckBox.IsChecked = settings.PreloadNestedTerms;
-            ShowQuickExampleCheckBox.IsChecked = settings.ShowQuickExample;
-            ShowAskDeeperButtonCheckBox.IsChecked = settings.ShowAskDeeperButton;
-            ShowOfficialDocsLinkCheckBox.IsChecked = settings.ShowOfficialDocsLink;
-
-            UpdateShortcutsHint(settings);
+            PreloadNestedTermsCheckBox.IsChecked = s.PreloadNestedTerms;
+            DebugModeCheckBox.IsChecked = s.DebugModeEnabled;
+            ShowQuickExampleCheckBox.IsChecked = s.ShowQuickExample;
+            ShowAskDeeperButtonCheckBox.IsChecked = s.ShowAskDeeperButton;
+            ShowOfficialDocsLinkCheckBox.IsChecked = s.ShowOfficialDocsLink;
+            UpdateShortcutsHint(s);
         }
         finally
         {
@@ -140,63 +173,38 @@ public partial class GeneralSettingsView : UserControl, IDisposable
         }
     }
 
-    private void UpdateShortcutsHint(AppSettings settings)
+    private void UpdateShortcutsHint(AppSettings s)
     {
-        string selectionShortcut = string.IsNullOrWhiteSpace(settings.SelectionShortcutDisplay)
-            ? "Ctrl+Shift+U"
-            : settings.SelectionShortcutDisplay.Trim();
-
-        string toggleShortcut = string.IsNullOrWhiteSpace(settings.LearningToggleShortcutDisplay)
-            ? "Ctrl+Shift+L"
-            : settings.LearningToggleShortcutDisplay.Trim();
-
-        ShortcutsHintText.Text =
-            $"Hold {FormatHoverModifier(settings.HoverModifier)} + hover \u00B7 {selectionShortcut} (selection) \u00B7 {toggleShortcut} (toggle learning mode)";
+        string sel = string.IsNullOrWhiteSpace(s.SelectionShortcutDisplay) ? "Ctrl+Shift+U" : s.SelectionShortcutDisplay.Trim();
+        string tog = string.IsNullOrWhiteSpace(s.LearningToggleShortcutDisplay) ? "Ctrl+Shift+L" : s.LearningToggleShortcutDisplay.Trim();
+        ShortcutsHintText.Text = $"Hold {s.HoverModifier} + hover \u00B7 {sel} (selection) \u00B7 {tog} (toggle learning mode)";
     }
 
     private void RefreshProviderAvailability()
     {
-        IReadOnlyList<ProviderAvailability> availabilities = _lookupService.GetProviderAvailabilities();
-
-        ProviderAvailability? claude = availabilities.FirstOrDefault(
-            static item => item.Kind == AiProviderKind.ClaudeCli);
-        ProviderAvailability? codex = availabilities.FirstOrDefault(
-            static item => item.Kind == AiProviderKind.CodexCli);
-
-        ApplyAvailabilityIndicator(ClaudeStatusPanel, ClaudeStatusDot, ClaudeStatusText, claude, "Claude");
-        ApplyAvailabilityIndicator(CodexStatusPanel, CodexStatusDot, CodexStatusText, codex, "Codex");
+        IReadOnlyList<ProviderAvailability> list = _lookupService.GetProviderAvailabilities();
+        ApplyAvailabilityIndicator(ClaudeStatusPanel, ClaudeStatusDot, ClaudeStatusText, list.FirstOrDefault(static i => i.Kind == AiProviderKind.ClaudeCli), "Claude");
+        ApplyAvailabilityIndicator(CodexStatusPanel, CodexStatusDot, CodexStatusText, list.FirstOrDefault(static i => i.Kind == AiProviderKind.CodexCli), "Codex");
     }
 
-    private static void ApplyAvailabilityIndicator(
-        FrameworkElement container,
-        Ellipse dot,
-        TextBlock label,
-        ProviderAvailability? availability,
-        string fallbackName)
+    private static void ApplyAvailabilityIndicator(FrameworkElement box, Ellipse dot, TextBlock label, ProviderAvailability? info, string fallback)
     {
-        if (availability is null)
+        if (info is null)
         {
             dot.SetResourceReference(Shape.FillProperty, "TextMutedBrush");
-            label.Text = $"{fallbackName}: Unavailable";
-            container.ToolTip = null;
+            label.Text = $"{fallback}: Unavailable";
+            box.ToolTip = null;
             return;
         }
 
-        dot.SetResourceReference(
-            Shape.FillProperty,
-            availability.IsAvailable ? "AccentMintBrush" : "TextMutedBrush");
-        label.Text = availability.IsAvailable
-            ? $"{availability.DisplayName}: Detected"
-            : $"{availability.DisplayName}: Not detected";
-        container.ToolTip = availability.StatusDetail;
+        dot.SetResourceReference(Shape.FillProperty, info.IsAvailable ? "AccentMintBrush" : "TextMutedBrush");
+        label.Text = info.IsAvailable ? $"{info.DisplayName}: Detected" : $"{info.DisplayName}: Not detected";
+        box.ToolTip = info.StatusDetail;
     }
 
     private void UpdateSettings(Func<AppSettings, AppSettings> updater)
     {
-        if (_isLoading || _isDisposed)
-        {
-            return;
-        }
+        if (_isLoading || _isDisposed) return;
 
         _isUpdatingSettings = true;
         try
@@ -209,174 +217,183 @@ public partial class GeneralSettingsView : UserControl, IDisposable
         }
     }
 
-    private void CommitHoverLockSpeed()
+    private void EnumComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_isLoading || _isDisposed)
+        if (_isLoading || sender is not ComboBox cb || cb.SelectedIndex < 0) return;
+
+        int i = cb.SelectedIndex;
+        if (ReferenceEquals(cb, ProviderComboBox) && i < Providers.Length)
+            UpdateSettings(s => s with { Provider = Providers[i] });
+        else if (ReferenceEquals(cb, SpeedModeComboBox) && i < SpeedTiers.Length)
+            UpdateSettings(s => s with { SpeedTier = SpeedTiers[i] });
+        else if (ReferenceEquals(cb, HoverModifierComboBox) && i < HoverModifiers.Length)
+            UpdateSettings(s => s with { HoverModifier = HoverModifiers[i] });
+        else if (ReferenceEquals(cb, LockModeComboBox) && i < LockModes.Length)
+            UpdateSettings(s => s with { PopupLockMode = LockModes[i] });
+    }
+
+    private void StringComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoading || sender is not ComboBox cb || cb.SelectedItem is not string val) return;
+
+        if (ReferenceEquals(cb, EffortComboBox))
+            UpdateSettings(s => s with { EffortLevel = val });
+        else if (ReferenceEquals(cb, OutputLanguageComboBox))
+            UpdateSettings(s => s with { OutputLanguage = val });
+        else if (ReferenceEquals(cb, TranslateLanguageComboBox))
+            UpdateSettings(s => s with { TranslateLanguage = val });
+    }
+
+    private void ReadingLanguageComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_isLoading && ReadingLanguageComboBox.SelectedItem is OcrLanguageOption opt)
+            UpdateSettings(s => s with { ReadingLanguage = opt.Tag });
+    }
+
+    private void ModelComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_isLoading && !_isDisposed && sender is ComboBox cb && e.AddedItems.Count > 0 && e.AddedItems[0] is string selected)
+            SaveModel(cb, selected);
+    }
+
+    private void ModelComboBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is ComboBox cb) CommitModelText(cb);
+    }
+
+    private void ModelComboBox_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && sender is ComboBox cb && !cb.IsDropDownOpen)
         {
+            CommitModelText(cb);
+            e.Handled = true;
+        }
+    }
+
+    private void CommitModelText(ComboBox cb)
+    {
+        if (_isLoading || _isDisposed) return;
+
+        string candidate = cb.Text.Trim();
+        if (string.IsNullOrEmpty(candidate))
+        {
+            bool isClaude = ReferenceEquals(cb, ClaudeModelComboBox);
+            SetEditableComboText(cb, isClaude ? _settingsStore.Current.ClaudeModel : _settingsStore.Current.CodexModel);
             return;
         }
 
-        int delayMs = ClampLockDelayMs(HoverLockSpeedSlider.Value);
-        if (delayMs == _settingsStore.Current.HoverLockDelayMs)
+        SaveModel(cb, candidate);
+    }
+
+    private void SaveModel(ComboBox cb, string model)
+    {
+        string trimmed = model.Trim();
+        if (string.IsNullOrEmpty(trimmed)) return;
+
+        if (ReferenceEquals(cb, ClaudeModelComboBox))
         {
-            return;
+            if (!string.Equals(_settingsStore.Current.ClaudeModel, trimmed, StringComparison.Ordinal))
+                UpdateSettings(s => s with { ClaudeModel = trimmed });
         }
-
-        UpdateSettings(current => current with { HoverLockDelayMs = delayMs });
-    }
-
-    private void LearningModeCheckBox_Changed(object sender, RoutedEventArgs e)
-    {
-        bool enabled = LearningModeCheckBox.IsChecked == true;
-        UpdateSettings(current => current with { LearningModeEnabled = enabled });
-    }
-
-    private void ProviderComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_isLoading || ProviderComboBox.SelectedIndex < 0)
+        else if (!string.Equals(_settingsStore.Current.CodexModel, trimmed, StringComparison.Ordinal))
         {
-            return;
+            UpdateSettings(s => s with { CodexModel = trimmed });
         }
-
-        AiProviderKind provider = IndexToProvider(ProviderComboBox.SelectedIndex);
-        UpdateSettings(current => current with { Provider = provider });
     }
 
-    private void ClaudeModelTextBox_TextChanged(object sender, TextChangedEventArgs e)
+    private void HoverTriggerDelaySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        string model = ClaudeModelTextBox.Text.Trim();
-        UpdateSettings(current => current with { ClaudeModel = model });
-    }
-
-    private void CodexModelTextBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        string model = CodexModelTextBox.Text.Trim();
-        UpdateSettings(current => current with { CodexModel = model });
-    }
-
-    private void HoverModifierComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_isLoading || HoverModifierComboBox.SelectedIndex < 0)
-        {
-            return;
-        }
-
-        HoverModifierKey modifier = IndexToHoverModifier(HoverModifierComboBox.SelectedIndex);
-        UpdateSettings(current => current with { HoverModifier = modifier });
-    }
-
-    private void LockModeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_isLoading || LockModeComboBox.SelectedIndex < 0)
-        {
-            return;
-        }
-
-        LockMode lockMode = IndexToLockMode(LockModeComboBox.SelectedIndex);
-        UpdateSettings(current => current with { PopupLockMode = lockMode });
+        if (HoverTriggerDelayValueText is not null)
+            HoverTriggerDelayValueText.Text = $"{ClampMs(e.NewValue, MinHoverTriggerDelayMs, MaxHoverTriggerDelayMs)} ms";
     }
 
     private void HoverLockSpeedSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        int delayMs = ClampLockDelayMs(e.NewValue);
         if (HoverLockSpeedValueText is not null)
+            HoverLockSpeedValueText.Text = $"{ClampMs(e.NewValue, MinLockSpeedMs, MaxLockSpeedMs)} ms";
+    }
+
+    private void Slider_DragCompleted(object sender, DragCompletedEventArgs e) => CommitSlider(sender);
+    private void Slider_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e) => CommitSlider(sender);
+    private void Slider_PreviewKeyUp(object sender, KeyEventArgs e) => CommitSlider(sender);
+
+    private void CommitSlider(object sender)
+    {
+        if (_isLoading || _isDisposed) return;
+
+        if (ReferenceEquals(sender, HoverTriggerDelaySlider))
         {
-            HoverLockSpeedValueText.Text = $"{delayMs} ms";
+            int ms = ClampMs(HoverTriggerDelaySlider.Value, MinHoverTriggerDelayMs, MaxHoverTriggerDelayMs);
+            if (ms != _settingsStore.Current.HoverTriggerDelayMs) UpdateSettings(s => s with { HoverTriggerDelayMs = ms });
+        }
+        else if (ReferenceEquals(sender, HoverLockSpeedSlider))
+        {
+            int ms = ClampMs(HoverLockSpeedSlider.Value, MinLockSpeedMs, MaxLockSpeedMs);
+            if (ms != _settingsStore.Current.HoverLockDelayMs) UpdateSettings(s => s with { HoverLockDelayMs = ms });
         }
     }
 
-    private void HoverLockSpeedSlider_DragCompleted(object sender, DragCompletedEventArgs e)
+    private void ToggleCheckBox_Changed(object sender, RoutedEventArgs e)
     {
-        CommitHoverLockSpeed();
+        if (sender is not CheckBox cb) return;
+
+        bool on = cb.IsChecked == true;
+        if (ReferenceEquals(cb, LearningModeCheckBox)) UpdateSettings(s => s with { LearningModeEnabled = on });
+        else if (ReferenceEquals(cb, ShowTranslateToggleCheckBox)) UpdateSettings(s => s with { ShowTranslateToggle = on });
+        else if (ReferenceEquals(cb, PreloadNestedTermsCheckBox)) UpdateSettings(s => s with { PreloadNestedTerms = on });
+        else if (ReferenceEquals(cb, DebugModeCheckBox)) UpdateSettings(s => s with { DebugModeEnabled = on });
+        else if (ReferenceEquals(cb, ShowQuickExampleCheckBox)) UpdateSettings(s => s with { ShowQuickExample = on });
+        else if (ReferenceEquals(cb, ShowAskDeeperButtonCheckBox)) UpdateSettings(s => s with { ShowAskDeeperButton = on });
+        else if (ReferenceEquals(cb, ShowOfficialDocsLinkCheckBox)) UpdateSettings(s => s with { ShowOfficialDocsLink = on });
     }
 
-    private void HoverLockSpeedSlider_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    private static void SetEditableComboText(ComboBox cb, string value)
     {
-        CommitHoverLockSpeed();
+        string? match = cb.Items.OfType<string>().FirstOrDefault(item => string.Equals(item, value, StringComparison.Ordinal));
+        if (match is not null)
+        {
+            if (!Equals(cb.SelectedItem, match)) cb.SelectedItem = match;
+            if (!string.Equals(cb.Text, match, StringComparison.Ordinal)) cb.Text = match;
+            return;
+        }
+
+        if (cb.SelectedIndex != -1) cb.SelectedIndex = -1;
+        if (!string.Equals(cb.Text, value, StringComparison.Ordinal)) cb.Text = value;
     }
 
-    private void HoverLockSpeedSlider_PreviewKeyUp(object sender, KeyEventArgs e)
+    private static void SelectStringItem(ComboBox cb, string value)
     {
-        CommitHoverLockSpeed();
+        foreach (object? item in cb.Items)
+        {
+            if (item is string text && string.Equals(text, value, StringComparison.OrdinalIgnoreCase))
+            {
+                cb.SelectedItem = text;
+                return;
+            }
+        }
+
+        if (cb.Items.Count > 0) cb.SelectedIndex = 0;
     }
 
-    private void PreloadNestedTermsCheckBox_Changed(object sender, RoutedEventArgs e)
+    private void SelectReadingLanguage(string languageTag)
     {
-        bool enabled = PreloadNestedTermsCheckBox.IsChecked == true;
-        UpdateSettings(current => current with { PreloadNestedTerms = enabled });
+        foreach (object? item in ReadingLanguageComboBox.Items)
+        {
+            if (item is OcrLanguageOption opt && string.Equals(opt.Tag, languageTag, StringComparison.OrdinalIgnoreCase))
+            {
+                ReadingLanguageComboBox.SelectedItem = opt;
+                return;
+            }
+        }
+
+        if (ReadingLanguageComboBox.Items.Count > 0) ReadingLanguageComboBox.SelectedIndex = 0;
     }
 
-    private void ShowQuickExampleCheckBox_Changed(object sender, RoutedEventArgs e)
+    private static int ClampMs(double value, int min, int max) => Math.Clamp((int)Math.Round(value), min, max);
+
+    private static int IndexOf<T>(T[] items, T value, int fallback = 0) where T : struct, Enum
     {
-        bool enabled = ShowQuickExampleCheckBox.IsChecked == true;
-        UpdateSettings(current => current with { ShowQuickExample = enabled });
+        int index = Array.IndexOf(items, value);
+        return index >= 0 ? index : fallback;
     }
-
-    private void ShowAskDeeperButtonCheckBox_Changed(object sender, RoutedEventArgs e)
-    {
-        bool enabled = ShowAskDeeperButtonCheckBox.IsChecked == true;
-        UpdateSettings(current => current with { ShowAskDeeperButton = enabled });
-    }
-
-    private void ShowOfficialDocsLinkCheckBox_Changed(object sender, RoutedEventArgs e)
-    {
-        bool enabled = ShowOfficialDocsLinkCheckBox.IsChecked == true;
-        UpdateSettings(current => current with { ShowOfficialDocsLink = enabled });
-    }
-
-    private static int ClampLockDelayMs(double value) =>
-        Math.Clamp((int)Math.Round(value), MinLockSpeedMs, MaxLockSpeedMs);
-
-    private static int ProviderToIndex(AiProviderKind provider) => provider switch
-    {
-        AiProviderKind.Auto => 0,
-        AiProviderKind.ClaudeCli => 1,
-        AiProviderKind.CodexCli => 2,
-        _ => 0,
-    };
-
-    private static AiProviderKind IndexToProvider(int index) => index switch
-    {
-        1 => AiProviderKind.ClaudeCli,
-        2 => AiProviderKind.CodexCli,
-        _ => AiProviderKind.Auto,
-    };
-
-    private static int HoverModifierToIndex(HoverModifierKey modifier) => modifier switch
-    {
-        HoverModifierKey.Alt => 0,
-        HoverModifierKey.Ctrl => 1,
-        HoverModifierKey.Shift => 2,
-        _ => 0,
-    };
-
-    private static HoverModifierKey IndexToHoverModifier(int index) => index switch
-    {
-        1 => HoverModifierKey.Ctrl,
-        2 => HoverModifierKey.Shift,
-        _ => HoverModifierKey.Alt,
-    };
-
-    private static int LockModeToIndex(LockMode lockMode) => lockMode switch
-    {
-        LockMode.HoverHold => 0,
-        LockMode.ClickOrKey => 1,
-        LockMode.Both => 2,
-        _ => 2,
-    };
-
-    private static LockMode IndexToLockMode(int index) => index switch
-    {
-        0 => LockMode.HoverHold,
-        1 => LockMode.ClickOrKey,
-        _ => LockMode.Both,
-    };
-
-    private static string FormatHoverModifier(HoverModifierKey modifier) => modifier switch
-    {
-        HoverModifierKey.Alt => "Alt",
-        HoverModifierKey.Ctrl => "Ctrl",
-        HoverModifierKey.Shift => "Shift",
-        _ => "Alt",
-    };
 }

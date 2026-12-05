@@ -10,5 +10,7 @@ public sealed record CaptureContext(
     string SourceAppTitle,
     ScreenPoint AnchorPoint,
     CaptureTriggerKind TriggerKind,
-    string? TopicHint = null
+    string? TopicHint = null,
+    string CaptureSource = "Unknown",
+    long CaptureMs = 0
 );

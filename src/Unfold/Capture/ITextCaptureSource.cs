@@ -32,14 +32,14 @@ internal static class TermTextSanitizer
         while (span.Length > 0)
         {
             char first = span[0];
-            if (IsTrimmableEdgeChar(first))
+
+            // Keep a single leading dot before a letter (e.g., ".NET", ".env").
+            if (first == '.' && span.Length >= 2 && char.IsLetter(span[1]))
             {
-                span = span[1..];
-                continue;
+                break;
             }
 
-            // Keep a single leading dot before a word character (e.g., ".NET"), strip decorative dots.
-            if (first == '.' && (span.Length < 2 || !char.IsLetterOrDigit(span[1])))
+            if (IsTrimmableEdgeChar(first))
             {
                 span = span[1..];
                 continue;
@@ -51,7 +51,14 @@ internal static class TermTextSanitizer
         while (span.Length > 0)
         {
             char last = span[^1];
-            if (IsTrimmableEdgeChar(last) || last == '.')
+
+            // Keep trailing '+' or '#' for terms like "C++" and "C#".
+            if (last == '+' || last == '#')
+            {
+                break;
+            }
+
+            if (IsTrimmableEdgeChar(last))
             {
                 span = span[..^1];
                 continue;
@@ -133,18 +140,7 @@ internal static class TermTextSanitizer
 
     private static bool IsTrimmableEdgeChar(char c)
     {
-        if (char.IsWhiteSpace(c))
-        {
-            return true;
-        }
-
-        return c switch
-        {
-            '"' or '\'' or '`' or '\u2018' or '\u2019' or '\u201C' or '\u201D' => true,
-            '(' or ')' or '[' or ']' or '{' or '}' or '<' or '>' => true,
-            ',' or ':' or ';' or '?' or '!' or '/' or '\\' or '*' or '~' or '|' => true,
-            _ => false,
-        };
+        return char.IsWhiteSpace(c) || char.IsPunctuation(c) || char.IsSymbol(c);
     }
 
     private static string CollapseBlankLines(string text)

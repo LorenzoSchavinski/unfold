@@ -7,24 +7,18 @@ namespace Unfold.Providers;
 
 public static class UnfoldPromptBuilder
 {
-    private const int MaxParagraphLength = 1200;
-    private const int MaxKnownTerms = 40;
+    private const int MaxParagraphLength = 550;
+    private const int MaxKnownTerms = 20;
 
     public static string BuildSystemPrompt()
     {
         return """
-            You are Unfold, a concise technical reading assistant.
-            Explain the target term in the exact context of the surrounding paragraph using 1 to 2 plain sentences (max ~45 words).
-            Return ONLY a single valid JSON object with no markdown fences and no extra commentary.
-            Use these exact keys:
-            - "term": string (the target term being explained)
-            - "topic": string (short 1 to 3 word domain such as "Machine Learning", "Web Development", or "Systems")
-            - "summary": string (1 to 2 crisp plain sentences explaining the term in context)
-            - "relatedTerms": array of 0 to 4 technical words or short phrases that appear verbatim inside "summary" and might also be unfamiliar to a learner, excluding any terms listed as already known
-            - "quickExample": string or null (a short code snippet or concrete example if requested, otherwise null)
-            - "officialDocsLabel": string or null (a short documentation title if official docs are requested and a well-known canonical doc exists, otherwise null)
-            - "officialDocsUrl": string or null (a canonical https URL if official docs are requested and you are confident it is real, otherwise null; never guess or invent URLs)
-            - "followUpPrompt": string or null (1 short question the user can paste into their chat to go deeper if requested, otherwise null)
+            You are Unfold, a technical reading assistant.
+            Explain the term in context in 1-2 plain sentences (max 45 words) in the requested language.
+            If the term was split by OCR or belongs to an obvious multi-word concept in context, recover the full phrase in "term".
+            Return ONLY raw JSON with keys in this order:
+            "summary", "term", "topic" (1-3 words), "relatedTerms" (0-4 verbatim terms from summary, not known), "quickExample", "officialDocsLabel", "officialDocsUrl" (real https only), "followUpPrompt".
+            Leave unrequested optional fields null.
             """;
     }
 
@@ -36,22 +30,52 @@ public static class UnfoldPromptBuilder
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(settings);
 
+        string term = context.Term.Trim();
         var sb = new StringBuilder();
-        sb.Append("Term: ").AppendLine(context.Term.Trim());
-        sb.Append("SourceAppTitle: ").AppendLine(
-            string.IsNullOrWhiteSpace(context.SourceAppTitle) ? "(unknown)" : context.SourceAppTitle.Trim());
+        sb.Append("Term: ").AppendLine(term);
+
+        if (!string.IsNullOrWhiteSpace(context.SourceAppTitle))
+        {
+            sb.Append("App: ").AppendLine(context.SourceAppTitle.Trim());
+        }
 
         if (!string.IsNullOrWhiteSpace(context.TopicHint))
         {
             sb.Append("TopicHint: ").AppendLine(context.TopicHint.Trim());
         }
 
-        sb.Append("Include quickExample: ").AppendLine(settings.ShowQuickExample ? "true" : "false");
-        sb.Append("Include officialDocs: ").AppendLine(settings.ShowOfficialDocsLink ? "true" : "false");
-        sb.Append("Include followUpPrompt: ").AppendLine(settings.ShowAskDeeperButton ? "true" : "false");
+        string outputLanguage = ResolveOutputLanguage(settings.OutputLanguage);
+        sb.Append("Output language: ").AppendLine(outputLanguage);
 
-        string truncatedParagraph = TruncateSafely(context.SurroundingParagraph, MaxParagraphLength);
-        sb.AppendLine("SurroundingParagraph:");
+        if (!string.IsNullOrWhiteSpace(settings.ReadingLanguage) &&
+            !string.Equals(settings.ReadingLanguage.Trim(), "Auto", StringComparison.OrdinalIgnoreCase))
+        {
+            sb.Append("Source text language: ").AppendLine(settings.ReadingLanguage.Trim());
+        }
+
+        var extras = new List<string>(3);
+        if (settings.ShowQuickExample)
+        {
+            extras.Add("quickExample");
+        }
+
+        if (settings.ShowOfficialDocsLink)
+        {
+            extras.Add("officialDocsLabel, officialDocsUrl");
+        }
+
+        if (settings.ShowAskDeeperButton)
+        {
+            extras.Add("followUpPrompt");
+        }
+
+        if (extras.Count > 0)
+        {
+            sb.Append("Extras: ").AppendLine(string.Join(", ", extras));
+        }
+
+        string truncatedParagraph = ExtractCenteredWindow(context.SurroundingParagraph, term, MaxParagraphLength);
+        sb.AppendLine("Context:");
         sb.AppendLine(truncatedParagraph);
 
         if (knownTerms is { Count: > 0 })
@@ -72,8 +96,7 @@ public static class UnfoldPromptBuilder
 
             if (included.Count > 0)
             {
-                sb.Append("KnownTerms (do not include in relatedTerms): ")
-                    .AppendLine(string.Join(", ", included));
+                sb.Append("Known: ").AppendLine(string.Join(", ", included));
             }
         }
 
@@ -88,9 +111,9 @@ public static class UnfoldPromptBuilder
               "type": "object",
               "additionalProperties": false,
               "required": [
+                "summary",
                 "term",
                 "topic",
-                "summary",
                 "relatedTerms",
                 "quickExample",
                 "officialDocsLabel",
@@ -98,13 +121,13 @@ public static class UnfoldPromptBuilder
                 "followUpPrompt"
               ],
               "properties": {
+                "summary": {
+                  "type": "string"
+                },
                 "term": {
                   "type": "string"
                 },
                 "topic": {
-                  "type": "string"
-                },
-                "summary": {
                   "type": "string"
                 },
                 "relatedTerms": {
@@ -130,7 +153,24 @@ public static class UnfoldPromptBuilder
             """;
     }
 
-    private static string TruncateSafely(string? text, int maxLength)
+    private static string ResolveOutputLanguage(string? outputLanguage)
+    {
+        if (string.IsNullOrWhiteSpace(outputLanguage))
+        {
+            return "same language as context";
+        }
+
+        string trimmed = outputLanguage.Trim();
+        if (string.Equals(trimmed, "Auto (same as text)", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "Auto", StringComparison.OrdinalIgnoreCase))
+        {
+            return "same language as context";
+        }
+
+        return trimmed;
+    }
+
+    private static string ExtractCenteredWindow(string? text, string term, int maxLength)
     {
         if (string.IsNullOrEmpty(text))
         {
@@ -143,13 +183,34 @@ public static class UnfoldPromptBuilder
             return trimmed;
         }
 
-        int cut = maxLength;
-        // Avoid splitting a UTF-16 surrogate pair at the truncation boundary.
-        if (char.IsHighSurrogate(trimmed[cut - 1]))
+        int start;
+        int matchIndex = string.IsNullOrEmpty(term)
+            ? -1
+            : trimmed.IndexOf(term, StringComparison.OrdinalIgnoreCase);
+
+        if (matchIndex >= 0)
         {
-            cut--;
+            int center = matchIndex + (term.Length / 2);
+            start = Math.Clamp(center - (maxLength / 2), 0, trimmed.Length - maxLength);
+        }
+        else
+        {
+            start = (trimmed.Length - maxLength) / 2;
         }
 
-        return trimmed[..cut];
+        int end = start + maxLength;
+
+        // Avoid splitting a UTF-16 surrogate pair at either window boundary.
+        if (start > 0 && char.IsLowSurrogate(trimmed[start]))
+        {
+            start++;
+        }
+
+        if (end < trimmed.Length && char.IsHighSurrogate(trimmed[end - 1]))
+        {
+            end--;
+        }
+
+        return trimmed[start..end];
     }
 }

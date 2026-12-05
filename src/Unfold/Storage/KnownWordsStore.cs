@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using Unfold.Models;
 
 namespace Unfold.Storage;
@@ -57,7 +58,7 @@ public sealed class KnownWordsStore
     public static string NormalizeTerm(string term)
     {
         string collapsed = CollapseWhitespace(term);
-        return collapsed.Length == 0 ? string.Empty : collapsed.ToLowerInvariant();
+        return collapsed.Length == 0 ? string.Empty : collapsed.Normalize(NormalizationForm.FormC).ToLowerInvariant();
     }
 
     public bool IsKnown(string term)
@@ -90,7 +91,7 @@ public sealed class KnownWordsStore
             return;
         }
 
-        string normalized = displayTerm.ToLowerInvariant();
+        string normalized = NormalizeTerm(term);
         string cleanTopic = CollapseWhitespace(topic);
 
         lock (_gate)

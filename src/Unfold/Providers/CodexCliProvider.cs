@@ -57,29 +57,33 @@ public sealed class CodexCliProvider : IUnfoldProvider
         return Task.CompletedTask;
     }
 
-    public async Task<UnfoldDefinition> ExplainAsync(
+    public async Task<ProviderExecutionResult> ExplainAsync(
         CaptureContext context,
         AppSettings settings,
         IReadOnlyCollection<string> knownTerms,
+        Action<string>? onPartialSummary,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(settings);
         ThrowIfDisposed();
 
+        var sw = Stopwatch.StartNew();
         string model = NormalizeModel(settings.CodexModel);
+        string effort = NormalizeEffort(settings.EffortLevel);
+        SpeedTierKind speedTier = settings.SpeedTier;
+
         string executablePath = ResolveExecutable()
             ?? throw new InvalidOperationException(@"Codex CLI not found on PATH or in %APPDATA%\npm.");
 
         string schemaPath = EnsureSchemaFile();
         string outputFile = Path.Combine(Path.GetTempPath(), $"unfold-codex-out-{Guid.NewGuid():N}.json");
 
-        string combinedPrompt = string.Concat(
-            UnfoldPromptBuilder.BuildSystemPrompt(),
-            "\n\n",
-            UnfoldPromptBuilder.BuildUserPrompt(context, settings, knownTerms));
+        string systemPrompt = UnfoldPromptBuilder.BuildSystemPrompt();
+        string userPrompt = UnfoldPromptBuilder.BuildUserPrompt(context, settings, knownTerms);
+        string combinedPrompt = string.Concat(systemPrompt, "\n\n", userPrompt);
 
-        ProcessStartInfo startInfo = BuildStartInfo(executablePath, schemaPath, outputFile, model);
+        ProcessStartInfo startInfo = BuildStartInfo(executablePath, schemaPath, outputFile, model, effort, speedTier);
 
         using var process = new Process { StartInfo = startInfo };
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -127,7 +131,18 @@ public sealed class CodexCliProvider : IUnfoldProvider
             }
 
             string raw = await File.ReadAllTextAsync(outputFile, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
-            return UnfoldResponseParser.Parse(raw, context.Term, DisplayName);
+            sw.Stop();
+
+            UnfoldDefinition definition = UnfoldResponseParser.Parse(raw, context.Term, DisplayName);
+            return new ProviderExecutionResult(
+                Definition: definition,
+                SystemPrompt: systemPrompt,
+                UserPrompt: userPrompt,
+                RawResponse: raw,
+                ModelUsed: string.IsNullOrEmpty(model) ? "default" : model,
+                EffortUsed: effort,
+                SpeedTierUsed: speedTier.ToString(),
+                ProviderMs: sw.ElapsedMilliseconds);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -197,6 +212,32 @@ public sealed class CodexCliProvider : IUnfoldProvider
         return trimmed;
     }
 
+    private static string NormalizeEffort(string? effort)
+    {
+        if (string.IsNullOrWhiteSpace(effort))
+        {
+            return "low";
+        }
+
+        string normalized = effort.Trim().ToLowerInvariant();
+        return normalized switch
+        {
+            "minimal" or "low" or "medium" or "high" or "xhigh" => normalized,
+            _ => throw new InvalidOperationException(
+                $"Invalid Codex effort level '{effort}'. Allowed: minimal, low, medium, high, xhigh."),
+        };
+    }
+
+    private static string? ResolveServiceTierValue(SpeedTierKind speedTier)
+    {
+        return speedTier switch
+        {
+            SpeedTierKind.Fast => "fast",
+            SpeedTierKind.Priority => "priority",
+            _ => null,
+        };
+    }
+
     private string EnsureSchemaFile()
     {
         lock (_schemaLock)
@@ -219,8 +260,11 @@ public sealed class CodexCliProvider : IUnfoldProvider
         string executablePath,
         string schemaPath,
         string outputFile,
-        string model)
+        string model,
+        string effort,
+        SpeedTierKind speedTier)
     {
+        string? serviceTier = ResolveServiceTierValue(speedTier);
         var startInfo = new ProcessStartInfo
         {
             UseShellExecute = false,
@@ -250,7 +294,14 @@ public sealed class CodexCliProvider : IUnfoldProvider
                 .Append(" exec --ephemeral --skip-git-repo-check --sandbox read-only --output-schema ")
                 .Append(QuoteCmdArgument(schemaPath))
                 .Append(" -o ")
-                .Append(QuoteCmdArgument(outputFile));
+                .Append(QuoteCmdArgument(outputFile))
+                .Append(" -c ")
+                .Append(QuoteCmdArgument($"model_reasoning_effort='{effort}'"));
+
+            if (serviceTier is not null)
+            {
+                sb.Append(" -c ").Append(QuoteCmdArgument($"service_tier='{serviceTier}'"));
+            }
 
             if (!string.IsNullOrEmpty(model))
             {
@@ -272,6 +323,14 @@ public sealed class CodexCliProvider : IUnfoldProvider
         startInfo.ArgumentList.Add(schemaPath);
         startInfo.ArgumentList.Add("-o");
         startInfo.ArgumentList.Add(outputFile);
+        startInfo.ArgumentList.Add("-c");
+        startInfo.ArgumentList.Add($"model_reasoning_effort=\"{effort}\"");
+
+        if (serviceTier is not null)
+        {
+            startInfo.ArgumentList.Add("-c");
+            startInfo.ArgumentList.Add($"service_tier=\"{serviceTier}\"");
+        }
 
         if (!string.IsNullOrEmpty(model))
         {
@@ -314,6 +373,9 @@ public sealed class CodexCliProvider : IUnfoldProvider
                 process.Kill(entireProcessTree: true);
             }
         }
+        catch (ObjectDisposedException)
+        {
+        }
         catch (InvalidOperationException)
         {
         }
@@ -321,6 +383,9 @@ public sealed class CodexCliProvider : IUnfoldProvider
         {
         }
         catch (Win32Exception)
+        {
+        }
+        catch (AggregateException)
         {
         }
     }

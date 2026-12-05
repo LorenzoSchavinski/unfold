@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using Unfold.Models;
 
@@ -57,6 +59,151 @@ public static class UnfoldResponseParser
             FollowUpPrompt: followUpPrompt,
             ProviderUsed: providerName
         );
+    }
+
+    public static string? TryExtractPartialSummary(string partialText)
+    {
+        if (string.IsNullOrEmpty(partialText))
+        {
+            return null;
+        }
+
+        const string keyToken = "\"summary\"";
+        int searchFrom = 0;
+        int valueStart = -1;
+
+        while (searchFrom < partialText.Length)
+        {
+            int keyIndex = partialText.IndexOf(keyToken, searchFrom, StringComparison.OrdinalIgnoreCase);
+            if (keyIndex < 0)
+            {
+                return null;
+            }
+
+            int i = keyIndex + keyToken.Length;
+            while (i < partialText.Length && char.IsWhiteSpace(partialText[i]))
+            {
+                i++;
+            }
+
+            if (i >= partialText.Length)
+            {
+                return null;
+            }
+
+            if (partialText[i] != ':')
+            {
+                searchFrom = keyIndex + keyToken.Length;
+                continue;
+            }
+
+            i++;
+            while (i < partialText.Length && char.IsWhiteSpace(partialText[i]))
+            {
+                i++;
+            }
+
+            if (i >= partialText.Length || partialText[i] != '"')
+            {
+                return null;
+            }
+
+            valueStart = i + 1;
+            break;
+        }
+
+        if (valueStart < 0 || valueStart >= partialText.Length)
+        {
+            return null;
+        }
+
+        var sb = new StringBuilder(partialText.Length - valueStart);
+        for (int i = valueStart; i < partialText.Length; )
+        {
+            char c = partialText[i];
+            if (c == '"')
+            {
+                break;
+            }
+
+            if (c == '\\')
+            {
+                if (i + 1 >= partialText.Length)
+                {
+                    break;
+                }
+
+                char next = partialText[i + 1];
+                switch (next)
+                {
+                    case '"':
+                        sb.Append('"');
+                        i += 2;
+                        break;
+                    case '\\':
+                        sb.Append('\\');
+                        i += 2;
+                        break;
+                    case '/':
+                        sb.Append('/');
+                        i += 2;
+                        break;
+                    case 'n':
+                        sb.Append('\n');
+                        i += 2;
+                        break;
+                    case 'r':
+                        sb.Append('\r');
+                        i += 2;
+                        break;
+                    case 't':
+                        sb.Append('\t');
+                        i += 2;
+                        break;
+                    case 'b':
+                        sb.Append('\b');
+                        i += 2;
+                        break;
+                    case 'f':
+                        sb.Append('\f');
+                        i += 2;
+                        break;
+                    case 'u':
+                        if (i + 6 > partialText.Length)
+                        {
+                            i = partialText.Length;
+                            break;
+                        }
+
+                        if (ushort.TryParse(
+                            partialText.AsSpan(i + 2, 4),
+                            NumberStyles.HexNumber,
+                            CultureInfo.InvariantCulture,
+                            out ushort codeUnit))
+                        {
+                            sb.Append((char)codeUnit);
+                            i += 6;
+                        }
+                        else
+                        {
+                            sb.Append('u');
+                            i += 2;
+                        }
+                        break;
+                    default:
+                        sb.Append(next);
+                        i += 2;
+                        break;
+                }
+            }
+            else
+            {
+                sb.Append(c);
+                i++;
+            }
+        }
+
+        return sb.Length < 3 ? null : sb.ToString();
     }
 
     private static string ExtractJsonObject(string rawResponse)

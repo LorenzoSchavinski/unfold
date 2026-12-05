@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Unfold.Models;
+using Unfold.Storage;
 
 namespace Unfold.Capture;
 
@@ -21,12 +23,14 @@ public sealed class ScreenCaptureService : IDisposable
         _selectionCapture = selectionCapture;
     }
 
-    public static ScreenCaptureService CreateDefault()
+    public static ScreenCaptureService CreateDefault(SettingsStore settingsStore)
     {
+        ArgumentNullException.ThrowIfNull(settingsStore);
+
         ITextCaptureSource[] sources =
         [
             new UiAutomationCapture(),
-            new WinRtOcrCapture()
+            new WinRtOcrCapture(settingsStore)
         ];
 
         return new ScreenCaptureService(sources, new SelectionCapture());
@@ -37,6 +41,8 @@ public sealed class ScreenCaptureService : IDisposable
         ArgumentNullException.ThrowIfNull(physicalPoint);
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
+
+        Stopwatch stopwatch = Stopwatch.StartNew();
 
         string sourceAppTitle = NativeMethods.GetWindowTitleAtPoint(
             physicalPoint.PhysicalX,
@@ -64,7 +70,7 @@ public sealed class ScreenCaptureService : IDisposable
 
             if (context is not null && !string.IsNullOrWhiteSpace(context.Term))
             {
-                return context;
+                return context with { CaptureMs = stopwatch.ElapsedMilliseconds };
             }
         }
 

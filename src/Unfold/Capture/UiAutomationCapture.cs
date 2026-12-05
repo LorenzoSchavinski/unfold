@@ -1,4 +1,6 @@
 using System;
+using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,7 +13,7 @@ namespace Unfold.Capture;
 
 public sealed class UiAutomationCapture : ITextCaptureSource
 {
-    private const int LookupTimeoutMs = 250;
+    private const int LookupTimeoutMs = 120;
     private const int MaxWordChars = 128;
     private const int MaxParagraphChars = 2048;
 
@@ -23,9 +25,10 @@ public sealed class UiAutomationCapture : ITextCaptureSource
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        Stopwatch stopwatch = Stopwatch.StartNew();
 
         Task<CaptureContext?> captureTask = Task.Run(
-            () => CaptureAtPointSync(physicalPoint, sourceAppTitle));
+            () => CaptureAtPointSync(physicalPoint, sourceAppTitle, Name, stopwatch));
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(LookupTimeoutMs);
@@ -43,7 +46,9 @@ public sealed class UiAutomationCapture : ITextCaptureSource
 
     private static CaptureContext? CaptureAtPointSync(
         ScreenPoint physicalPoint,
-        string sourceAppTitle)
+        string sourceAppTitle,
+        string sourceName,
+        Stopwatch stopwatch)
     {
         try
         {
@@ -69,21 +74,28 @@ public sealed class UiAutomationCapture : ITextCaptureSource
             TextPatternRange wordRange = range.Clone();
             wordRange.ExpandToEnclosingUnit(TextUnit.Word);
             string rawTerm = wordRange.GetText(MaxWordChars) ?? string.Empty;
-            string term = TermTextSanitizer.CleanTerm(rawTerm);
-            if (string.IsNullOrEmpty(term))
+            if (string.IsNullOrWhiteSpace(rawTerm))
             {
                 return null;
             }
 
-            TextPatternRange paragraphRange = range.Clone();
-            paragraphRange.ExpandToEnclosingUnit(TextUnit.Paragraph);
-            string rawParagraph = paragraphRange.GetText(MaxParagraphChars) ?? string.Empty;
+            TextPatternRange contextRange = range.Clone();
+            contextRange.ExpandToEnclosingUnit(TextUnit.Paragraph);
+            string rawParagraph = contextRange.GetText(MaxParagraphChars) ?? string.Empty;
 
             if (string.IsNullOrWhiteSpace(rawParagraph))
             {
-                TextPatternRange lineRange = range.Clone();
-                lineRange.ExpandToEnclosingUnit(TextUnit.Line);
-                rawParagraph = lineRange.GetText(MaxParagraphChars) ?? string.Empty;
+                contextRange = range.Clone();
+                contextRange.ExpandToEnclosingUnit(TextUnit.Line);
+                rawParagraph = contextRange.GetText(MaxParagraphChars) ?? string.Empty;
+            }
+
+            int wordOffset = TryGetWordOffsetInContext(contextRange, wordRange);
+            string expandedTerm = ExpandCompoundToken(rawParagraph, wordOffset, rawTerm);
+            string term = TermTextSanitizer.CleanTerm(expandedTerm);
+            if (string.IsNullOrEmpty(term))
+            {
+                return null;
             }
 
             string paragraph = TermTextSanitizer.ExtractParagraphWindow(rawParagraph, term);
@@ -92,7 +104,9 @@ public sealed class UiAutomationCapture : ITextCaptureSource
                 paragraph,
                 sourceAppTitle,
                 physicalPoint,
-                CaptureTriggerKind.Hover);
+                CaptureTriggerKind.Hover,
+                CaptureSource: sourceName,
+                CaptureMs: stopwatch.ElapsedMilliseconds);
         }
         catch (COMException)
         {
@@ -122,5 +136,131 @@ public sealed class UiAutomationCapture : ITextCaptureSource
         {
             return null;
         }
+    }
+
+    private static int TryGetWordOffsetInContext(TextPatternRange contextRange, TextPatternRange wordRange)
+    {
+        try
+        {
+            TextPatternRange prefixRange = contextRange.Clone();
+            prefixRange.MoveEndpointByRange(
+                TextPatternRangeEndpoint.End,
+                wordRange,
+                TextPatternRangeEndpoint.Start);
+            string prefix = prefixRange.GetText(MaxParagraphChars) ?? string.Empty;
+            return prefix.Length;
+        }
+        catch (Exception)
+        {
+            return -1;
+        }
+    }
+
+    private static string ExpandCompoundToken(string rawParagraph, int approxWordStart, string rawTerm)
+    {
+        if (string.IsNullOrEmpty(rawParagraph))
+        {
+            return rawTerm;
+        }
+
+        ReadOnlySpan<char> trimmed = rawTerm.AsSpan().Trim();
+        if (trimmed.IsEmpty)
+        {
+            return rawTerm;
+        }
+
+        int leadingWhitespace = 0;
+        while (leadingWhitespace < rawTerm.Length && char.IsWhiteSpace(rawTerm[leadingWhitespace]))
+        {
+            leadingWhitespace++;
+        }
+
+        int matchStart = FindWordStartInParagraph(rawParagraph, approxWordStart, leadingWhitespace, trimmed);
+        if (matchStart < 0)
+        {
+            return rawTerm;
+        }
+
+        int start = matchStart;
+        int end = matchStart + trimmed.Length;
+
+        while (start > 0)
+        {
+            char prev = rawParagraph[start - 1];
+            if (IsWordChar(prev))
+            {
+                start--;
+                continue;
+            }
+
+            if ((prev == '-' || prev == '_') && start >= 2 && IsWordChar(rawParagraph[start - 2]))
+            {
+                start--;
+                continue;
+            }
+
+            break;
+        }
+
+        while (end < rawParagraph.Length)
+        {
+            char next = rawParagraph[end];
+            if (IsWordChar(next))
+            {
+                end++;
+                continue;
+            }
+
+            if ((next == '-' || next == '_') && end + 1 < rawParagraph.Length && IsWordChar(rawParagraph[end + 1]))
+            {
+                end++;
+                continue;
+            }
+
+            break;
+        }
+
+        int length = end - start;
+        return length > 0 && length <= MaxWordChars
+            ? rawParagraph[start..end]
+            : rawTerm;
+    }
+
+    private static bool IsWordChar(char c)
+        => char.IsLetterOrDigit(c) ||
+           char.GetUnicodeCategory(c) is UnicodeCategory.NonSpacingMark
+               or UnicodeCategory.SpacingCombiningMark
+               or UnicodeCategory.EnclosingMark;
+
+    private static int FindWordStartInParagraph(
+        string rawParagraph,
+        int approxWordStart,
+        int leadingWhitespace,
+        ReadOnlySpan<char> trimmedTerm)
+    {
+        if (approxWordStart >= 0)
+        {
+            int exactIndex = approxWordStart + leadingWhitespace;
+            if (exactIndex >= 0 &&
+                exactIndex + trimmedTerm.Length <= rawParagraph.Length &&
+                rawParagraph.AsSpan(exactIndex, trimmedTerm.Length).Equals(trimmedTerm, StringComparison.Ordinal))
+            {
+                return exactIndex;
+            }
+
+            int windowStart = Math.Max(0, exactIndex - 8);
+            int windowEnd = Math.Min(rawParagraph.Length, exactIndex + trimmedTerm.Length + 8);
+            if (windowEnd > windowStart)
+            {
+                int relative = rawParagraph.AsSpan(windowStart, windowEnd - windowStart)
+                    .IndexOf(trimmedTerm, StringComparison.Ordinal);
+                if (relative >= 0)
+                {
+                    return windowStart + relative;
+                }
+            }
+        }
+
+        return rawParagraph.AsSpan().IndexOf(trimmedTerm, StringComparison.Ordinal);
     }
 }

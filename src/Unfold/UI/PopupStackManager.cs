@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
 using System.Windows.Threading;
 using Unfold.Capture;
 using Unfold.Models;
@@ -15,181 +15,163 @@ public sealed class PopupStackManager : IDisposable
 {
     private const int HoverLockTickIntervalMs = 25;
     private const int DismissGraceDelayMs = 280;
+    private const long StreamDispatchThrottleMs = 45;
 
     private readonly SettingsStore _settingsStore;
     private readonly KnownWordsStore _knownWordsStore;
     private readonly UnfoldLookupService _lookupService;
+    private readonly TranslationService _translationService;
     private readonly List<PopupSlot> _slots = new List<PopupSlot>();
+    private string _lastTranslateLanguage;
+    private string _lastOutputLanguage;
+    private bool _lastShowTranslateToggle;
     private bool _disposed;
 
     public PopupStackManager(
         SettingsStore settingsStore,
         KnownWordsStore knownWordsStore,
-        UnfoldLookupService lookupService)
+        UnfoldLookupService lookupService,
+        TranslationService translationService)
     {
         _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
         _knownWordsStore = knownWordsStore ?? throw new ArgumentNullException(nameof(knownWordsStore));
         _lookupService = lookupService ?? throw new ArgumentNullException(nameof(lookupService));
+        _translationService = translationService ?? throw new ArgumentNullException(nameof(translationService));
+
+        AppSettings initial = _settingsStore.Current;
+        _lastTranslateLanguage = initial.TranslateLanguage;
+        _lastOutputLanguage = initial.OutputLanguage;
+        _lastShowTranslateToggle = initial.ShowTranslateToggle;
+        _settingsStore.SettingsChanged += OnSettingsChanged;
     }
 
     public bool HasOpenPopups => _slots.Count > 0;
 
     public bool IsPointInsideAnyPopup(ScreenPoint physicalPoint)
     {
-        if (_disposed)
-        {
-            return false;
-        }
-
+        if (_disposed) return false;
         for (int i = 0; i < _slots.Count; i++)
-        {
-            if (_slots[i].Window.ContainsPhysicalPoint(physicalPoint))
-            {
-                return true;
-            }
-        }
-
+            if (_slots[i].Window.ContainsPhysicalPoint(physicalPoint)) return true;
         return false;
     }
 
     public void ShowRootLookup(CaptureContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        if (_disposed)
+        if (_disposed) return;
+
+        // Avoid restarting the root card when hovering the same word or its lemmatized/returned form.
+        if (_slots.Count > 0 &&
+            context.TriggerKind == CaptureTriggerKind.Hover &&
+            string.Equals(context.SourceAppTitle, _slots[0].Context.SourceAppTitle, StringComparison.OrdinalIgnoreCase))
         {
-            return;
+            string incoming = KnownWordsStore.NormalizeTerm(context.Term);
+            if (string.Equals(incoming, KnownWordsStore.NormalizeTerm(_slots[0].Context.Term), StringComparison.Ordinal) ||
+                string.Equals(incoming, KnownWordsStore.NormalizeTerm(_slots[0].Window.CurrentTerm), StringComparison.Ordinal))
+                return;
         }
 
         CloseSlotsFromIndex(0);
 
-        PopupSlot slot = CreateSlot(depth: 0, context);
+        PopupSlot slot = CreateSlot(0, context);
         slot.Window.SetLoading(context.Term);
         _slots.Add(slot);
         PopupPositioner.ShowRoot(slot.Window, context.AnchorPoint);
-
         _ = LoadDefinitionAsync(slot);
     }
 
     public void DismissTopOrAll(bool dismissAll = false)
     {
-        if (_disposed || _slots.Count == 0)
-        {
-            return;
-        }
-
-        if (dismissAll)
-        {
-            CloseSlotsFromIndex(0);
-            return;
-        }
-
-        CloseSlotsFromIndex(_slots.Count - 1);
+        if (_disposed || _slots.Count == 0) return;
+        CloseSlotsFromIndex(dismissAll ? 0 : _slots.Count - 1);
     }
 
     public void HandleOutsideClick(ScreenPoint physicalPoint)
     {
-        if (_disposed || _slots.Count == 0)
-        {
-            return;
-        }
-
-        if (IsPointInsideAnyPopup(physicalPoint))
-        {
-            return;
-        }
-
+        if (_disposed || _slots.Count == 0 || IsPointInsideAnyPopup(physicalPoint)) return;
         DismissTopOrAll(dismissAll: true);
     }
 
     public void Dispose()
     {
-        if (_disposed)
-        {
-            return;
-        }
-
+        if (_disposed) return;
         _disposed = true;
+        _settingsStore.SettingsChanged -= OnSettingsChanged;
         CloseSlotsFromIndex(0);
     }
 
     private PopupSlot CreateSlot(int depth, CaptureContext context)
     {
-        PopupCardWindow window = new PopupCardWindow(depth);
-        CancellationTokenSource cts = new CancellationTokenSource();
-
-        DispatcherTimer hoverLockTimer = new DispatcherTimer
-        {
-            Interval = TimeSpan.FromMilliseconds(HoverLockTickIntervalMs),
-        };
-        DispatcherTimer dismissGraceTimer = new DispatcherTimer
-        {
-            Interval = TimeSpan.FromMilliseconds(DismissGraceDelayMs),
-        };
-
-        PopupSlot slot = new PopupSlot(window, cts, context, hoverLockTimer, dismissGraceTimer);
-
-        hoverLockTimer.Tick += (_, _) => OnHoverLockTick(slot);
-        dismissGraceTimer.Tick += (_, _) => OnDismissGraceTick(slot);
+        var window = new PopupCardWindow(depth);
+        window.ApplyAppearance(_settingsStore.Current.Appearance);
+        var slot = new PopupSlot(
+            window, context, HoverLockTickIntervalMs, DismissGraceDelayMs, OnHoverLockTick, OnDismissGraceTick);
 
         window.NestedTermHovered += OnNestedTermHovered;
         window.NestedTermClicked += OnNestedTermClicked;
         window.LockToggleRequested += OnLockToggleRequested;
         window.MarkKnownRequested += OnMarkKnownRequested;
+        window.TranslateToggleRequested += OnTranslateToggleRequested;
         window.PointerEnteredCard += OnPointerEnteredCard;
         window.PointerLeftCard += OnPointerLeftCard;
-
         return slot;
     }
 
     private async Task LoadDefinitionAsync(PopupSlot slot)
     {
+        CancellationToken token = slot.LookupCts.Token;
+        long lastStreamTick = 0;
+
+        void HandlePartialSummary(string partial)
+        {
+            if (_disposed || token.IsCancellationRequested || string.IsNullOrWhiteSpace(partial)) return;
+
+            long now = Environment.TickCount64;
+            long prev = Volatile.Read(ref lastStreamTick);
+            if (prev != 0 && now - prev < StreamDispatchThrottleMs) return;
+
+            Volatile.Write(ref lastStreamTick, now);
+            slot.Window.Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
+            {
+                if (_disposed || token.IsCancellationRequested || !_slots.Contains(slot) || slot.Window.CurrentDefinition is not null)
+                    return;
+
+                slot.Window.SetStreamingSummary(slot.Context.Term, partial, _settingsStore.Current);
+                ScheduleClamp(slot);
+            }));
+        }
+
         try
         {
-            UnfoldDefinition definition = await _lookupService.LookupAsync(slot.Context, slot.LookupCts.Token);
-            if (_disposed || slot.LookupCts.IsCancellationRequested || !IsSlotActive(slot))
-            {
-                return;
-            }
+            UnfoldDefinition def = await _lookupService.LookupAsync(slot.Context, token, HandlePartialSummary);
+            if (_disposed || token.IsCancellationRequested || !_slots.Contains(slot)) return;
 
-            AppSettings settings = _settingsStore.Current;
-            slot.Window.SetDefinition(definition, settings, _knownWordsStore.IsKnown);
-            ScheduleClampToMonitor(slot);
-
-            _lookupService.PreloadRelatedTerms(definition, slot.Context.SourceAppTitle);
+            slot.Window.SetDefinition(def, _settingsStore.Current, _knownWordsStore.IsKnown);
+            ScheduleClamp(slot);
+            _lookupService.PreloadRelatedTerms(def, slot.Context.SourceAppTitle);
         }
-        catch (OperationCanceledException)
-        {
-        }
+        catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            if (_disposed || slot.LookupCts.IsCancellationRequested || !IsSlotActive(slot))
-            {
-                return;
-            }
-
+            if (_disposed || token.IsCancellationRequested || !_slots.Contains(slot)) return;
             slot.Window.SetError(slot.Context.Term, ex.Message);
-            ScheduleClampToMonitor(slot);
+            ScheduleClamp(slot);
         }
     }
 
     private void OnNestedTermHovered(PopupCardWindow parentWindow, string term, ScreenPoint cursorPoint)
     {
-        if (_disposed)
-        {
-            return;
-        }
-
+        if (_disposed) return;
         int parentIndex = FindSlotIndex(parentWindow);
-        if (parentIndex < 0)
-        {
-            return;
-        }
+        if (parentIndex < 0) return;
 
         int childIndex = parentIndex + 1;
-        if (childIndex < _slots.Count &&
-            string.Equals(_slots[childIndex].Window.CurrentTerm, term, StringComparison.OrdinalIgnoreCase))
+        if (childIndex < _slots.Count)
         {
-            return;
+            string incoming = KnownWordsStore.NormalizeTerm(term);
+            if (incoming == KnownWordsStore.NormalizeTerm(_slots[childIndex].Context.Term) ||
+                incoming == KnownWordsStore.NormalizeTerm(_slots[childIndex].Window.CurrentTerm))
+                return;
         }
 
         OpenChildLookup(_slots[parentIndex], term, cursorPoint);
@@ -197,301 +179,250 @@ public sealed class PopupStackManager : IDisposable
 
     private void OnNestedTermClicked(PopupCardWindow parentWindow, string term, ScreenPoint cursorPoint)
     {
-        if (_disposed)
-        {
-            return;
-        }
-
+        if (_disposed) return;
         int parentIndex = FindSlotIndex(parentWindow);
-        if (parentIndex < 0)
-        {
-            return;
-        }
+        if (parentIndex < 0) return;
 
         PopupSlot parentSlot = _slots[parentIndex];
-        if (!parentSlot.Window.IsLocked)
-        {
-            LockSlot(parentSlot, locked: true);
-        }
-
+        if (!parentSlot.Window.IsLocked) parentSlot.SetLocked(true);
         OpenChildLookup(parentSlot, term, cursorPoint);
     }
 
     private void OpenChildLookup(PopupSlot parentSlot, string term, ScreenPoint cursorPoint)
     {
         int childDepth = parentSlot.Window.Depth + 1;
-        int maxDepth = _settingsStore.Current.MaxPopupDepth;
-        if (childDepth >= maxDepth)
-        {
-            return;
-        }
+        if (childDepth >= _settingsStore.Current.MaxPopupDepth) return;
 
         int parentIndex = FindSlotIndex(parentSlot.Window);
-        if (parentIndex < 0)
-        {
-            return;
-        }
+        if (parentIndex < 0) return;
 
         CloseSlotsFromIndex(parentIndex + 1);
 
-        string paragraph = parentSlot.Window.CurrentDefinition?.Summary
-            ?? parentSlot.Context.SurroundingParagraph;
-        string? topicHint = parentSlot.Window.CurrentDefinition?.Topic
-            ?? parentSlot.Context.TopicHint;
-
-        CaptureContext childContext = new CaptureContext(
-            term,
-            paragraph,
-            parentSlot.Context.SourceAppTitle,
-            cursorPoint,
-            CaptureTriggerKind.NestedTerm,
-            topicHint);
+        string paragraph = parentSlot.Window.CurrentDefinition?.Summary ?? parentSlot.Context.SurroundingParagraph;
+        string? topicHint = parentSlot.Window.CurrentDefinition?.Topic ?? parentSlot.Context.TopicHint;
+        var childContext = new CaptureContext(
+            term, paragraph, parentSlot.Context.SourceAppTitle, cursorPoint, CaptureTriggerKind.NestedTerm, topicHint);
 
         PopupSlot childSlot = CreateSlot(childDepth, childContext);
         childSlot.Window.SetLoading(term);
         _slots.Add(childSlot);
         PopupPositioner.ShowChild(parentSlot.Window, childSlot.Window, cursorPoint);
-
         _ = LoadDefinitionAsync(childSlot);
     }
 
     private void OnLockToggleRequested(PopupCardWindow window)
     {
-        if (_disposed)
-        {
-            return;
-        }
-
+        if (_disposed) return;
         int index = FindSlotIndex(window);
-        if (index < 0)
-        {
-            return;
-        }
+        if (index < 0) return;
 
         PopupSlot slot = _slots[index];
-        if (slot.Window.IsLocked)
-        {
-            LockSlot(slot, locked: false);
-            return;
-        }
+        if (slot.Window.IsLocked) { slot.SetLocked(false); return; }
 
         LockMode mode = _settingsStore.Current.PopupLockMode;
-        if (mode != LockMode.ClickOrKey && mode != LockMode.Both)
-        {
-            return;
-        }
-
-        LockSlot(slot, locked: true);
+        if (mode == LockMode.ClickOrKey || mode == LockMode.Both) slot.SetLocked(true);
     }
 
     private void OnMarkKnownRequested(PopupCardWindow window)
     {
-        if (_disposed || window.CurrentDefinition is not UnfoldDefinition definition)
-        {
-            return;
-        }
+        if (_disposed || window.CurrentDefinition is not UnfoldDefinition def) return;
 
-        _knownWordsStore.MarkKnown(definition.Term, definition.Topic);
+        int slotIndex = FindSlotIndex(window);
+        _knownWordsStore.MarkKnown(def.Term, def.Topic);
+        if (slotIndex >= 0) CloseSlotsFromIndex(slotIndex);
 
         AppSettings settings = _settingsStore.Current;
         for (int i = 0; i < _slots.Count; i++)
         {
             PopupSlot slot = _slots[i];
-            if (slot.Window.CurrentDefinition is UnfoldDefinition slotDefinition)
-            {
-                slot.Window.SetDefinition(slotDefinition, settings, _knownWordsStore.IsKnown);
-                ScheduleClampToMonitor(slot);
-            }
+            if (slot.Window.CurrentDefinition is null) continue;
+            slot.Window.RefreshForSettings(settings, _knownWordsStore.IsKnown);
+            ScheduleClamp(slot);
         }
+    }
+
+    private void OnTranslateToggleRequested(PopupCardWindow window)
+    {
+        if (_disposed || window.CurrentDefinition is not UnfoldDefinition def) return;
+        int index = FindSlotIndex(window);
+        if (index < 0) return;
+
+        PopupSlot slot = _slots[index];
+        if (window.IsShowingTranslation)
+        {
+            window.ShowOriginalContent();
+            ScheduleClamp(slot);
+            return;
+        }
+
+        AppSettings settings = _settingsStore.Current;
+        string targetLang = settings.TranslateLanguage;
+        string targetCode = ProviderModelCatalog.GetLanguageShortCode(targetLang);
+        bool needsExample = settings.ShowQuickExample && !string.IsNullOrWhiteSpace(def.QuickExample);
+
+        if (slot.HasCachedTranslation(targetLang, needsExample))
+        {
+            window.SetTranslatedContent(slot.CachedTranslatedSummary!, slot.CachedTranslatedExample, targetCode);
+            ScheduleClamp(slot);
+            return;
+        }
+
+        _ = TranslateSlotAsync(slot, def, settings, targetCode, needsExample);
+    }
+
+    private async Task TranslateSlotAsync(
+        PopupSlot slot, UnfoldDefinition def, AppSettings settings, string targetCode, bool translateExample)
+    {
+        CancellationToken ct = slot.BeginTranslation().Token;
+        slot.Window.SetTranslationLoading();
+
+        try
+        {
+            string summary = await _translationService.TranslateAsync(
+                def.Summary, settings.OutputLanguage, settings.TranslateLanguage, def.Term, ct);
+
+            string? example = null;
+            if (translateExample && !string.IsNullOrWhiteSpace(def.QuickExample))
+            {
+                example = await _translationService.TranslateAsync(
+                    def.QuickExample, settings.OutputLanguage, settings.TranslateLanguage, def.Term, ct);
+            }
+
+            if (_disposed || ct.IsCancellationRequested || !_slots.Contains(slot)) return;
+
+            slot.CacheTranslation(settings.TranslateLanguage, summary, example, translateExample);
+            slot.Window.SetTranslatedContent(summary, example, targetCode);
+            ScheduleClamp(slot);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (_disposed || ct.IsCancellationRequested || !_slots.Contains(slot)) return;
+            slot.Window.SetTranslationError(ex.Message);
+        }
+    }
+
+    private void OnSettingsChanged(AppSettings settings)
+    {
+        if (_disposed) return;
+        Dispatcher? dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null) return;
+
+        dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
+        {
+            if (_disposed) return;
+
+            bool translationChanged =
+                !string.Equals(_lastTranslateLanguage, settings.TranslateLanguage, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(_lastOutputLanguage, settings.OutputLanguage, StringComparison.OrdinalIgnoreCase) ||
+                _lastShowTranslateToggle != settings.ShowTranslateToggle;
+
+            _lastTranslateLanguage = settings.TranslateLanguage;
+            _lastOutputLanguage = settings.OutputLanguage;
+            _lastShowTranslateToggle = settings.ShowTranslateToggle;
+
+            ThemeApplicator.Apply(settings.Appearance);
+            for (int i = 0; i < _slots.Count; i++)
+            {
+                PopupSlot slot = _slots[i];
+                if (translationChanged)
+                {
+                    slot.ResetTranslation();
+                    if (slot.Window.IsShowingTranslation) slot.Window.ShowOriginalContent();
+                }
+
+                slot.Window.RefreshForSettings(settings, _knownWordsStore.IsKnown);
+                ScheduleClamp(slot);
+            }
+        }));
     }
 
     private void OnPointerEnteredCard(PopupCardWindow window)
     {
-        if (_disposed)
-        {
-            return;
-        }
-
+        if (_disposed) return;
         int index = FindSlotIndex(window);
-        if (index < 0)
-        {
-            return;
-        }
+        if (index < 0) return;
 
         PopupSlot slot = _slots[index];
         slot.IsPointerInside = true;
-
-        // Moving into a child card cancels any pending dismiss grace on this card and its ancestors.
-        for (int i = 0; i <= index; i++)
-        {
-            _slots[i].DismissGraceTimer.Stop();
-        }
+        for (int i = 0; i <= index; i++) _slots[i].StopDismissGrace();
 
         LockMode mode = _settingsStore.Current.PopupLockMode;
-        if (!slot.Window.IsLocked && (mode == LockMode.HoverHold || mode == LockMode.Both))
-        {
-            slot.HoverLockStopwatch.Restart();
-            slot.HoverLockTimer.Start();
-        }
+        if (!slot.Window.IsLocked && (mode == LockMode.HoverHold || mode == LockMode.Both)) slot.StartHoverLock();
     }
 
     private void OnPointerLeftCard(PopupCardWindow window)
     {
-        if (_disposed)
-        {
-            return;
-        }
-
+        if (_disposed) return;
         int index = FindSlotIndex(window);
-        if (index < 0)
-        {
-            return;
-        }
+        if (index < 0) return;
 
         PopupSlot slot = _slots[index];
         slot.IsPointerInside = false;
-        slot.HoverLockTimer.Stop();
+        slot.StopHoverLock();
 
         if (!slot.Window.IsLocked)
         {
             slot.Window.SetLockProgress(0);
-            slot.DismissGraceTimer.Stop();
-            slot.DismissGraceTimer.Start();
+            slot.RestartDismissGrace();
         }
     }
 
     private void OnHoverLockTick(PopupSlot slot)
     {
-        if (_disposed || !IsSlotActive(slot) || slot.Window.IsLocked || !slot.IsPointerInside)
+        if (_disposed || !_slots.Contains(slot) || slot.Window.IsLocked || !slot.IsPointerInside)
         {
-            slot.HoverLockTimer.Stop();
+            slot.StopHoverLock();
             return;
         }
 
-        int delayMs = Math.Max(1, _settingsStore.Current.HoverLockDelayMs);
-        double progress = slot.HoverLockStopwatch.Elapsed.TotalMilliseconds / delayMs;
-        if (progress >= 1.0)
-        {
-            LockSlot(slot, locked: true);
-            return;
-        }
-
+        double progress = slot.HoverLockStopwatch.Elapsed.TotalMilliseconds / Math.Max(1, _settingsStore.Current.HoverLockDelayMs);
+        if (progress >= 1.0) { slot.SetLocked(true); return; }
         slot.Window.SetLockProgress(progress);
     }
 
     private void OnDismissGraceTick(PopupSlot slot)
     {
-        slot.DismissGraceTimer.Stop();
-
-        if (_disposed || slot.Window.IsLocked || slot.IsPointerInside)
-        {
-            return;
-        }
+        slot.StopDismissGrace();
+        if (_disposed || slot.Window.IsLocked || slot.IsPointerInside) return;
 
         int index = FindSlotIndex(slot.Window);
-        if (index < 0)
-        {
-            return;
-        }
-
-        if (IsPointerInSlotOrDescendant(index) || HasLockedDescendant(index))
-        {
-            return;
-        }
+        if (index < 0 || IsPointerInSlotOrDescendant(index) || HasLockedDescendant(index)) return;
 
         CloseSlotsFromIndex(index);
 
-        NativeMethods.POINT pt = NativeMethods.GetCurrentCursorPos();
-        ScreenPoint cursor = new ScreenPoint(pt.X, pt.Y);
+        ScreenPoint cursor = PopupSlot.GetCursorPhysicalPoint();
         for (int i = _slots.Count - 1; i >= 0; i--)
         {
             PopupSlot ancestor = _slots[i];
-            if (!ancestor.Window.IsLocked && !ancestor.Window.ContainsPhysicalPoint(cursor))
-            {
-                ancestor.IsPointerInside = false;
-                ancestor.DismissGraceTimer.Stop();
-                ancestor.DismissGraceTimer.Start();
-            }
+            if (ancestor.Window.IsLocked || ancestor.Window.ContainsPhysicalPoint(cursor)) continue;
+            ancestor.IsPointerInside = false;
+            ancestor.RestartDismissGrace();
         }
-    }
-
-    private void LockSlot(PopupSlot slot, bool locked)
-    {
-        slot.HoverLockTimer.Stop();
-        slot.DismissGraceTimer.Stop();
-        slot.Window.SetLocked(locked);
-        slot.Window.SetLockProgress(0);
     }
 
     private bool IsPointerInSlotOrDescendant(int startIndex)
     {
-        NativeMethods.POINT pt = NativeMethods.GetCurrentCursorPos();
-        ScreenPoint cursor = new ScreenPoint(pt.X, pt.Y);
-
+        ScreenPoint cursor = PopupSlot.GetCursorPhysicalPoint();
         for (int i = startIndex; i < _slots.Count; i++)
-        {
-            PopupSlot candidate = _slots[i];
-            if (candidate.IsPointerInside || candidate.Window.ContainsPhysicalPoint(cursor))
-            {
-                return true;
-            }
-        }
-
+            if (_slots[i].IsPointerInside || _slots[i].Window.ContainsPhysicalPoint(cursor)) return true;
         return false;
     }
 
     private bool HasLockedDescendant(int index)
     {
         for (int i = index + 1; i < _slots.Count; i++)
-        {
-            if (_slots[i].Window.IsLocked)
-            {
-                return true;
-            }
-        }
-
+            if (_slots[i].Window.IsLocked) return true;
         return false;
     }
 
-    private void ScheduleClampToMonitor(PopupSlot slot)
-    {
-        slot.Window.Dispatcher.BeginInvoke(
-            DispatcherPriority.Loaded,
-            new Action(() =>
-            {
-                if (_disposed || !IsSlotActive(slot))
-                {
-                    return;
-                }
-
-                PopupPositioner.ClampToMonitor(slot.Window, slot.Context.AnchorPoint);
-            }));
-    }
+    private void ScheduleClamp(PopupSlot slot) => slot.ScheduleClamp(() => !_disposed && _slots.Contains(slot));
 
     private int FindSlotIndex(PopupCardWindow window)
     {
         for (int i = 0; i < _slots.Count; i++)
-        {
-            if (ReferenceEquals(_slots[i].Window, window))
-            {
-                return i;
-            }
-        }
-
+            if (ReferenceEquals(_slots[i].Window, window)) return i;
         return -1;
-    }
-
-    private bool IsSlotActive(PopupSlot slot)
-    {
-        for (int i = 0; i < _slots.Count; i++)
-        {
-            if (ReferenceEquals(_slots[i], slot))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private void CloseSlotsFromIndex(int startIndex)
@@ -506,56 +437,13 @@ public sealed class PopupStackManager : IDisposable
 
     private void DisposeSlot(PopupSlot slot)
     {
-        slot.HoverLockTimer.Stop();
-        slot.DismissGraceTimer.Stop();
-
         slot.Window.NestedTermHovered -= OnNestedTermHovered;
         slot.Window.NestedTermClicked -= OnNestedTermClicked;
         slot.Window.LockToggleRequested -= OnLockToggleRequested;
         slot.Window.MarkKnownRequested -= OnMarkKnownRequested;
+        slot.Window.TranslateToggleRequested -= OnTranslateToggleRequested;
         slot.Window.PointerEnteredCard -= OnPointerEnteredCard;
         slot.Window.PointerLeftCard -= OnPointerLeftCard;
-
-        try
-        {
-            slot.LookupCts.Cancel();
-        }
-        catch (ObjectDisposedException)
-        {
-        }
-
-        slot.LookupCts.Dispose();
-        slot.Window.Close();
-    }
-
-    private sealed class PopupSlot
-    {
-        public PopupSlot(
-            PopupCardWindow window,
-            CancellationTokenSource lookupCts,
-            CaptureContext context,
-            DispatcherTimer hoverLockTimer,
-            DispatcherTimer dismissGraceTimer)
-        {
-            Window = window;
-            LookupCts = lookupCts;
-            Context = context;
-            HoverLockTimer = hoverLockTimer;
-            DismissGraceTimer = dismissGraceTimer;
-        }
-
-        public PopupCardWindow Window { get; }
-
-        public CancellationTokenSource LookupCts { get; }
-
-        public CaptureContext Context { get; }
-
-        public DispatcherTimer HoverLockTimer { get; }
-
-        public DispatcherTimer DismissGraceTimer { get; }
-
-        public Stopwatch HoverLockStopwatch { get; } = new Stopwatch();
-
-        public bool IsPointerInside { get; set; }
+        slot.Dispose();
     }
 }

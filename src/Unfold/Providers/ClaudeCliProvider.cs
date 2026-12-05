@@ -1,10 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
-using System.Text.Json;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Unfold.Models;
@@ -15,24 +14,6 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
 {
     private const int MaxStderrLines = 40;
     private static readonly TimeSpan ResponseTimeout = TimeSpan.FromSeconds(35);
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-    private static readonly Regex ValidModelRegex = new("^[A-Za-z0-9._:/-]+$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly string[] StrippedEnvironmentVariables =
-    {
-        "ELECTRON_RUN_AS_NODE",
-        "CLAUDECODE",
-        "CLAUDE_CODE_SESSION_ID",
-        "CLAUDE_CODE_HOST_SESSION_ID",
-        "CLAUDE_CODE_CHILD_SESSION",
-        "CLAUDE_CODE_SESSION_ATTENDED",
-        "CLAUDE_CODE_MESSAGING_SOCKET",
-        "CLAUDE_CODE_MESSAGING_TOKEN",
-        "CLAUDE_CODE_EXECPATH",
-        "CLAUDE_CODE_DESKTOP_APP_VERSION",
-        "CLAUDE_EFFORT",
-        "CLAUDE_PID",
-        "CLAUDE_AGENT_SDK_VERSION",
-    };
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _processLock = new();
@@ -41,6 +22,9 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
 
     private Process? _process;
     private string? _activeModel;
+    private string? _activeEffort;
+    private SpeedTierKind _activeSpeedTier;
+    private string? _fastModeSettingsFilePath;
     private int _disposed;
 
     public AiProviderKind Kind => AiProviderKind.ClaudeCli;
@@ -48,17 +32,10 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
 
     public ProviderAvailability CheckAvailability()
     {
-        string? executablePath = ResolveExecutable();
-        if (executablePath is null)
-        {
-            return new ProviderAvailability(
-                Kind,
-                DisplayName,
-                false,
-                @"Claude CLI not found on PATH or in %USERPROFILE%\.local\bin");
-        }
-
-        return new ProviderAvailability(Kind, DisplayName, true, $"Ready ({executablePath})");
+        string? exe = ResolveExecutable();
+        return exe is null
+            ? new ProviderAvailability(Kind, DisplayName, false, @"Claude CLI not found on PATH or in %USERPROFILE%\.local\bin")
+            : new ProviderAvailability(Kind, DisplayName, true, $"Ready ({exe})");
     }
 
     public async Task WarmUpAsync(AppSettings settings, CancellationToken cancellationToken)
@@ -70,7 +47,10 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
         try
         {
             ThrowIfDisposed();
-            EnsureResidentProcess(NormalizeModel(settings.ClaudeModel));
+            EnsureResidentProcess(
+                ClaudeCliProtocol.NormalizeModel(settings.ClaudeModel),
+                ClaudeCliProtocol.NormalizeEffort(settings.EffortLevel),
+                settings.SpeedTier);
         }
         finally
         {
@@ -78,10 +58,11 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
         }
     }
 
-    public async Task<UnfoldDefinition> ExplainAsync(
+    public async Task<ProviderExecutionResult> ExplainAsync(
         CaptureContext context,
         AppSettings settings,
         IReadOnlyCollection<string> knownTerms,
+        Action<string>? onPartialSummary,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -93,9 +74,15 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
         {
             ThrowIfDisposed();
 
-            Process process = EnsureResidentProcess(NormalizeModel(settings.ClaudeModel));
+            var sw = Stopwatch.StartNew();
+            string model = ClaudeCliProtocol.NormalizeModel(settings.ClaudeModel);
+            string effort = ClaudeCliProtocol.NormalizeEffort(settings.EffortLevel);
+            SpeedTierKind speedTier = settings.SpeedTier;
+
+            Process process = EnsureResidentProcess(model, effort, speedTier);
+            string systemPrompt = UnfoldPromptBuilder.BuildSystemPrompt();
             string userPrompt = UnfoldPromptBuilder.BuildUserPrompt(context, settings, knownTerms);
-            string requestLine = SerializeUserTurn(userPrompt);
+            string requestLine = ClaudeCliProtocol.SerializeUserTurn(userPrompt);
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(ResponseTimeout);
@@ -105,17 +92,12 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
             {
                 await process.StandardInput.WriteLineAsync(requestLine.AsMemory(), timeoutCts.Token).ConfigureAwait(false);
                 await process.StandardInput.FlushAsync(timeoutCts.Token).ConfigureAwait(false);
-                resultText = await ReadResultAsync(process, timeoutCts.Token).ConfigureAwait(false);
+                resultText = await ReadResultAsync(process, onPartialSummary, timeoutCts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
                 TearDownProcess();
                 throw new TimeoutException($"Claude CLI timed out after {(int)ResponseTimeout.TotalSeconds} seconds.");
-            }
-            catch (OperationCanceledException)
-            {
-                TearDownProcess();
-                throw;
             }
             catch
             {
@@ -123,7 +105,17 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
                 throw;
             }
 
-            return UnfoldResponseParser.Parse(resultText, context.Term, DisplayName);
+            sw.Stop();
+            UnfoldDefinition definition = UnfoldResponseParser.Parse(resultText, context.Term, DisplayName);
+            return new ProviderExecutionResult(
+                Definition: definition,
+                SystemPrompt: systemPrompt,
+                UserPrompt: userPrompt,
+                RawResponse: resultText,
+                ModelUsed: string.IsNullOrEmpty(model) ? "default" : model,
+                EffortUsed: effort,
+                SpeedTierUsed: speedTier.ToString(),
+                ProviderMs: sw.ElapsedMilliseconds);
         }
         finally
         {
@@ -133,65 +125,31 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
-        {
-            return;
-        }
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
         TearDownProcess();
+        DeleteFastModeSettingsFile();
 
         bool acquired = false;
-        try
-        {
-            acquired = _gate.Wait(TimeSpan.FromSeconds(2));
-        }
-        catch (ObjectDisposedException)
-        {
-            return;
-        }
+        try { acquired = _gate.Wait(TimeSpan.FromSeconds(2)); }
+        catch (ObjectDisposedException) { return; }
 
-        try
-        {
-            if (acquired)
-            {
-                _gate.Release();
-            }
-        }
-        finally
-        {
-            _gate.Dispose();
-        }
+        try { if (acquired) _gate.Release(); }
+        finally { _gate.Dispose(); }
     }
 
-    private static string? ResolveExecutable()
-    {
-        return CliExecutableResolver.Resolve("claude", @"%USERPROFILE%\.local\bin\claude.exe");
-    }
+    private static string? ResolveExecutable() =>
+        CliExecutableResolver.Resolve("claude", @"%USERPROFILE%\.local\bin\claude.exe");
 
-    private static string NormalizeModel(string? model)
-    {
-        if (string.IsNullOrWhiteSpace(model))
-        {
-            return string.Empty;
-        }
-
-        string trimmed = model.Trim();
-        if (!ValidModelRegex.IsMatch(trimmed))
-        {
-            throw new InvalidOperationException(
-                "Claude model name contains invalid characters. Allowed characters: letters, digits, '.', '_', ':', '/', and '-'.");
-        }
-
-        return trimmed;
-    }
-
-    private Process EnsureResidentProcess(string model)
+    private Process EnsureResidentProcess(string model, string effort, SpeedTierKind speedTier)
     {
         lock (_processLock)
         {
             if (_process is not null &&
                 !_process.HasExited &&
-                string.Equals(_activeModel, model, StringComparison.Ordinal))
+                string.Equals(_activeModel, model, StringComparison.Ordinal) &&
+                string.Equals(_activeEffort, effort, StringComparison.Ordinal) &&
+                _activeSpeedTier == speedTier)
             {
                 return _process;
             }
@@ -204,8 +162,10 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
 
         ClearStderr();
 
-        ProcessStartInfo startInfo = BuildStartInfo(executablePath, model);
-        var process = new Process { StartInfo = startInfo };
+        var process = new Process
+        {
+            StartInfo = ClaudeCliProtocol.BuildStartInfo(executablePath, model, effort, speedTier, EnsureFastModeSettingsFile),
+        };
         if (!process.Start())
         {
             process.Dispose();
@@ -222,101 +182,53 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
 
             _process = process;
             _activeModel = model;
+            _activeEffort = effort;
+            _activeSpeedTier = speedTier;
         }
 
         _ = DrainStderrAsync(process);
         return process;
     }
 
-    private static ProcessStartInfo BuildStartInfo(string executablePath, string model)
+    private string EnsureFastModeSettingsFile()
     {
-        string systemPrompt = UnfoldPromptBuilder.BuildSystemPrompt();
-        var startInfo = new ProcessStartInfo
+        lock (_processLock)
         {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardInputEncoding = Utf8NoBom,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-            // Run from temp so Claude CLI never picks up a repository CLAUDE.md.
-            WorkingDirectory = Path.GetTempPath(),
-        };
-
-        // Strip host Electron/Claude session vars so nested launches from Claude Code or T3 Code do not conflict, while keeping HOME/USERPROFILE for subscription auth.
-        foreach (string name in StrippedEnvironmentVariables)
-        {
-            startInfo.Environment.Remove(name);
-        }
-
-        startInfo.Environment["CLAUDE_CODE_ENTRYPOINT"] = "unfold";
-
-        if (IsBatchScript(executablePath))
-        {
-            if (executablePath.AsSpan().IndexOfAny("\"%\r\n\0&|<>^") >= 0)
+            ThrowIfDisposed();
+            if (!string.IsNullOrEmpty(_fastModeSettingsFilePath) && File.Exists(_fastModeSettingsFilePath))
             {
-                throw new InvalidOperationException("Claude CLI executable path contains unsafe shell characters.");
+                return _fastModeSettingsFilePath;
             }
 
-            string singleLinePrompt = systemPrompt.Replace("\r\n", " ").Replace('\n', ' ');
-            startInfo.FileName = Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe";
-            var sb = new StringBuilder();
-            sb.Append("/d /s /c \"\"")
-                .Append(executablePath)
-                .Append("\" -p --input-format stream-json --output-format stream-json --verbose --tools \"\" --strict-mcp-config --no-session-persistence --effort low --system-prompt ")
-                .Append(QuoteCmdArgument(singleLinePrompt));
-            if (!string.IsNullOrEmpty(model))
-            {
-                sb.Append(" --model ").Append(QuoteCmdArgument(model));
-            }
-            sb.Append('"');
-            startInfo.Arguments = sb.ToString();
-            return startInfo;
+            string path = Path.Combine(Path.GetTempPath(), $"unfold-claude-settings-{Guid.NewGuid():N}.json");
+            File.WriteAllText(path, ClaudeCliProtocol.FastModeSettingsJson, ClaudeCliProtocol.Utf8NoBom);
+            _fastModeSettingsFilePath = path;
+            return path;
         }
-
-        startInfo.FileName = executablePath;
-        // Never pass --bare: it disables OAuth subscription authentication.
-        startInfo.ArgumentList.Add("-p");
-        startInfo.ArgumentList.Add("--input-format");
-        startInfo.ArgumentList.Add("stream-json");
-        startInfo.ArgumentList.Add("--output-format");
-        startInfo.ArgumentList.Add("stream-json");
-        startInfo.ArgumentList.Add("--verbose");
-        startInfo.ArgumentList.Add("--tools");
-        startInfo.ArgumentList.Add(string.Empty);
-        startInfo.ArgumentList.Add("--strict-mcp-config");
-        startInfo.ArgumentList.Add("--no-session-persistence");
-        startInfo.ArgumentList.Add("--effort");
-        startInfo.ArgumentList.Add("low");
-        startInfo.ArgumentList.Add("--system-prompt");
-        startInfo.ArgumentList.Add(systemPrompt);
-
-        if (!string.IsNullOrEmpty(model))
-        {
-            startInfo.ArgumentList.Add("--model");
-            startInfo.ArgumentList.Add(model);
-        }
-
-        return startInfo;
     }
 
-    private static string SerializeUserTurn(string userPrompt)
+    private void DeleteFastModeSettingsFile()
     {
-        return JsonSerializer.Serialize(new
+        string? path;
+        lock (_processLock)
         {
-            type = "user",
-            message = new
-            {
-                role = "user",
-                content = userPrompt,
-            },
-        });
+            path = _fastModeSettingsFilePath;
+            _fastModeSettingsFilePath = null;
+        }
+
+        if (string.IsNullOrEmpty(path)) return;
+        try { if (File.Exists(path)) File.Delete(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    private async Task<string> ReadResultAsync(Process process, CancellationToken cancellationToken)
+    private async Task<string> ReadResultAsync(
+        Process process,
+        Action<string>? onPartialSummary,
+        CancellationToken cancellationToken)
     {
+        StringBuilder? streamBuffer = onPartialSummary is null ? null : new StringBuilder();
+        int lastEmittedLength = 0;
+
         while (true)
         {
             string? line = await process.StandardOutput.ReadLineAsync(cancellationToken).ConfigureAwait(false);
@@ -329,72 +241,30 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
                         : $"Claude CLI process exited before returning a result: {stderr}");
             }
 
-            if (string.IsNullOrWhiteSpace(line))
+            if (string.IsNullOrWhiteSpace(line)) continue;
+
+            if (ClaudeCliProtocol.TryProcessStreamLine(line, streamBuffer, out bool deltaAppended, out string? resultText, out bool isError))
             {
-                continue;
+                if (isError)
+                {
+                    throw new InvalidOperationException(
+                        string.IsNullOrWhiteSpace(resultText)
+                            ? "Claude CLI returned an error result."
+                            : $"Claude CLI error: {resultText}");
+                }
+
+                return resultText ?? string.Empty;
             }
 
-            if (!TryParseResultLine(line, out string? resultText, out bool isError))
+            if (deltaAppended && onPartialSummary is not null && streamBuffer is not null)
             {
-                continue;
+                string? partial = UnfoldResponseParser.TryExtractPartialSummary(streamBuffer.ToString());
+                if (partial is not null && partial.Length > lastEmittedLength)
+                {
+                    lastEmittedLength = partial.Length;
+                    onPartialSummary(partial);
+                }
             }
-
-            if (isError)
-            {
-                throw new InvalidOperationException(
-                    string.IsNullOrWhiteSpace(resultText)
-                        ? "Claude CLI returned an error result."
-                        : $"Claude CLI error: {resultText}");
-            }
-
-            return resultText ?? string.Empty;
-        }
-    }
-
-    private static bool TryParseResultLine(string line, out string? resultText, out bool isError)
-    {
-        resultText = null;
-        isError = false;
-
-        try
-        {
-            using JsonDocument doc = JsonDocument.Parse(line);
-            JsonElement root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-            {
-                return false;
-            }
-
-            if (!root.TryGetProperty("type", out JsonElement typeElement) ||
-                typeElement.ValueKind != JsonValueKind.String ||
-                !string.Equals(typeElement.GetString(), "result", StringComparison.Ordinal))
-            {
-                return false;
-            }
-
-            if (root.TryGetProperty("is_error", out JsonElement errorFlag) &&
-                errorFlag.ValueKind == JsonValueKind.True)
-            {
-                isError = true;
-            }
-
-            if (root.TryGetProperty("result", out JsonElement resultElement) &&
-                resultElement.ValueKind == JsonValueKind.String)
-            {
-                resultText = resultElement.GetString();
-            }
-            else if (isError &&
-                root.TryGetProperty("error", out JsonElement errorElement) &&
-                errorElement.ValueKind == JsonValueKind.String)
-            {
-                resultText = errorElement.GetString();
-            }
-
-            return true;
-        }
-        catch (JsonException)
-        {
-            return false;
         }
     }
 
@@ -402,55 +272,24 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
     {
         try
         {
-            while (true)
+            while (await process.StandardError.ReadLineAsync().ConfigureAwait(false) is { } line)
             {
-                string? line = await process.StandardError.ReadLineAsync().ConfigureAwait(false);
-                if (line is null)
-                {
-                    break;
-                }
-
-                if (string.IsNullOrWhiteSpace(line))
-                {
-                    continue;
-                }
-
+                if (string.IsNullOrWhiteSpace(line)) continue;
                 lock (_stderrLock)
                 {
-                    if (_stderrLines.Count >= MaxStderrLines)
-                    {
-                        _stderrLines.Dequeue();
-                    }
-
+                    if (_stderrLines.Count >= MaxStderrLines) _stderrLines.Dequeue();
                     _stderrLines.Enqueue(line.Trim());
                 }
             }
         }
-        catch (ObjectDisposedException)
-        {
-        }
-        catch (InvalidOperationException)
-        {
-        }
-        catch (IOException)
-        {
-        }
+        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException or IOException) { }
     }
 
-    private void ClearStderr()
-    {
-        lock (_stderrLock)
-        {
-            _stderrLines.Clear();
-        }
-    }
+    private void ClearStderr() { lock (_stderrLock) _stderrLines.Clear(); }
 
     private string GetRecentStderr()
     {
-        lock (_stderrLock)
-        {
-            return _stderrLines.Count == 0 ? string.Empty : string.Join(Environment.NewLine, _stderrLines);
-        }
+        lock (_stderrLock) return _stderrLines.Count == 0 ? string.Empty : string.Join(Environment.NewLine, _stderrLines);
     }
 
     private void TearDownProcess()
@@ -461,87 +300,27 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
             process = _process;
             _process = null;
             _activeModel = null;
+            _activeEffort = null;
+            _activeSpeedTier = SpeedTierKind.Default;
         }
 
-        if (process is not null)
-        {
-            KillAndDisposeProcess(process);
-        }
+        if (process is not null) KillAndDisposeProcess(process);
     }
 
     private static void KillAndDisposeProcess(Process process)
     {
-        try
-        {
-            if (!process.HasExited)
-            {
-                process.Kill(entireProcessTree: true);
-            }
-        }
-        catch (InvalidOperationException)
-        {
-        }
-        catch (NotSupportedException)
-        {
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-        }
+        try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or Win32Exception) { }
 
-        try
-        {
-            process.Dispose();
-        }
-        catch (InvalidOperationException)
-        {
-        }
+        try { process.Dispose(); }
+        catch (InvalidOperationException) { }
     }
 
-    private void ThrowIfDisposed()
-    {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-    }
+    private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
     private void ReleaseGateSafely()
     {
-        try
-        {
-            _gate.Release();
-        }
-        catch (ObjectDisposedException)
-        {
-        }
-    }
-
-    private static bool IsBatchScript(string path)
-    {
-        string ext = Path.GetExtension(path);
-        return string.Equals(ext, ".cmd", StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(ext, ".bat", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static string QuoteCmdArgument(string value)
-    {
-        // cmd.exe treats \" as a quote toggle rather than an escape, so strip unsafe shell characters and avoid ".
-        string sanitized = value
-            .Replace("\r\n", " ")
-            .Replace('\r', ' ')
-            .Replace('\n', ' ')
-            .Replace('"', '\'');
-
-        var sb = new StringBuilder(sanitized.Length + 2);
-        sb.Append('"');
-        foreach (char c in sanitized)
-        {
-            if (c is '%' or '&' or '|' or '<' or '>' or '^' or '\0')
-            {
-                continue;
-            }
-
-            sb.Append(c);
-        }
-
-        sb.Append('"');
-        return sb.ToString();
+        try { _gate.Release(); }
+        catch (ObjectDisposedException) { }
     }
 }

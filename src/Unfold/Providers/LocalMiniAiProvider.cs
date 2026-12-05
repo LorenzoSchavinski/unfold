@@ -21,10 +21,11 @@ public sealed class LocalMiniAiProvider : IUnfoldProvider
         return Task.CompletedTask;
     }
 
-    public Task<UnfoldDefinition> ExplainAsync(
+    public Task<ProviderExecutionResult> ExplainAsync(
         CaptureContext context,
         AppSettings settings,
         IReadOnlyCollection<string> knownTerms,
+        Action<string>? onPartialSummary,
         CancellationToken cancellationToken)
     {
         throw new NotSupportedException(

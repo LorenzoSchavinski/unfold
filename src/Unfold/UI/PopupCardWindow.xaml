@@ -64,16 +64,30 @@
                     </Border>
                 </WrapPanel>
 
-                <Button x:Name="LockButton"
-                        Grid.Column="1"
-                        Style="{DynamicResource SubtleButtonStyle}"
-                        Content="Pin"
-                        FontSize="11"
-                        Padding="8,3"
-                        VerticalAlignment="Top"
-                        Cursor="Hand"
-                        Focusable="False"
-                        Click="LockButton_Click" />
+                <StackPanel Grid.Column="1"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Top">
+                    <Button x:Name="TranslateToggleButton"
+                            Style="{DynamicResource SubtleButtonStyle}"
+                            Content="PT"
+                            FontSize="11"
+                            Padding="7,3"
+                            Margin="0,0,5,0"
+                            VerticalAlignment="Top"
+                            Cursor="Hand"
+                            Focusable="False"
+                            Visibility="Collapsed"
+                            Click="TranslateToggleButton_Click" />
+                    <Button x:Name="LockButton"
+                            Style="{DynamicResource SubtleButtonStyle}"
+                            Content="Pin"
+                            FontSize="11"
+                            Padding="8,3"
+                            VerticalAlignment="Top"
+                            Cursor="Hand"
+                            Focusable="False"
+                            Click="LockButton_Click" />
+                </StackPanel>
             </Grid>
 
             <!-- Thin 2px hover-hold lock progress bar -->

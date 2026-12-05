@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -20,6 +21,7 @@ public sealed class SelectionCapture
     {
         cancellationToken.ThrowIfCancellationRequested();
 
+        Stopwatch sw = Stopwatch.StartNew();
         string sourceAppTitle = NativeMethods.GetWindowTitle(NativeMethods.GetForegroundWindow());
         NativeMethods.POINT cursor = NativeMethods.GetCurrentCursorPos();
         var anchorPoint = new ScreenPoint(cursor.X, cursor.Y);
@@ -27,6 +29,7 @@ public sealed class SelectionCapture
         CaptureContext? uiaContext = await TryCaptureViaUiAutomationAsync(
             sourceAppTitle,
             anchorPoint,
+            sw,
             cancellationToken).ConfigureAwait(false);
         if (uiaContext is not null)
         {
@@ -36,12 +39,14 @@ public sealed class SelectionCapture
         return await TryCaptureViaClipboardAsync(
             sourceAppTitle,
             anchorPoint,
+            sw,
             cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<CaptureContext?> TryCaptureViaUiAutomationAsync(
         string sourceAppTitle,
         ScreenPoint anchorPoint,
+        Stopwatch sw,
         CancellationToken cancellationToken)
     {
         Task<(string Term, string Paragraph)?> worker = Task.Run(ReadUiaSelection);
@@ -71,12 +76,15 @@ public sealed class SelectionCapture
             paragraph = term;
         }
 
+        sw.Stop();
         return new CaptureContext(
             term,
             paragraph,
             sourceAppTitle,
             anchorPoint,
-            CaptureTriggerKind.Selection);
+            CaptureTriggerKind.Selection,
+            CaptureSource: "Selection",
+            CaptureMs: sw.ElapsedMilliseconds);
     }
 
     private static (string Term, string Paragraph)? ReadUiaSelection()
@@ -131,6 +139,7 @@ public sealed class SelectionCapture
     private static async Task<CaptureContext?> TryCaptureViaClipboardAsync(
         string sourceAppTitle,
         ScreenPoint anchorPoint,
+        Stopwatch sw,
         CancellationToken cancellationToken)
     {
         Dispatcher? dispatcher = Application.Current?.Dispatcher;
@@ -199,12 +208,15 @@ public sealed class SelectionCapture
                 paragraph = trimmed;
             }
 
+            sw.Stop();
             return new CaptureContext(
                 term,
                 paragraph,
                 sourceAppTitle,
                 anchorPoint,
-                CaptureTriggerKind.Selection);
+                CaptureTriggerKind.Selection,
+                CaptureSource: "Selection",
+                CaptureMs: sw.ElapsedMilliseconds);
         }
         finally
         {

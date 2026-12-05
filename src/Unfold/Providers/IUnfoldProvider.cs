@@ -13,15 +13,27 @@ public sealed record ProviderAvailability(
     string StatusDetail
 );
 
+public sealed record ProviderExecutionResult(
+    UnfoldDefinition Definition,
+    string SystemPrompt,
+    string UserPrompt,
+    string RawResponse,
+    string ModelUsed,
+    string EffortUsed,
+    string SpeedTierUsed,
+    long ProviderMs
+);
+
 public interface IUnfoldProvider : IDisposable
 {
     AiProviderKind Kind { get; }
     string DisplayName { get; }
     ProviderAvailability CheckAvailability();
     Task WarmUpAsync(AppSettings settings, CancellationToken cancellationToken);
-    Task<UnfoldDefinition> ExplainAsync(
+    Task<ProviderExecutionResult> ExplainAsync(
         CaptureContext context,
         AppSettings settings,
         IReadOnlyCollection<string> knownTerms,
+        Action<string>? onPartialSummary,
         CancellationToken cancellationToken);
 }

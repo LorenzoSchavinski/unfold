@@ -48,21 +48,34 @@ public sealed class DefinitionCacheStore
         }
     }
 
-    public static string BuildKey(string term, string topic, bool includeExample, bool includeDocs, bool includeFollowUp)
+    public static string BuildKey(
+        string term,
+        string topic,
+        bool includeExample,
+        bool includeDocs,
+        bool includeFollowUp,
+        string outputLanguage = "English")
     {
         string normalizedTerm = KnownWordsStore.NormalizeTerm(term);
         string normalizedTopic = KnownWordsStore.NormalizeTerm(topic);
-        return $"{normalizedTerm}|{normalizedTopic}|{(includeExample ? '1' : '0')}{(includeDocs ? '1' : '0')}{(includeFollowUp ? '1' : '0')}";
+        string normalizedLanguage = NormalizeOutputLanguage(outputLanguage);
+        return $"{normalizedTerm}|{normalizedTopic}|{(includeExample ? '1' : '0')}{(includeDocs ? '1' : '0')}{(includeFollowUp ? '1' : '0')}|{normalizedLanguage}";
     }
 
-    public UnfoldDefinition? TryGet(string term, string topic, bool includeExample, bool includeDocs, bool includeFollowUp)
+    public UnfoldDefinition? TryGet(
+        string term,
+        string topic,
+        bool includeExample,
+        bool includeDocs,
+        bool includeFollowUp,
+        string outputLanguage = "English")
     {
         if (KnownWordsStore.NormalizeTerm(term).Length == 0)
         {
             return null;
         }
 
-        string key = BuildKey(term, topic, includeExample, includeDocs, includeFollowUp);
+        string key = BuildKey(term, topic, includeExample, includeDocs, includeFollowUp, outputLanguage);
 
         lock (_gate)
         {
@@ -81,14 +94,19 @@ public sealed class DefinitionCacheStore
         }
     }
 
-    public void Put(UnfoldDefinition definition, bool includeExample, bool includeDocs, bool includeFollowUp)
+    public void Put(
+        UnfoldDefinition definition,
+        bool includeExample,
+        bool includeDocs,
+        bool includeFollowUp,
+        string outputLanguage = "English")
     {
         if (definition is null)
         {
             throw new ArgumentNullException(nameof(definition));
         }
 
-        string key = BuildKey(definition.Term, definition.Topic, includeExample, includeDocs, includeFollowUp);
+        string key = BuildKey(definition.Term, definition.Topic, includeExample, includeDocs, includeFollowUp, outputLanguage);
         UnfoldDefinition storedDefinition = WithFromCache(definition, fromCache: false);
         CachedDefinitionEntry entry = new CachedDefinitionEntry(key, storedDefinition, DateTimeOffset.UtcNow);
 
@@ -129,6 +147,12 @@ public sealed class DefinitionCacheStore
             _sequence = 0;
             JsonFileStore.SaveAtomic(_filePath, new List<CachedDefinitionEntry>());
         }
+    }
+
+    private static string NormalizeOutputLanguage(string? outputLanguage)
+    {
+        string normalized = KnownWordsStore.NormalizeTerm(outputLanguage ?? string.Empty);
+        return normalized.Length == 0 ? "english" : normalized;
     }
 
     private static UnfoldDefinition WithFromCache(UnfoldDefinition definition, bool fromCache)

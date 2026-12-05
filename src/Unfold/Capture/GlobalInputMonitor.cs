@@ -25,7 +25,8 @@ public sealed class GlobalInputMonitor : IDisposable
     private const uint VkRMenu = 0xA5;
 
     private const int MoveResetThresholdPx = 6;
-    private const int SameSpotThresholdPx = 10;
+    private const int SameSpotThresholdPx = 28;
+    private const int OpenPopupSameSpotThresholdPx = 48;
 
     private static readonly IntPtr HwndMessage = new IntPtr(-3);
 
@@ -293,7 +294,8 @@ public sealed class GlobalInputMonitor : IDisposable
             return;
         }
 
-        if (_lastTriggeredPoint is not null && ExceedsDistance(point, _lastTriggeredPoint, SameSpotThresholdPx))
+        if (_lastTriggeredPoint is not null &&
+            ExceedsDistance(point, _lastTriggeredPoint, GetEffectiveSameSpotThresholdPx()))
         {
             _lastTriggeredPoint = null;
         }
@@ -334,7 +336,8 @@ public sealed class GlobalInputMonitor : IDisposable
         NativeMethods.POINT cursor = NativeMethods.GetCurrentCursorPos();
         var point = new ScreenPoint(cursor.X, cursor.Y);
 
-        if (_lastTriggeredPoint is not null && !ExceedsDistance(point, _lastTriggeredPoint, SameSpotThresholdPx))
+        if (_lastTriggeredPoint is not null &&
+            !ExceedsDistance(point, _lastTriggeredPoint, GetEffectiveSameSpotThresholdPx()))
         {
             return;
         }
@@ -369,7 +372,8 @@ public sealed class GlobalInputMonitor : IDisposable
 
         ScreenPoint point = _pendingHoverPoint ?? GetCurrentCursorScreenPoint();
 
-        if (_lastTriggeredPoint is not null && !ExceedsDistance(point, _lastTriggeredPoint, SameSpotThresholdPx))
+        if (_lastTriggeredPoint is not null &&
+            !ExceedsDistance(point, _lastTriggeredPoint, GetEffectiveSameSpotThresholdPx()))
         {
             return;
         }
@@ -449,6 +453,9 @@ public sealed class GlobalInputMonitor : IDisposable
         HoverModifierKey.Shift => vkCode == NativeMethods.VK_SHIFT || vkCode == VkLShift || vkCode == VkRShift,
         _ => false
     };
+
+    private int GetEffectiveSameSpotThresholdPx() =>
+        _hasOpenPopups() ? OpenPopupSameSpotThresholdPx : SameSpotThresholdPx;
 
     private static bool ExceedsDistance(ScreenPoint a, ScreenPoint b, int thresholdPx)
     {

@@ -111,10 +111,11 @@ public sealed class ProviderRouter : IDisposable
         return provider.WarmUpAsync(settings, cancellationToken);
     }
 
-    public Task<UnfoldDefinition> ExplainAsync(
+    public Task<ProviderExecutionResult> ExplainAsync(
         CaptureContext context,
         AppSettings settings,
         IReadOnlyCollection<string> knownTerms,
+        Action<string>? onPartialSummary,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -122,7 +123,7 @@ public sealed class ProviderRouter : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         IUnfoldProvider provider = ResolveActiveProvider(settings);
-        return provider.ExplainAsync(context, settings, knownTerms, cancellationToken);
+        return provider.ExplainAsync(context, settings, knownTerms, onPartialSummary, cancellationToken);
     }
 
     public void Dispose()

@@ -25,10 +25,12 @@ public partial class App : Application
     private CancellationTokenSource? _shutdownCts;
     private CancellationTokenSource? _captureCts;
     private SettingsStore? _settingsStore;
+    private DebugLogStore? _debugLogStore;
     private KnownWordsStore? _knownWordsStore;
     private DefinitionCacheStore? _cacheStore;
     private ProviderRouter? _providerRouter;
     private UnfoldLookupService? _lookupService;
+    private TranslationService? _translationService;
     private ScreenCaptureService? _captureService;
     private PopupStackManager? _popupStackManager;
     private GlobalInputMonitor? _inputMonitor;
@@ -56,12 +58,16 @@ public partial class App : Application
         _shutdownCts = new CancellationTokenSource();
 
         _settingsStore = new SettingsStore();
+        _debugLogStore = new DebugLogStore(_settingsStore);
+        ThemeApplicator.Apply(_settingsStore.Current.Appearance);
+
         _knownWordsStore = new KnownWordsStore();
         _cacheStore = new DefinitionCacheStore();
         _providerRouter = ProviderRouter.CreateDefault();
-        _lookupService = new UnfoldLookupService(_settingsStore, _knownWordsStore, _cacheStore, _providerRouter);
-        _captureService = ScreenCaptureService.CreateDefault();
-        _popupStackManager = new PopupStackManager(_settingsStore, _knownWordsStore, _lookupService);
+        _lookupService = new UnfoldLookupService(_settingsStore, _knownWordsStore, _cacheStore, _providerRouter, _debugLogStore);
+        _translationService = new TranslationService(_debugLogStore);
+        _captureService = ScreenCaptureService.CreateDefault(_settingsStore);
+        _popupStackManager = new PopupStackManager(_settingsStore, _knownWordsStore, _lookupService, _translationService);
         _inputMonitor = new GlobalInputMonitor(
             _settingsStore,
             _popupStackManager.IsPointInsideAnyPopup,
@@ -79,6 +85,7 @@ public partial class App : Application
 
         _trayIconService.OpenSettingsRequested += OnOpenSettingsRequested;
         _trayIconService.OpenKnownWordsRequested += OnOpenKnownWordsRequested;
+        _trayIconService.OpenDebugRequested += OnOpenDebugRequested;
         _trayIconService.ExitRequested += OnExitRequested;
 
         _inputMonitor.Start();
@@ -113,6 +120,7 @@ public partial class App : Application
         {
             _trayIconService.OpenSettingsRequested -= OnOpenSettingsRequested;
             _trayIconService.OpenKnownWordsRequested -= OnOpenKnownWordsRequested;
+            _trayIconService.OpenDebugRequested -= OnOpenDebugRequested;
             _trayIconService.ExitRequested -= OnExitRequested;
         }
 
@@ -133,6 +141,7 @@ public partial class App : Application
         _popupStackManager?.Dispose();
         _trayIconService?.Dispose();
         _captureService?.Dispose();
+        _translationService?.Dispose();
         _lookupService?.Dispose();
         _providerRouter?.Dispose();
         _shutdownCts?.Dispose();
@@ -280,7 +289,12 @@ public partial class App : Application
 
     private void OnOpenKnownWordsRequested()
     {
-        ShowSettingsWindow(tabIndex: 1);
+        ShowSettingsWindow(tabIndex: 2);
+    }
+
+    private void OnOpenDebugRequested()
+    {
+        ShowSettingsWindow(tabIndex: 3);
     }
 
     private void OnExitRequested()
@@ -314,7 +328,7 @@ public partial class App : Application
             return;
         }
 
-        if (_settingsStore is null || _knownWordsStore is null || _cacheStore is null || _lookupService is null)
+        if (_settingsStore is null || _knownWordsStore is null || _cacheStore is null || _lookupService is null || _debugLogStore is null)
         {
             return;
         }
@@ -326,6 +340,7 @@ public partial class App : Application
                 _knownWordsStore,
                 _cacheStore,
                 _lookupService,
+                _debugLogStore,
                 tabIndex);
             _settingsWindow.Closed += OnSettingsWindowClosed;
             _settingsWindow.Show();
@@ -374,26 +389,22 @@ public partial class App : Application
         {
             CancellationTokenSource? activeCaptureCts = Interlocked.Exchange(ref _captureCts, null);
             CancelSafely(activeCaptureCts);
+            InvokeOnUiThread(() => _popupStackManager?.DismissTopOrAll(true));
+        }
 
-            if (Dispatcher.CheckAccess())
-            {
-                _popupStackManager?.DismissTopOrAll(true);
-            }
-            else if (!Dispatcher.HasShutdownStarted)
-            {
-                _ = Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    if (!_exiting)
-                    {
-                        _popupStackManager?.DismissTopOrAll(true);
-                    }
-                }));
-            }
+        if (updated.Appearance != previous.Appearance)
+        {
+            AppearanceSettings appearance = updated.Appearance;
+            InvokeOnUiThread(() => ThemeApplicator.Apply(appearance));
         }
 
         bool becameEnabled = !previous.LearningModeEnabled && updated.LearningModeEnabled;
-        bool switchedProvider = updated.LearningModeEnabled && updated.Provider != previous.Provider;
-        if (becameEnabled || switchedProvider)
+        bool warmUpSettingChanged = updated.LearningModeEnabled &&
+            (updated.Provider != previous.Provider ||
+             !string.Equals(updated.EffortLevel, previous.EffortLevel, StringComparison.Ordinal) ||
+             updated.SpeedTier != previous.SpeedTier ||
+             !string.Equals(updated.ClaudeModel, previous.ClaudeModel, StringComparison.Ordinal));
+        if (becameEnabled || warmUpSettingChanged)
         {
             TriggerBackgroundWarmUp();
         }
@@ -460,6 +471,30 @@ public partial class App : Application
         }
         catch
         {
+        }
+    }
+
+    private void InvokeOnUiThread(Action action)
+    {
+        if (Dispatcher.CheckAccess())
+        {
+            if (!_exiting)
+            {
+                action();
+            }
+
+            return;
+        }
+
+        if (!Dispatcher.HasShutdownStarted)
+        {
+            _ = Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!_exiting)
+                {
+                    action();
+                }
+            }));
         }
     }
 

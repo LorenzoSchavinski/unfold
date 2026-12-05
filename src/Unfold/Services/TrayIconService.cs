@@ -21,6 +21,7 @@ public sealed class TrayIconService : IDisposable
     private readonly WinForms.ToolStripMenuItem _learningModeItem;
     private readonly WinForms.ToolStripMenuItem _settingsItem;
     private readonly WinForms.ToolStripMenuItem _knownWordsItem;
+    private readonly WinForms.ToolStripMenuItem _debugInspectorItem;
     private readonly WinForms.ToolStripMenuItem _exitItem;
     private readonly WinForms.ContextMenuStrip _contextMenu;
     private readonly WinForms.NotifyIcon _notifyIcon;
@@ -28,6 +29,7 @@ public sealed class TrayIconService : IDisposable
 
     public event Action? OpenSettingsRequested;
     public event Action? OpenKnownWordsRequested;
+    public event Action? OpenDebugRequested;
     public event Action? ExitRequested;
 
     public TrayIconService(SettingsStore settingsStore)
@@ -51,6 +53,9 @@ public sealed class TrayIconService : IDisposable
         _knownWordsItem = new WinForms.ToolStripMenuItem("Known Words...");
         _knownWordsItem.Click += OnKnownWordsClick;
 
+        _debugInspectorItem = new WinForms.ToolStripMenuItem("Debug Inspector...");
+        _debugInspectorItem.Click += OnDebugInspectorClick;
+
         _exitItem = new WinForms.ToolStripMenuItem("Quit Unfold");
         _exitItem.Click += OnExitClick;
 
@@ -58,6 +63,7 @@ public sealed class TrayIconService : IDisposable
         _contextMenu.Items.Add(_learningModeItem);
         _contextMenu.Items.Add(_settingsItem);
         _contextMenu.Items.Add(_knownWordsItem);
+        _contextMenu.Items.Add(_debugInspectorItem);
         _contextMenu.Items.Add(new WinForms.ToolStripSeparator());
         _contextMenu.Items.Add(_exitItem);
 
@@ -79,8 +85,10 @@ public sealed class TrayIconService : IDisposable
             return;
         }
 
-        bool enabled = _settingsStore.Current.LearningModeEnabled;
+        AppSettings settings = _settingsStore.Current;
+        bool enabled = settings.LearningModeEnabled;
         _learningModeItem.Checked = enabled;
+        _debugInspectorItem.Visible = settings.DebugModeEnabled;
         _notifyIcon.Icon = enabled ? _activeIcon : _pausedIcon;
 
         string text = enabled ? "Unfold (Learning Mode ON)" : "Unfold (Paused)";
@@ -101,6 +109,7 @@ public sealed class TrayIconService : IDisposable
         _learningModeItem.Click -= OnLearningModeClick;
         _settingsItem.Click -= OnSettingsClick;
         _knownWordsItem.Click -= OnKnownWordsClick;
+        _debugInspectorItem.Click -= OnDebugInspectorClick;
         _exitItem.Click -= OnExitClick;
 
         _notifyIcon.Visible = false;
@@ -148,6 +157,11 @@ public sealed class TrayIconService : IDisposable
     private void OnKnownWordsClick(object? sender, EventArgs e)
     {
         OpenKnownWordsRequested?.Invoke();
+    }
+
+    private void OnDebugInspectorClick(object? sender, EventArgs e)
+    {
+        OpenDebugRequested?.Invoke();
     }
 
     private void OnExitClick(object? sender, EventArgs e)

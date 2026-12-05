@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
-using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Documents;
 using System.Windows.Input;
@@ -24,68 +22,77 @@ public partial class PopupCardWindow : Window
 
     private readonly DispatcherTimer _nestedHoverTimer;
     private readonly DispatcherTimer _copiedResetTimer;
-
     private string? _pendingHoverTerm;
     private string? _officialDocsUrl;
     private string? _followUpPrompt;
+    private AppSettings? _lastSettings;
+    private Func<string, bool>? _lastIsKnown;
+    private string? _streamingPartialSummary;
+    private string? _translatedSummary;
+    private string? _translatedExample;
+    private string _targetTranslateShortCode = "TR";
+    private string _originalShortCode = "EN";
 
     public PopupCardWindow(int depth)
     {
         Depth = depth;
         InitializeComponent();
 
-        _nestedHoverTimer = new DispatcherTimer
-        {
-            Interval = TimeSpan.FromMilliseconds(NestedTermHoverDelayMs),
-        };
+        _nestedHoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(NestedTermHoverDelayMs) };
         _nestedHoverTimer.Tick += NestedHoverTimer_Tick;
-
-        _copiedResetTimer = new DispatcherTimer
-        {
-            Interval = TimeSpan.FromMilliseconds(CopiedConfirmationDurationMs),
-        };
+        _copiedResetTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(CopiedConfirmationDurationMs) };
         _copiedResetTimer.Tick += CopiedResetTimer_Tick;
     }
 
     public int Depth { get; }
-
     public bool IsLocked { get; private set; }
-
+    public bool IsShowingTranslation { get; private set; }
     public string CurrentTerm { get; private set; } = string.Empty;
-
     public UnfoldDefinition? CurrentDefinition { get; private set; }
 
     public event Action<PopupCardWindow, string, ScreenPoint>? NestedTermHovered;
-
     public event Action<PopupCardWindow, string, ScreenPoint>? NestedTermClicked;
-
     public event Action<PopupCardWindow>? LockToggleRequested;
-
     public event Action<PopupCardWindow>? MarkKnownRequested;
-
+    public event Action<PopupCardWindow>? TranslateToggleRequested;
     public event Action<PopupCardWindow>? PointerEnteredCard;
-
     public event Action<PopupCardWindow>? PointerLeftCard;
 
-    public void SetLoading(string term)
+    public void ApplyAppearance(AppearanceSettings appearance)
     {
-        StopPendingHover();
-        ResetAskDeeperButton();
+        ArgumentNullException.ThrowIfNull(appearance);
 
+        AppearanceSettings clean = appearance.Sanitize();
+        Width = clean.PopupWidth;
+        MaxWidth = clean.PopupWidth + 24;
+
+        FontFamily family = ThemeApplicator.CreateFontFamily(clean.FontFamily);
+        SummaryTextBlock.FontFamily = family;
+        SummaryTextBlock.FontSize = clean.PopupFontSize;
+        SummaryTextBlock.LineHeight = Math.Round(clean.PopupFontSize * 1.48);
+        SummaryTextBlock.FontWeight = ThemeApplicator.ParseFontWeight(clean.PopupFontWeight);
+
+        TermText.FontFamily = family;
+        TermText.FontSize = clean.PopupFontSize + 1.5;
+        TopicText.FontFamily = family;
+        ProviderBadgeText.FontFamily = family;
+    }
+
+    public void SetLoading(string term) =>
+        ResetToStatus(term, string.Empty, "Looking up...", "TextMutedBrush");
+
+    public void SetStreamingSummary(string term, string partialSummary, AppSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        ApplyAppearance(settings.Appearance);
+        _lastSettings = settings;
         CurrentTerm = term ?? string.Empty;
-        CurrentDefinition = null;
-        _officialDocsUrl = null;
-        _followUpPrompt = null;
-
         TermText.Text = CurrentTerm;
-        TopicPill.Visibility = Visibility.Collapsed;
+        _streamingPartialSummary = partialSummary;
 
-        SummaryTextBlock.Inlines.Clear();
-        SummaryTextBlock.SetResourceReference(TextElement.ForegroundProperty, "TextMutedBrush");
-        SummaryTextBlock.Inlines.Add(new Run("Looking up..."));
-
-        ExtrasPanel.Visibility = Visibility.Collapsed;
-        FooterContainer.Visibility = Visibility.Collapsed;
+        if (!string.IsNullOrWhiteSpace(partialSummary))
+            RenderSummary(partialSummary, Array.Empty<string>(), settings, static _ => false);
     }
 
     public void SetDefinition(UnfoldDefinition definition, AppSettings settings, Func<string, bool> isKnown)
@@ -96,44 +103,204 @@ public partial class PopupCardWindow : Window
 
         StopPendingHover();
         ResetAskDeeperButton();
+        ResetTranslationState();
+
+        ApplyAppearance(settings.Appearance);
+        _lastSettings = settings;
+        _lastIsKnown = isKnown;
+        _streamingPartialSummary = null;
 
         CurrentTerm = definition.Term;
         CurrentDefinition = definition;
-
         TermText.Text = definition.Term;
 
-        if (!string.IsNullOrWhiteSpace(definition.Topic))
+        bool hasTopic = !string.IsNullOrWhiteSpace(definition.Topic);
+        TopicText.Text = hasTopic ? definition.Topic.Trim() : string.Empty;
+        TopicPill.Visibility = hasTopic ? Visibility.Visible : Visibility.Collapsed;
+
+        RenderSummary(definition.Summary, definition.RelatedTerms, settings, isKnown);
+        ApplyExtras(definition, settings, definition.QuickExample);
+        UpdateTranslateButtonVisibility(settings);
+        UpdateKnownButtonState(isKnown(definition.Term));
+
+        ProviderBadgeText.Text = definition.FromCache ? $"{definition.ProviderUsed} · saved" : definition.ProviderUsed;
+        FooterContainer.Visibility = Visibility.Visible;
+    }
+
+    public void SetTranslationLoading()
+    {
+        TranslateToggleButton.IsEnabled = false;
+        TranslateToggleButton.Content = "...";
+        TranslateToggleButton.SetResourceReference(ForegroundProperty, "TextMutedBrush");
+    }
+
+    public void SetTranslatedContent(string translatedSummary, string? translatedExample, string targetShortCode)
+    {
+        ArgumentNullException.ThrowIfNull(translatedSummary);
+
+        StopPendingHover();
+        IsShowingTranslation = true;
+        _translatedSummary = translatedSummary;
+        _translatedExample = translatedExample;
+        if (!string.IsNullOrWhiteSpace(targetShortCode)) _targetTranslateShortCode = targetShortCode.Trim();
+
+        AppSettings settings = _lastSettings ?? new AppSettings();
+        RenderSummary(translatedSummary, Array.Empty<string>(), settings, static _ => false);
+        if (CurrentDefinition is UnfoldDefinition def) ApplyExtras(def, settings, translatedExample ?? def.QuickExample);
+        SetTranslateButtonStyle(_originalShortCode, "AccentTermBrush", "Show original");
+    }
+
+    public void ShowOriginalContent()
+    {
+        StopPendingHover();
+        IsShowingTranslation = false;
+
+        AppSettings settings = _lastSettings ?? new AppSettings();
+        if (CurrentDefinition is UnfoldDefinition def)
         {
-            TopicText.Text = definition.Topic.Trim();
-            TopicPill.Visibility = Visibility.Visible;
+            RenderSummary(def.Summary, def.RelatedTerms, settings, _lastIsKnown ?? (static _ => false));
+            ApplyExtras(def, settings, def.QuickExample);
+        }
+
+        SetTranslateButtonStyle(_targetTranslateShortCode, "TextSecondaryBrush", $"Translate to {settings.TranslateLanguage}");
+    }
+
+    public void SetTranslationError(string message)
+    {
+        IsShowingTranslation = false;
+        SetTranslateButtonStyle(
+            _targetTranslateShortCode,
+            "DangerBrush",
+            string.IsNullOrWhiteSpace(message) ? "Translation failed" : message.Trim());
+    }
+
+    public void RefreshForSettings(AppSettings settings, Func<string, bool> isKnown)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(isKnown);
+
+        ApplyAppearance(settings.Appearance);
+        _lastSettings = settings;
+        _lastIsKnown = isKnown;
+
+        if (CurrentDefinition is not UnfoldDefinition def)
+        {
+            if (!string.IsNullOrWhiteSpace(_streamingPartialSummary))
+                SetStreamingSummary(CurrentTerm, _streamingPartialSummary, settings);
+            return;
+        }
+
+        UpdateTranslateButtonVisibility(settings);
+        if (IsShowingTranslation && !string.IsNullOrEmpty(_translatedSummary))
+        {
+            RenderSummary(_translatedSummary, Array.Empty<string>(), settings, static _ => false);
+            ApplyExtras(def, settings, _translatedExample ?? def.QuickExample);
+            SetTranslateButtonStyle(_originalShortCode, "AccentTermBrush", "Show original");
         }
         else
         {
-            TopicPill.Visibility = Visibility.Collapsed;
+            RenderSummary(def.Summary, def.RelatedTerms, settings, isKnown);
+            ApplyExtras(def, settings, def.QuickExample);
         }
 
+        UpdateKnownButtonState(isKnown(def.Term));
+    }
+
+    public void SetError(string term, string message) =>
+        ResetToStatus(
+            term, "Lookup error",
+            string.IsNullOrWhiteSpace(message) ? "Could not load definition." : message.Trim(),
+            "DangerBrush");
+
+    public void SetLocked(bool locked)
+    {
+        IsLocked = locked;
+        CardBorder.SetResourceReference(
+            System.Windows.Controls.Border.BorderBrushProperty,
+            locked ? "BorderLockedBrush" : "BorderSubtleBrush");
+        LockButton.Content = locked ? "Pinned" : "Pin";
+        LockButton.SetResourceReference(ForegroundProperty, locked ? "AccentMintBrush" : "TextSecondaryBrush");
+        if (locked) HideLockProgress();
+    }
+
+    public void SetLockProgress(double progress01)
+    {
+        double clamped = Math.Clamp(progress01, 0.0, 1.0);
+        if (IsLocked || clamped <= 0.0) { HideLockProgress(); return; }
+        LockProgressTrack.Visibility = Visibility.Visible;
+        LockProgressScale.ScaleX = clamped;
+    }
+
+    public bool ContainsPhysicalPoint(ScreenPoint point)
+    {
+        if (!IsVisible || ActualWidth <= 0 || ActualHeight <= 0 || PresentationSource.FromVisual(this) is null)
+            return false;
+
+        Point topLeft = PointToScreen(new Point(0, 0));
+        Point bottomRight = PointToScreen(new Point(ActualWidth, ActualHeight));
+        return point.PhysicalX >= topLeft.X && point.PhysicalX <= bottomRight.X &&
+               point.PhysicalY >= topLeft.Y && point.PhysicalY <= bottomRight.Y;
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        NativeMethods.MakeNoActivateToolWindow(new WindowInteropHelper(this).Handle);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _nestedHoverTimer.Stop();
+        _nestedHoverTimer.Tick -= NestedHoverTimer_Tick;
+        _copiedResetTimer.Stop();
+        _copiedResetTimer.Tick -= CopiedResetTimer_Tick;
+        base.OnClosed(e);
+    }
+
+    private void ResetToStatus(string term, string fallbackTerm, string message, string brushKey)
+    {
+        StopPendingHover();
+        ResetAskDeeperButton();
+        ResetTranslationState();
+
+        CurrentTerm = term ?? string.Empty;
+        CurrentDefinition = null;
+        _officialDocsUrl = null;
+        _followUpPrompt = null;
+        _streamingPartialSummary = null;
+
+        TermText.Text = string.IsNullOrWhiteSpace(CurrentTerm) ? fallbackTerm : CurrentTerm;
+        TopicPill.Visibility = Visibility.Collapsed;
+
+        SummaryTextBlock.Inlines.Clear();
+        SummaryTextBlock.SetResourceReference(TextElement.ForegroundProperty, brushKey);
+        SummaryTextBlock.Inlines.Add(new Run(message));
+
+        ExtrasPanel.Visibility = Visibility.Collapsed;
+        FooterContainer.Visibility = Visibility.Collapsed;
+    }
+
+    private void RenderSummary(string summary, IReadOnlyList<string> relatedTerms, AppSettings settings, Func<string, bool> isKnown)
+    {
         SummaryTextBlock.SetResourceReference(TextElement.ForegroundProperty, "TextSecondaryBrush");
-        RenderSummaryWithNestedTerms(definition.Summary, definition.RelatedTerms, isKnown);
+        SummaryInlineRenderer.Render(
+            SummaryTextBlock.Inlines, summary, relatedTerms, isKnown, settings.BionicReadingEnabled,
+            ThemeApplicator.ParseFontWeight(settings.Appearance.PopupFontWeight),
+            OnNestedTermHoverStart, StopPendingHover, OnNestedTermClick);
+    }
 
-        bool showExample = settings.ShowQuickExample && !string.IsNullOrWhiteSpace(definition.QuickExample);
-        if (showExample)
-        {
-            ExampleText.Text = definition.QuickExample!.Trim();
-            ExampleBorder.Visibility = Visibility.Visible;
-        }
-        else
-        {
-            ExampleText.Text = string.Empty;
-            ExampleBorder.Visibility = Visibility.Collapsed;
-        }
+    private void ApplyExtras(UnfoldDefinition def, AppSettings settings, string? exampleContent)
+    {
+        bool showExample = settings.ShowQuickExample && !string.IsNullOrWhiteSpace(exampleContent);
+        ExampleText.Text = showExample ? exampleContent!.Trim() : string.Empty;
+        ExampleBorder.Visibility = showExample ? Visibility.Visible : Visibility.Collapsed;
 
-        bool showDocs = settings.ShowOfficialDocsLink && TryGetHttpsUri(definition.OfficialDocsUrl, out Uri? docsUri);
+        bool showDocs = settings.ShowOfficialDocsLink && PopupSlot.TryGetHttpsUri(def.OfficialDocsUrl, out Uri? docsUri);
         if (showDocs && docsUri is not null)
         {
             _officialDocsUrl = docsUri.AbsoluteUri;
-            DocsLinkButton.Content = string.IsNullOrWhiteSpace(definition.OfficialDocsLabel)
-                ? "Official docs"
-                : definition.OfficialDocsLabel.Trim();
+            DocsLinkButton.Content = string.IsNullOrWhiteSpace(def.OfficialDocsLabel)
+                ? "Official docs" : def.OfficialDocsLabel.Trim();
             DocsLinkButton.Visibility = Visibility.Visible;
         }
         else
@@ -143,334 +310,109 @@ public partial class PopupCardWindow : Window
         }
 
         bool showAskDeeper = settings.ShowAskDeeperButton;
-        if (showAskDeeper)
-        {
-            _followUpPrompt = string.IsNullOrWhiteSpace(definition.FollowUpPrompt)
-                ? $"In the context of {definition.Topic}, can you explain {definition.Term} more deeply?"
-                : definition.FollowUpPrompt.Trim();
-            AskDeeperButton.Visibility = Visibility.Visible;
-        }
-        else
-        {
-            _followUpPrompt = null;
-            AskDeeperButton.Visibility = Visibility.Collapsed;
-        }
-
+        _followUpPrompt = showAskDeeper ? PopupSlot.BuildFollowUpPrompt(def) : null;
+        AskDeeperButton.Visibility = showAskDeeper ? Visibility.Visible : Visibility.Collapsed;
         ExtrasActionsPanel.Visibility = (showDocs || showAskDeeper) ? Visibility.Visible : Visibility.Collapsed;
         ExtrasPanel.Visibility = (showExample || showDocs || showAskDeeper) ? Visibility.Visible : Visibility.Collapsed;
+    }
 
-        bool alreadyKnown = isKnown(definition.Term);
+    private void UpdateTranslateButtonVisibility(AppSettings settings)
+    {
+        bool showTranslate = settings.ShowTranslateToggle &&
+            !string.Equals(settings.OutputLanguage, settings.TranslateLanguage, StringComparison.OrdinalIgnoreCase);
+
+        _targetTranslateShortCode = ProviderModelCatalog.GetLanguageShortCode(settings.TranslateLanguage);
+        _originalShortCode = settings.OutputLanguage.StartsWith("Auto", StringComparison.OrdinalIgnoreCase)
+            ? "Orig" : ProviderModelCatalog.GetLanguageShortCode(settings.OutputLanguage);
+
+        if (!showTranslate && IsShowingTranslation) ShowOriginalContent();
+
+        TranslateToggleButton.Visibility = showTranslate ? Visibility.Visible : Visibility.Collapsed;
+        if (showTranslate && !IsShowingTranslation)
+            SetTranslateButtonStyle(_targetTranslateShortCode, "TextSecondaryBrush", $"Translate to {settings.TranslateLanguage}");
+    }
+
+    private void SetTranslateButtonStyle(string content, string foregroundKey, string tooltip)
+    {
+        TranslateToggleButton.IsEnabled = true;
+        TranslateToggleButton.Content = content;
+        TranslateToggleButton.SetResourceReference(ForegroundProperty, foregroundKey);
+        TranslateToggleButton.ToolTip = tooltip;
+    }
+
+    private void UpdateKnownButtonState(bool alreadyKnown)
+    {
         GotItButton.Content = alreadyKnown ? "Known" : "Got it";
         GotItButton.IsEnabled = !alreadyKnown;
-
-        ProviderBadgeText.Text = definition.FromCache
-            ? $"{definition.ProviderUsed} · saved"
-            : definition.ProviderUsed;
-        FooterContainer.Visibility = Visibility.Visible;
     }
 
-    public void SetError(string term, string message)
+    private void HideLockProgress()
+    {
+        LockProgressTrack.Visibility = Visibility.Collapsed;
+        LockProgressScale.ScaleX = 0;
+    }
+
+    private void ResetTranslationState()
+    {
+        IsShowingTranslation = false;
+        _translatedSummary = null;
+        _translatedExample = null;
+        TranslateToggleButton.Visibility = Visibility.Collapsed;
+        TranslateToggleButton.IsEnabled = true;
+        TranslateToggleButton.SetResourceReference(ForegroundProperty, "TextSecondaryBrush");
+    }
+
+    private void OnNestedTermHoverStart(string canonicalTerm)
+    {
+        _pendingHoverTerm = canonicalTerm;
+        _nestedHoverTimer.Stop();
+        _nestedHoverTimer.Start();
+    }
+
+    private void OnNestedTermClick(string canonicalTerm)
     {
         StopPendingHover();
-        ResetAskDeeperButton();
-
-        CurrentTerm = term ?? string.Empty;
-        CurrentDefinition = null;
-        _officialDocsUrl = null;
-        _followUpPrompt = null;
-
-        TermText.Text = string.IsNullOrWhiteSpace(CurrentTerm) ? "Lookup error" : CurrentTerm;
-        TopicPill.Visibility = Visibility.Collapsed;
-
-        SummaryTextBlock.Inlines.Clear();
-        SummaryTextBlock.SetResourceReference(TextElement.ForegroundProperty, "DangerBrush");
-        SummaryTextBlock.Inlines.Add(new Run(
-            string.IsNullOrWhiteSpace(message) ? "Could not load definition." : message.Trim()));
-
-        ExtrasPanel.Visibility = Visibility.Collapsed;
-        FooterContainer.Visibility = Visibility.Collapsed;
-    }
-
-    public void SetLocked(bool locked)
-    {
-        IsLocked = locked;
-        CardBorder.SetResourceReference(
-            System.Windows.Controls.Border.BorderBrushProperty,
-            locked ? "BorderLockedBrush" : "BorderSubtleBrush");
-
-        LockButton.Content = locked ? "Pinned" : "Pin";
-        LockButton.SetResourceReference(
-            ForegroundProperty,
-            locked ? "AccentMintBrush" : "TextSecondaryBrush");
-
-        if (locked)
-        {
-            LockProgressTrack.Visibility = Visibility.Collapsed;
-            LockProgressScale.ScaleX = 0;
-        }
-    }
-
-    public void SetLockProgress(double progress01)
-    {
-        double clamped = Math.Clamp(progress01, 0.0, 1.0);
-        if (IsLocked || clamped <= 0.0)
-        {
-            LockProgressTrack.Visibility = Visibility.Collapsed;
-            LockProgressScale.ScaleX = 0;
-            return;
-        }
-
-        LockProgressTrack.Visibility = Visibility.Visible;
-        LockProgressScale.ScaleX = clamped;
-    }
-
-    public bool ContainsPhysicalPoint(ScreenPoint point)
-    {
-        if (!IsVisible || ActualWidth <= 0 || ActualHeight <= 0)
-        {
-            return false;
-        }
-
-        if (PresentationSource.FromVisual(this) is null)
-        {
-            return false;
-        }
-
-        Point topLeft = PointToScreen(new Point(0, 0));
-        Point bottomRight = PointToScreen(new Point(ActualWidth, ActualHeight));
-
-        return point.PhysicalX >= topLeft.X &&
-               point.PhysicalX <= bottomRight.X &&
-               point.PhysicalY >= topLeft.Y &&
-               point.PhysicalY <= bottomRight.Y;
-    }
-
-    protected override void OnSourceInitialized(EventArgs e)
-    {
-        base.OnSourceInitialized(e);
-        IntPtr handle = new WindowInteropHelper(this).Handle;
-        NativeMethods.MakeNoActivateToolWindow(handle);
-    }
-
-    protected override void OnClosed(EventArgs e)
-    {
-        _nestedHoverTimer.Stop();
-        _nestedHoverTimer.Tick -= NestedHoverTimer_Tick;
-
-        _copiedResetTimer.Stop();
-        _copiedResetTimer.Tick -= CopiedResetTimer_Tick;
-
-        base.OnClosed(e);
-    }
-
-    private void RenderSummaryWithNestedTerms(
-        string summary,
-        IReadOnlyList<string>? relatedTerms,
-        Func<string, bool> isKnown)
-    {
-        SummaryTextBlock.Inlines.Clear();
-
-        if (string.IsNullOrEmpty(summary))
-        {
-            return;
-        }
-
-        Dictionary<string, string> termLookup = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (relatedTerms is not null)
-        {
-            foreach (string rawTerm in relatedTerms)
-            {
-                if (string.IsNullOrWhiteSpace(rawTerm))
-                {
-                    continue;
-                }
-
-                string trimmed = rawTerm.Trim();
-                if (isKnown(trimmed))
-                {
-                    continue;
-                }
-
-                termLookup.TryAdd(trimmed, trimmed);
-            }
-        }
-
-        if (termLookup.Count == 0)
-        {
-            SummaryTextBlock.Inlines.Add(new Run(summary));
-            return;
-        }
-
-        string pattern = string.Join(
-            "|",
-            termLookup.Keys
-                .OrderByDescending(static term => term.Length)
-                .Select(Regex.Escape));
-
-        // Word-character lookarounds preserve whole-term boundaries even for symbol terms like C++ or .NET.
-        Regex matcher = new Regex(
-            $@"(?<![\p{{L}}\p{{N}}_])(?:{pattern})(?![\p{{L}}\p{{N}}_])",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-        TextDecorationCollection underlineDecorations = CreateNestedTermUnderline();
-
-        int cursor = 0;
-        foreach (Match match in matcher.Matches(summary))
-        {
-            if (match.Index > cursor)
-            {
-                SummaryTextBlock.Inlines.Add(new Run(summary.Substring(cursor, match.Index - cursor)));
-            }
-
-            string matchedText = match.Value;
-            string canonicalTerm = termLookup.TryGetValue(matchedText, out string? mapped) ? mapped : matchedText;
-            SummaryTextBlock.Inlines.Add(CreateNestedTermRun(matchedText, canonicalTerm, underlineDecorations));
-
-            cursor = match.Index + match.Length;
-        }
-
-        if (cursor < summary.Length)
-        {
-            SummaryTextBlock.Inlines.Add(new Run(summary.Substring(cursor)));
-        }
-    }
-
-    private Run CreateNestedTermRun(
-        string displayText,
-        string canonicalTerm,
-        TextDecorationCollection underlineDecorations)
-    {
-        Run run = new Run(displayText)
-        {
-            Cursor = Cursors.Hand,
-            TextDecorations = underlineDecorations,
-        };
-        run.SetResourceReference(TextElement.ForegroundProperty, "AccentTermBrush");
-
-        run.MouseEnter += (_, _) =>
-        {
-            run.SetResourceReference(TextElement.BackgroundProperty, "AccentTermHoverBgBrush");
-            _pendingHoverTerm = canonicalTerm;
-            _nestedHoverTimer.Stop();
-            _nestedHoverTimer.Start();
-        };
-
-        run.MouseLeave += (_, _) =>
-        {
-            run.ClearValue(TextElement.BackgroundProperty);
-            if (string.Equals(_pendingHoverTerm, canonicalTerm, StringComparison.OrdinalIgnoreCase))
-            {
-                StopPendingHover();
-            }
-        };
-
-        run.MouseLeftButtonDown += (_, args) =>
-        {
-            args.Handled = true;
-            StopPendingHover();
-            NestedTermClicked?.Invoke(this, canonicalTerm, GetCurrentPhysicalCursorPoint());
-        };
-
-        return run;
-    }
-
-    private TextDecorationCollection CreateNestedTermUnderline()
-    {
-        if (TryFindResource("AccentTermBrush") is Brush accentBrush)
-        {
-            Pen pen = new Pen(accentBrush, 1.0)
-            {
-                DashStyle = DashStyles.Dot,
-            };
-
-            TextDecoration decoration = new TextDecoration
-            {
-                Location = TextDecorationLocation.Underline,
-                Pen = pen,
-                PenThicknessUnit = TextDecorationUnit.Pixel,
-                PenOffset = 1.5,
-                PenOffsetUnit = TextDecorationUnit.Pixel,
-            };
-
-            return new TextDecorationCollection { decoration };
-        }
-
-        return TextDecorations.Underline;
+        NestedTermClicked?.Invoke(this, canonicalTerm, PopupSlot.GetCursorPhysicalPoint());
     }
 
     private void NestedHoverTimer_Tick(object? sender, EventArgs e)
     {
         _nestedHoverTimer.Stop();
-        if (string.IsNullOrWhiteSpace(_pendingHoverTerm))
-        {
-            return;
-        }
-
+        if (string.IsNullOrWhiteSpace(_pendingHoverTerm)) return;
         string term = _pendingHoverTerm;
         _pendingHoverTerm = null;
-        NestedTermHovered?.Invoke(this, term, GetCurrentPhysicalCursorPoint());
+        NestedTermHovered?.Invoke(this, term, PopupSlot.GetCursorPhysicalPoint());
     }
 
-    private void CopiedResetTimer_Tick(object? sender, EventArgs e)
-    {
-        ResetAskDeeperButton();
-    }
+    private void CopiedResetTimer_Tick(object? sender, EventArgs e) => ResetAskDeeperButton();
 
-    private void StopPendingHover()
-    {
-        _nestedHoverTimer.Stop();
-        _pendingHoverTerm = null;
-    }
+    private void StopPendingHover() { _nestedHoverTimer.Stop(); _pendingHoverTerm = null; }
 
-    private void ResetAskDeeperButton()
-    {
-        _copiedResetTimer.Stop();
-        AskDeeperButton.Content = DefaultAskDeeperText;
-    }
+    private void ResetAskDeeperButton() { _copiedResetTimer.Stop(); AskDeeperButton.Content = DefaultAskDeeperText; }
 
-    private void CardBorder_MouseEnter(object sender, MouseEventArgs e)
-    {
-        PointerEnteredCard?.Invoke(this);
-    }
+    private void CardBorder_MouseEnter(object sender, MouseEventArgs e) => PointerEnteredCard?.Invoke(this);
 
-    private void CardBorder_MouseLeave(object sender, MouseEventArgs e)
-    {
-        StopPendingHover();
-        PointerLeftCard?.Invoke(this);
-    }
+    private void CardBorder_MouseLeave(object sender, MouseEventArgs e) { StopPendingHover(); PointerLeftCard?.Invoke(this); }
 
-    private void LockButton_Click(object sender, RoutedEventArgs e)
-    {
-        LockToggleRequested?.Invoke(this);
-    }
+    private void LockButton_Click(object sender, RoutedEventArgs e) => LockToggleRequested?.Invoke(this);
+
+    private void TranslateToggleButton_Click(object sender, RoutedEventArgs e) => TranslateToggleRequested?.Invoke(this);
 
     private void GotItButton_Click(object sender, RoutedEventArgs e)
     {
-        GotItButton.Content = "Known";
-        GotItButton.IsEnabled = false;
+        UpdateKnownButtonState(alreadyKnown: true);
         MarkKnownRequested?.Invoke(this);
     }
 
     private void DocsLinkButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!TryGetHttpsUri(_officialDocsUrl, out Uri? uri) || uri is null)
-        {
-            return;
-        }
-
-        Process.Start(new ProcessStartInfo(uri.AbsoluteUri)
-        {
-            UseShellExecute = true,
-        });
+        if (!PopupSlot.TryGetHttpsUri(_officialDocsUrl, out Uri? uri) || uri is null) return;
+        Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
     }
 
     private void AskDeeperButton_Click(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(_followUpPrompt))
-        {
-            return;
-        }
-
+        if (string.IsNullOrWhiteSpace(_followUpPrompt)) return;
         try
         {
             System.Windows.Clipboard.SetText(_followUpPrompt);
@@ -483,25 +425,5 @@ public partial class PopupCardWindow : Window
 
         _copiedResetTimer.Stop();
         _copiedResetTimer.Start();
-    }
-
-    private static bool TryGetHttpsUri(string? rawUrl, out Uri? uri)
-    {
-        if (!string.IsNullOrWhiteSpace(rawUrl) &&
-            Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out Uri? parsed) &&
-            string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
-        {
-            uri = parsed;
-            return true;
-        }
-
-        uri = null;
-        return false;
-    }
-
-    private static ScreenPoint GetCurrentPhysicalCursorPoint()
-    {
-        NativeMethods.POINT pt = NativeMethods.GetCurrentCursorPos();
-        return new ScreenPoint(pt.X, pt.Y);
     }
 }
