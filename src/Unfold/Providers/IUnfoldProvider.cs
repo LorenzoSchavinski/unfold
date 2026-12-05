@@ -1,0 +1,27 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Unfold.Models;
+
+namespace Unfold.Providers;
+
+public sealed record ProviderAvailability(
+    AiProviderKind Kind,
+    string DisplayName,
+    bool IsAvailable,
+    string StatusDetail
+);
+
+public interface IUnfoldProvider : IDisposable
+{
+    AiProviderKind Kind { get; }
+    string DisplayName { get; }
+    ProviderAvailability CheckAvailability();
+    Task WarmUpAsync(AppSettings settings, CancellationToken cancellationToken);
+    Task<UnfoldDefinition> ExplainAsync(
+        CaptureContext context,
+        AppSettings settings,
+        IReadOnlyCollection<string> knownTerms,
+        CancellationToken cancellationToken);
+}

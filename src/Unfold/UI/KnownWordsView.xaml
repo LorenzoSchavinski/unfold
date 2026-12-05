@@ -1,0 +1,89 @@
+<UserControl x:Class="Unfold.UI.KnownWordsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             SnapsToDevicePixels="True">
+  <Grid Margin="20,4,20,18">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+      <RowDefinition Height="Auto" />
+    </Grid.RowDefinitions>
+
+    <Grid Grid.Row="0" Margin="0,0,0,12">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+      </Grid.ColumnDefinitions>
+
+      <Grid>
+        <TextBox x:Name="KnownWordsSearchTextBox" Style="{DynamicResource DarkTextBoxStyle}"
+                 TextChanged="KnownWordsSearchTextBox_TextChanged" />
+        <TextBlock x:Name="SearchPlaceholderText" Text="Search known words..." FontSize="12.5"
+                   Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"
+                   Margin="10,0,10,0" IsHitTestVisible="False" />
+      </Grid>
+
+      <TextBlock x:Name="KnownWordsCountText" Grid.Column="1" FontSize="12"
+                 Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="12,0,0,0" />
+    </Grid>
+
+    <Grid Grid.Row="1">
+      <ScrollViewer x:Name="KnownWordsScrollViewer" VerticalScrollBarVisibility="Auto"
+                    HorizontalScrollBarVisibility="Disabled">
+        <ItemsControl x:Name="KnownWordsItemsControl">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}"
+                      BorderThickness="1" CornerRadius="9" Padding="12,9" Margin="0,0,0,6">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+
+                  <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                    <TextBlock Text="{Binding DisplayTerm}" FontSize="13" FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Topic}" Visibility="{Binding TopicVisibility}" FontSize="11.5"
+                               Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0"
+                               TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+
+                  <Button Grid.Column="1" Content="Restore" Tag="{Binding NormalizedTerm}"
+                          Style="{DynamicResource SubtleButtonStyle}" Padding="10,5" FontSize="12"
+                          VerticalAlignment="Center" Click="RestoreWordButton_Click" />
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+
+      <StackPanel x:Name="KnownWordsEmptyState" VerticalAlignment="Center" HorizontalAlignment="Center"
+                  Margin="24" Visibility="Collapsed">
+        <TextBlock x:Name="EmptyStateTitleText" Text="No known words yet" FontSize="14" FontWeight="SemiBold"
+                   Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+        <TextBlock x:Name="EmptyStateSubtitleText" Text="Words you mark as known in popups appear here."
+                   FontSize="12" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center"
+                   TextAlignment="Center" TextWrapping="Wrap" Margin="0,4,0,0" />
+      </StackPanel>
+    </Grid>
+
+    <StackPanel Grid.Row="2" Margin="0,12,0,0">
+      <TextBlock x:Name="KnownWordsFeedbackText" FontSize="11.5" Foreground="{DynamicResource AccentMintBrush}"
+                 Margin="0,0,0,8" Visibility="Collapsed" />
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <Button x:Name="ClearCacheButton" Grid.Column="0" Content="Clear saved meanings cache"
+                Style="{DynamicResource SubtleButtonStyle}" Click="ClearCacheButton_Click" />
+        <Button x:Name="ResetKnownWordsButton" Grid.Column="2" Content="Reset all known words"
+                Foreground="{DynamicResource DangerBrush}" Style="{DynamicResource SubtleButtonStyle}"
+                Click="ResetKnownWordsButton_Click" />
+      </Grid>
+    </StackPanel>
+  </Grid>
+</UserControl>

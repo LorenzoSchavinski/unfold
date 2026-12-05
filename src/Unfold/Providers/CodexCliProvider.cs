@@ -1,0 +1,376 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using Unfold.Models;
+
+namespace Unfold.Providers;
+
+public sealed class CodexCliProvider : IUnfoldProvider
+{
+    private static readonly TimeSpan ExecutionTimeout = TimeSpan.FromSeconds(45);
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+    private static readonly Regex ValidModelRegex = new("^[A-Za-z0-9._:/-]+$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private readonly object _schemaLock = new();
+    private readonly object _activeProcessesLock = new();
+    private readonly HashSet<Process> _activeProcesses = new();
+
+    private string? _schemaFilePath;
+    private int _disposed;
+
+    public AiProviderKind Kind => AiProviderKind.CodexCli;
+    public string DisplayName => "Codex";
+
+    public ProviderAvailability CheckAvailability()
+    {
+        string? executablePath = ResolveExecutable();
+        if (executablePath is null)
+        {
+            return new ProviderAvailability(
+                Kind,
+                DisplayName,
+                false,
+                @"Codex CLI not found on PATH or in %APPDATA%\npm");
+        }
+
+        return new ProviderAvailability(Kind, DisplayName, true, $"Ready ({executablePath})");
+    }
+
+    public Task WarmUpAsync(AppSettings settings, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ThrowIfDisposed();
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (ResolveExecutable() is null)
+        {
+            throw new InvalidOperationException(@"Codex CLI not found on PATH or in %APPDATA%\npm.");
+        }
+
+        EnsureSchemaFile();
+        return Task.CompletedTask;
+    }
+
+    public async Task<UnfoldDefinition> ExplainAsync(
+        CaptureContext context,
+        AppSettings settings,
+        IReadOnlyCollection<string> knownTerms,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(settings);
+        ThrowIfDisposed();
+
+        string model = NormalizeModel(settings.CodexModel);
+        string executablePath = ResolveExecutable()
+            ?? throw new InvalidOperationException(@"Codex CLI not found on PATH or in %APPDATA%\npm.");
+
+        string schemaPath = EnsureSchemaFile();
+        string outputFile = Path.Combine(Path.GetTempPath(), $"unfold-codex-out-{Guid.NewGuid():N}.json");
+
+        string combinedPrompt = string.Concat(
+            UnfoldPromptBuilder.BuildSystemPrompt(),
+            "\n\n",
+            UnfoldPromptBuilder.BuildUserPrompt(context, settings, knownTerms));
+
+        ProcessStartInfo startInfo = BuildStartInfo(executablePath, schemaPath, outputFile, model);
+
+        using var process = new Process { StartInfo = startInfo };
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(ExecutionTimeout);
+        bool started = false;
+
+        try
+        {
+            if (!process.Start())
+            {
+                throw new InvalidOperationException("Failed to start Codex CLI process.");
+            }
+
+            started = true;
+            TrackProcess(process);
+
+            Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+            Task<string> stderrTask = process.StandardError.ReadToEndAsync(timeoutCts.Token);
+
+            await process.StandardInput.WriteAsync(combinedPrompt.AsMemory(), timeoutCts.Token).ConfigureAwait(false);
+            await process.StandardInput.FlushAsync(timeoutCts.Token).ConfigureAwait(false);
+            process.StandardInput.Close();
+
+            await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+
+            string stdout = await stdoutTask.ConfigureAwait(false);
+            string stderr = await stderrTask.ConfigureAwait(false);
+
+            if (process.ExitCode != 0)
+            {
+                string detail = !string.IsNullOrWhiteSpace(stderr) ? stderr.Trim() : stdout.Trim();
+                throw new InvalidOperationException(
+                    string.IsNullOrWhiteSpace(detail)
+                        ? $"Codex CLI exited with code {process.ExitCode}."
+                        : $"Codex CLI exited with code {process.ExitCode}: {detail}");
+            }
+
+            if (!File.Exists(outputFile))
+            {
+                string detail = !string.IsNullOrWhiteSpace(stderr) ? stderr.Trim() : stdout.Trim();
+                throw new InvalidOperationException(
+                    string.IsNullOrWhiteSpace(detail)
+                        ? "Codex CLI did not produce an output file."
+                        : $"Codex CLI did not produce an output file: {detail}");
+            }
+
+            string raw = await File.ReadAllTextAsync(outputFile, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+            return UnfoldResponseParser.Parse(raw, context.Term, DisplayName);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Codex CLI timed out after {(int)ExecutionTimeout.TotalSeconds} seconds.");
+        }
+        finally
+        {
+            if (started)
+            {
+                KillProcessSafely(process);
+            }
+
+            UntrackProcess(process);
+            TryDeleteFile(outputFile);
+        }
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        Process[] running;
+        lock (_activeProcessesLock)
+        {
+            running = new Process[_activeProcesses.Count];
+            _activeProcesses.CopyTo(running);
+            _activeProcesses.Clear();
+        }
+
+        foreach (Process process in running)
+        {
+            KillProcessSafely(process);
+        }
+
+        string? schemaPath;
+        lock (_schemaLock)
+        {
+            schemaPath = _schemaFilePath;
+            _schemaFilePath = null;
+        }
+
+        TryDeleteFile(schemaPath);
+    }
+
+    private static string? ResolveExecutable()
+    {
+        return CliExecutableResolver.Resolve("codex", @"%APPDATA%\npm\codex.cmd", @"%APPDATA%\npm\codex.exe");
+    }
+
+    private static string NormalizeModel(string? model)
+    {
+        if (string.IsNullOrWhiteSpace(model))
+        {
+            return string.Empty;
+        }
+
+        string trimmed = model.Trim();
+        if (!ValidModelRegex.IsMatch(trimmed))
+        {
+            throw new InvalidOperationException(
+                "Codex model name contains invalid characters. Allowed characters: letters, digits, '.', '_', ':', '/', and '-'.");
+        }
+
+        return trimmed;
+    }
+
+    private string EnsureSchemaFile()
+    {
+        lock (_schemaLock)
+        {
+            ThrowIfDisposed();
+
+            if (!string.IsNullOrEmpty(_schemaFilePath) && File.Exists(_schemaFilePath))
+            {
+                return _schemaFilePath;
+            }
+
+            string path = Path.Combine(Path.GetTempPath(), $"unfold-codex-schema-{Guid.NewGuid():N}.json");
+            File.WriteAllText(path, UnfoldPromptBuilder.BuildJsonSchema(), Utf8NoBom);
+            _schemaFilePath = path;
+            return path;
+        }
+    }
+
+    private static ProcessStartInfo BuildStartInfo(
+        string executablePath,
+        string schemaPath,
+        string outputFile,
+        string model)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardInputEncoding = Utf8NoBom,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+            WorkingDirectory = Path.GetTempPath(),
+        };
+
+        startInfo.Environment.Remove("ELECTRON_RUN_AS_NODE");
+        if (!startInfo.Environment.TryGetValue("CODEX_INTERNAL_ORIGINATOR_OVERRIDE", out string? originator) ||
+            string.IsNullOrWhiteSpace(originator))
+        {
+            startInfo.Environment["CODEX_INTERNAL_ORIGINATOR_OVERRIDE"] = "Unfold";
+        }
+
+        if (IsBatchScript(executablePath))
+        {
+            startInfo.FileName = Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe";
+            var sb = new StringBuilder();
+            sb.Append("/d /s /c \"")
+                .Append(QuoteCmdArgument(executablePath))
+                .Append(" exec --ephemeral --skip-git-repo-check --sandbox read-only --output-schema ")
+                .Append(QuoteCmdArgument(schemaPath))
+                .Append(" -o ")
+                .Append(QuoteCmdArgument(outputFile));
+
+            if (!string.IsNullOrEmpty(model))
+            {
+                sb.Append(" -m ").Append(QuoteCmdArgument(model));
+            }
+
+            sb.Append(" -\"");
+            startInfo.Arguments = sb.ToString();
+            return startInfo;
+        }
+
+        startInfo.FileName = executablePath;
+        startInfo.ArgumentList.Add("exec");
+        startInfo.ArgumentList.Add("--ephemeral");
+        startInfo.ArgumentList.Add("--skip-git-repo-check");
+        startInfo.ArgumentList.Add("--sandbox");
+        startInfo.ArgumentList.Add("read-only");
+        startInfo.ArgumentList.Add("--output-schema");
+        startInfo.ArgumentList.Add(schemaPath);
+        startInfo.ArgumentList.Add("-o");
+        startInfo.ArgumentList.Add(outputFile);
+
+        if (!string.IsNullOrEmpty(model))
+        {
+            startInfo.ArgumentList.Add("-m");
+            startInfo.ArgumentList.Add(model);
+        }
+
+        startInfo.ArgumentList.Add("-");
+        return startInfo;
+    }
+
+    private void TrackProcess(Process process)
+    {
+        lock (_activeProcessesLock)
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                KillProcessSafely(process);
+                throw new ObjectDisposedException(nameof(CodexCliProvider));
+            }
+
+            _activeProcesses.Add(process);
+        }
+    }
+
+    private void UntrackProcess(Process process)
+    {
+        lock (_activeProcessesLock)
+        {
+            _activeProcesses.Remove(process);
+        }
+    }
+
+    private static void KillProcessSafely(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+        catch (InvalidOperationException)
+        {
+        }
+        catch (NotSupportedException)
+        {
+        }
+        catch (Win32Exception)
+        {
+        }
+    }
+
+    private static void TryDeleteFile(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return;
+        }
+
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private void ThrowIfDisposed()
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+    }
+
+    private static bool IsBatchScript(string path)
+    {
+        string ext = Path.GetExtension(path);
+        return string.Equals(ext, ".cmd", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(ext, ".bat", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static readonly char[] UnsafeCmdCharacters = ['"', '%', '\r', '\n', '\0', '&', '|', '<', '>', '^'];
+
+    private static string QuoteCmdArgument(string value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+
+        if (value.IndexOfAny(UnsafeCmdCharacters) >= 0)
+        {
+            throw new InvalidOperationException(
+                "Command argument contains characters that cannot be safely passed through cmd.exe.");
+        }
+
+        return "\"" + value + "\"";
+    }
+}
