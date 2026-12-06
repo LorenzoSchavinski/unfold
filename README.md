@@ -22,6 +22,8 @@
 2. Run `Unfold.exe` (self-contained — no .NET install required).
 3. Click the tray icon anytime to open **Settings**.
 
+Portable releases are unsigned, so Windows SmartScreen may prompt on first launch (click **More info** then **Run anyway**, or verify the SHA256 checksum or build from source).
+
 ### Build from Source
 
 Requires the **.NET 9 SDK** on **Windows 10/11**.
@@ -38,3 +40,7 @@ dotnet publish src/Unfold/Unfold.csproj -c Release -r win-x64 --self-contained t
 
 - **100% local storage**: Settings, known words, cached definitions, and downloaded local AI models stay in `%LOCALAPPDATA%\Unfold`.
 - **Conservative CLI reuse**: Runs your official signed-in `claude` / `codex` CLIs without token scraping or retry storms, using a paced queue and auto-recycled warm Claude sessions.
+
+## License
+
+[MIT](LICENSE)
