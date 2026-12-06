@@ -18,7 +18,7 @@ public sealed class ProviderRouter : IDisposable
 
     private readonly IReadOnlyList<IUnfoldProvider> _providers;
     private readonly Dictionary<AiProviderKind, IUnfoldProvider> _providersByKind;
-    private bool _disposed;
+    private int _disposed;
 
     public ProviderRouter(IReadOnlyList<IUnfoldProvider> providers)
     {
@@ -62,7 +62,7 @@ public sealed class ProviderRouter : IDisposable
 
     public IReadOnlyList<ProviderAvailability> GetAvailabilities()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ThrowIfDisposed();
 
         var results = new List<ProviderAvailability>(_providers.Count);
         foreach (IUnfoldProvider provider in _providers)
@@ -73,14 +73,90 @@ public sealed class ProviderRouter : IDisposable
         return results;
     }
 
+    public bool IsEngineWarm(AppSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ThrowIfDisposed();
+
+        if (!TryResolveActiveProvider(settings, collectErrorDetails: false, out IUnfoldProvider? provider, out _))
+        {
+            return true;
+        }
+
+        return provider switch
+        {
+            LocalMiniAiProvider local => local.IsWarm,
+            ClaudeCliProvider claude => claude.IsWarmFor(settings),
+            CodexCliProvider => true,
+            _ => true,
+        };
+    }
+
     public IUnfoldProvider ResolveActiveProvider(AppSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ThrowIfDisposed();
 
+        if (!TryResolveActiveProvider(settings, collectErrorDetails: true, out IUnfoldProvider? provider, out string? errorMessage))
+        {
+            throw new InvalidOperationException(errorMessage);
+        }
+
+        return provider!;
+    }
+
+    public Task WarmUpActiveAsync(AppSettings settings, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ThrowIfDisposed();
+
+        IUnfoldProvider provider = ResolveActiveProvider(settings);
+        return provider.WarmUpAsync(settings, cancellationToken);
+    }
+
+    public Task<ProviderExecutionResult> ExplainAsync(
+        CaptureContext context,
+        AppSettings settings,
+        Action<string>? onPartialSummary,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(settings);
+        ThrowIfDisposed();
+
+        IUnfoldProvider provider = ResolveActiveProvider(settings);
+        return provider.ExplainAsync(context, settings, onPartialSummary, cancellationToken);
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        foreach (IUnfoldProvider provider in _providers)
+        {
+            try
+            {
+                provider.Dispose();
+            }
+            catch
+            {
+                // Isolate provider disposal failures so remaining providers (e.g. local server) still unload.
+            }
+        }
+    }
+
+    private bool TryResolveActiveProvider(
+        AppSettings settings,
+        bool collectErrorDetails,
+        out IUnfoldProvider? provider,
+        out string? errorMessage)
+    {
         if (settings.Provider == AiProviderKind.Auto)
         {
-            var details = new List<string>(AutoPriority.Length);
+            List<string>? details = collectErrorDetails ? new List<string>(AutoPriority.Length) : null;
             foreach (AiProviderKind kind in AutoPriority)
             {
                 if (!_providersByKind.TryGetValue(kind, out IUnfoldProvider? candidate))
@@ -91,66 +167,49 @@ public sealed class ProviderRouter : IDisposable
                 ProviderAvailability availability = candidate.CheckAvailability();
                 if (availability.IsAvailable)
                 {
-                    return candidate;
+                    provider = candidate;
+                    errorMessage = null;
+                    return true;
                 }
 
-                details.Add($"{availability.DisplayName}: {availability.StatusDetail}");
+                details?.Add($"{availability.DisplayName}: {availability.StatusDetail}");
             }
 
-            string summary = details.Count > 0 ? string.Join("; ", details) : "No providers registered.";
-            throw new InvalidOperationException($"No AI provider is available. {summary}");
+            provider = null;
+            if (details is not null)
+            {
+                string summary = details.Count > 0 ? string.Join("; ", details) : "No providers registered.";
+                errorMessage = $"No AI provider is available. {summary}";
+            }
+            else
+            {
+                errorMessage = null;
+            }
+
+            return false;
         }
 
         if (!_providersByKind.TryGetValue(settings.Provider, out IUnfoldProvider? selected))
         {
-            throw new InvalidOperationException($"Provider '{settings.Provider}' is not registered.");
+            provider = null;
+            errorMessage = collectErrorDetails ? $"Provider '{settings.Provider}' is not registered." : null;
+            return false;
         }
 
         ProviderAvailability selectedAvailability = selected.CheckAvailability();
         if (!selectedAvailability.IsAvailable)
         {
-            throw new InvalidOperationException(
-                $"{selectedAvailability.DisplayName} is unavailable: {selectedAvailability.StatusDetail}");
+            provider = null;
+            errorMessage = collectErrorDetails
+                ? $"{selectedAvailability.DisplayName} is unavailable: {selectedAvailability.StatusDetail}"
+                : null;
+            return false;
         }
 
-        return selected;
+        provider = selected;
+        errorMessage = null;
+        return true;
     }
 
-    public Task WarmUpActiveAsync(AppSettings settings, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(settings);
-        ObjectDisposedException.ThrowIf(_disposed, this);
-
-        IUnfoldProvider provider = ResolveActiveProvider(settings);
-        return provider.WarmUpAsync(settings, cancellationToken);
-    }
-
-    public Task<ProviderExecutionResult> ExplainAsync(
-        CaptureContext context,
-        AppSettings settings,
-        IReadOnlyCollection<string> knownTerms,
-        Action<string>? onPartialSummary,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(context);
-        ArgumentNullException.ThrowIfNull(settings);
-        ObjectDisposedException.ThrowIf(_disposed, this);
-
-        IUnfoldProvider provider = ResolveActiveProvider(settings);
-        return provider.ExplainAsync(context, settings, knownTerms, onPartialSummary, cancellationToken);
-    }
-
-    public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        foreach (IUnfoldProvider provider in _providers)
-        {
-            provider.Dispose();
-        }
-    }
+    private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 }

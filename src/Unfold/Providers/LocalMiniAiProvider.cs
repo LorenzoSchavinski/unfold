@@ -29,6 +29,7 @@ public sealed class LocalMiniAiProvider : IUnfoldProvider
 
     public AiProviderKind Kind => AiProviderKind.LocalMiniAi;
     public string DisplayName => "Local Mini AI";
+    internal bool IsWarm => _serverClient.IsRunning;
 
     public ProviderAvailability CheckAvailability()
     {
@@ -54,7 +55,6 @@ public sealed class LocalMiniAiProvider : IUnfoldProvider
     public async Task<ProviderExecutionResult> ExplainAsync(
         CaptureContext context,
         AppSettings settings,
-        IReadOnlyCollection<string> knownTerms,
         Action<string>? onPartialSummary,
         CancellationToken cancellationToken)
     {
@@ -63,7 +63,7 @@ public sealed class LocalMiniAiProvider : IUnfoldProvider
         ThrowIfDisposed();
 
         string systemPrompt = UnfoldPromptBuilder.BuildSystemPrompt();
-        string userPrompt = UnfoldPromptBuilder.BuildUserPrompt(context, settings, knownTerms);
+        string userPrompt = UnfoldPromptBuilder.BuildUserPrompt(context, settings);
         StringBuilder? streamBuffer = onPartialSummary is null ? null : new StringBuilder();
         int lastEmittedLength = 0;
 
@@ -94,7 +94,10 @@ public sealed class LocalMiniAiProvider : IUnfoldProvider
             temperature: 0.2,
             maxTokens: 320,
             deltaCallback,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            topP: 0.9,
+            repeatPenalty: 1.05,
+            presencePenalty: 0.0).ConfigureAwait(false);
         sw.Stop();
 
         UnfoldDefinition definition = UnfoldResponseParser.Parse(rawResponse, context.Term, DisplayName);
@@ -127,10 +130,13 @@ public sealed class LocalMiniAiProvider : IUnfoldProvider
             turns,
             settings,
             jsonObjectMode: false,
-            temperature: 0.4,
+            temperature: 0.55,
             maxTokens: 768,
             onDelta,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            topP: 0.9,
+            repeatPenalty: 1.12,
+            presencePenalty: 0.2).ConfigureAwait(false);
 
         return (content, usage, ResolveModelName(settings));
     }

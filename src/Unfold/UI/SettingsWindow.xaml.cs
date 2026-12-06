@@ -87,6 +87,7 @@ public partial class SettingsWindow : Window
         ContentHost.Children.Add(_debugView);
 
         _settingsStore.SettingsChanged += OnSettingsChanged;
+        Activated += OnWindowActivated;
 
         _activeTabIndex = initialTabIndex is >= 0 and <= 3 ? initialTabIndex : 0;
         if ((!settingsStore.Current.HasCompletedFirstRun || !_firstRunBanner.HasAnyProviderReady())
@@ -181,6 +182,7 @@ public partial class SettingsWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _isClosed = true;
+        Activated -= OnWindowActivated;
         _settingsStore.SettingsChanged -= OnSettingsChanged;
         _firstRunBanner.DismissRequested -= OnGuideDismissRequested;
         _generalView.Dispose();
@@ -190,6 +192,14 @@ public partial class SettingsWindow : Window
         WelcomeHost.Content = null;
         ContentHost.Children.Clear();
         base.OnClosed(e);
+    }
+
+    private void OnWindowActivated(object? sender, EventArgs e)
+    {
+        if (!_isClosed && !_showingGuide && _activeTabIndex == 0)
+        {
+            _generalView.OnActivated();
+        }
     }
 
     private void OnSettingsChanged(AppSettings updated)

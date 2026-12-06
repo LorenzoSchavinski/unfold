@@ -8,24 +8,23 @@ namespace Unfold.Providers;
 public static class UnfoldPromptBuilder
 {
     private const int MaxParagraphLength = 550;
-    private const int MaxKnownTerms = 20;
 
     public static string BuildSystemPrompt()
     {
         return """
-            You are Unfold, a technical reading assistant.
+            You are Unfold, a concise reading assistant.
             Explain the term in context in 1-2 plain sentences (max 45 words) in the requested language.
+            Never invent facts. If you do not reliably recognize a niche name, product, or person from context, say briefly that it is unclear from context rather than guessing.
             If the term was split by OCR or belongs to an obvious multi-word concept in context, recover the full phrase in "term".
             Return ONLY raw JSON with keys in this order:
-            "summary", "term", "topic" (1-3 words), "relatedTerms" (0-4 verbatim terms from summary, not known), "quickExample", "officialDocsLabel", "officialDocsUrl" (real https only), "followUpPrompt".
+            "summary", "term", "topic" (1-3 words), "relatedTerms" (0-4 verbatim terms from summary), "quickExample", "officialDocsLabel", "officialDocsUrl" (real https only), "followUpPrompt".
             Leave unrequested optional fields null.
             """;
     }
 
     public static string BuildUserPrompt(
         CaptureContext context,
-        AppSettings settings,
-        IReadOnlyCollection<string> knownTerms)
+        AppSettings settings)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(settings);
@@ -77,28 +76,6 @@ public static class UnfoldPromptBuilder
         string truncatedParagraph = ExtractCenteredWindow(context.SurroundingParagraph, term, MaxParagraphLength);
         sb.AppendLine("Context:");
         sb.AppendLine(truncatedParagraph);
-
-        if (knownTerms is { Count: > 0 })
-        {
-            var included = new List<string>(Math.Min(knownTerms.Count, MaxKnownTerms));
-            foreach (string known in knownTerms)
-            {
-                if (included.Count >= MaxKnownTerms)
-                {
-                    break;
-                }
-
-                if (!string.IsNullOrWhiteSpace(known))
-                {
-                    included.Add(known.Trim());
-                }
-            }
-
-            if (included.Count > 0)
-            {
-                sb.Append("Known: ").AppendLine(string.Join(", ", included));
-            }
-        }
 
         return sb.ToString().TrimEnd();
     }

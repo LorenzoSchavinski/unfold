@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Documents;
@@ -76,8 +77,12 @@ public partial class PopupCardWindow : Window
         ProviderBadgeText.FontFamily = family;
     }
 
-    public void SetLoading(string term) =>
-        ResetToStatus(term, string.Empty, "Looking up...", "TextMutedBrush");
+    public void SetLoading(string term, bool isWarming = false) =>
+        ResetToStatus(
+            term,
+            string.Empty,
+            isWarming ? "Warming up AI (first lookup takes longer)..." : "Looking up...",
+            "TextMutedBrush");
 
     public void SetStreamingSummary(string term, string partialSummary, AppSettings settings)
     {
@@ -228,16 +233,35 @@ public partial class PopupCardWindow : Window
     public void SetLockProgress(double progress01) =>
         PopupMotionHelper.SetLockProgressVisual(LockProgressTrack, LockProgressScale, IsLocked ? 0.0 : progress01);
 
-    public bool ContainsPhysicalPoint(ScreenPoint point)
+    internal bool TryGetPhysicalBounds(out Rect bounds, out double dpiScale)
     {
-        if (!IsVisible || ActualWidth <= 0 || ActualHeight <= 0 || PresentationSource.FromVisual(this) is null)
+        if (!IsVisible || !IsLoaded || ActualWidth <= 0 || ActualHeight <= 0 || PresentationSource.FromVisual(this) is null)
+        {
+            bounds = Rect.Empty;
+            dpiScale = 1.0;
             return false;
+        }
 
         Point topLeft = PointToScreen(new Point(0, 0));
         Point bottomRight = PointToScreen(new Point(ActualWidth, ActualHeight));
-        return point.PhysicalX >= topLeft.X && point.PhysicalX <= bottomRight.X &&
-               point.PhysicalY >= topLeft.Y && point.PhysicalY <= bottomRight.Y;
+        double width = bottomRight.X - topLeft.X;
+        double height = bottomRight.Y - topLeft.Y;
+        if (width <= 0 || height <= 0)
+        {
+            bounds = Rect.Empty;
+            dpiScale = 1.0;
+            return false;
+        }
+
+        bounds = new Rect(topLeft, bottomRight);
+        dpiScale = Math.Max(1.0, width / ActualWidth);
+        return true;
     }
+
+    public bool ContainsPhysicalPoint(ScreenPoint point) =>
+        TryGetPhysicalBounds(out Rect bounds, out _) &&
+        point.PhysicalX >= bounds.Left && point.PhysicalX <= bounds.Right &&
+        point.PhysicalY >= bounds.Top && point.PhysicalY <= bounds.Bottom;
 
     protected override void OnSourceInitialized(EventArgs e)
     {
@@ -268,6 +292,7 @@ public partial class PopupCardWindow : Window
         CurrentTerm = term ?? string.Empty;
         CurrentDefinition = null;
         _officialDocsUrl = null;
+        DocsLinkButton.ToolTip = null;
         _followUpPrompt = string.Empty;
         _streamingPartialSummary = null;
 
@@ -304,11 +329,13 @@ public partial class PopupCardWindow : Window
             _officialDocsUrl = docsUri.AbsoluteUri;
             DocsLinkButton.Content = string.IsNullOrWhiteSpace(def.OfficialDocsLabel)
                 ? "Official docs" : def.OfficialDocsLabel.Trim();
+            DocsLinkButton.ToolTip = docsUri.AbsoluteUri;
             DocsLinkButton.Visibility = Visibility.Visible;
         }
         else
         {
             _officialDocsUrl = null;
+            DocsLinkButton.ToolTip = null;
             DocsLinkButton.Visibility = Visibility.Collapsed;
         }
 
@@ -403,7 +430,12 @@ public partial class PopupCardWindow : Window
     private void DocsLinkButton_Click(object sender, RoutedEventArgs e)
     {
         if (!PopupSlot.TryGetHttpsUri(_officialDocsUrl, out Uri? uri) || uri is null) return;
-        Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+        try
+        {
+            using Process? process = Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+        }
+        catch (Win32Exception) { }
+        catch (InvalidOperationException) { }
     }
 
     private void AskDeeperButton_Click(object sender, RoutedEventArgs e)

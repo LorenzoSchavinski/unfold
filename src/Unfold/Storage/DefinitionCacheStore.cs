@@ -11,7 +11,7 @@ public sealed class DefinitionCacheStore
     private readonly object _gate = new object();
     private readonly string _filePath;
     private readonly int _maxEntries;
-    private readonly Dictionary<string, (CachedDefinitionEntry Entry, long Sequence)> _entries =
+    private Dictionary<string, (CachedDefinitionEntry Entry, long Sequence)> _entries =
         new Dictionary<string, (CachedDefinitionEntry Entry, long Sequence)>(StringComparer.Ordinal);
     private long _sequence;
 
@@ -114,30 +114,36 @@ public sealed class DefinitionCacheStore
 
         lock (_gate)
         {
-            _entries[key] = (entry, ++_sequence);
-
-            if (_entries.Count > _maxEntries)
+            long nextSequence = _sequence + 1;
+            var nextEntries = new Dictionary<string, (CachedDefinitionEntry Entry, long Sequence)>(_entries, StringComparer.Ordinal)
             {
-                List<string> evictKeys = _entries.Values
+                [key] = (entry, nextSequence)
+            };
+
+            if (nextEntries.Count > _maxEntries)
+            {
+                List<string> evictKeys = nextEntries.Values
                     .OrderBy(static item => item.Entry.SavedAtUtc)
                     .ThenBy(static item => item.Sequence)
-                    .Take(_entries.Count - _maxEntries)
+                    .Take(nextEntries.Count - _maxEntries)
                     .Select(static item => item.Entry.CacheKey)
                     .ToList();
 
                 foreach (string evictKey in evictKeys)
                 {
-                    _entries.Remove(evictKey);
+                    nextEntries.Remove(evictKey);
                 }
             }
 
-            List<CachedDefinitionEntry> snapshot = _entries.Values
+            List<CachedDefinitionEntry> snapshot = nextEntries.Values
                 .OrderByDescending(static item => item.Entry.SavedAtUtc)
                 .ThenByDescending(static item => item.Sequence)
                 .Select(static item => item.Entry)
                 .ToList();
 
             JsonFileStore.SaveAtomic(_filePath, snapshot);
+            _entries = nextEntries;
+            _sequence = nextSequence;
         }
 
         Changed?.Invoke();
@@ -219,9 +225,9 @@ public sealed class DefinitionCacheStore
     {
         lock (_gate)
         {
+            JsonFileStore.SaveAtomic(_filePath, new List<CachedDefinitionEntry>());
             _entries.Clear();
             _sequence = 0;
-            JsonFileStore.SaveAtomic(_filePath, new List<CachedDefinitionEntry>());
         }
 
         Changed?.Invoke();

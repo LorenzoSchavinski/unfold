@@ -5,13 +5,13 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
-using System.Windows.Shapes;
 using Unfold.Capture;
 using Unfold.Models;
 using Unfold.Providers;
 using Unfold.Services;
 using Unfold.Storage;
 using Unfold.UI.Views;
+using static Unfold.UI.GeneralSettingsHelper;
 
 namespace Unfold.UI;
 
@@ -22,11 +22,6 @@ public partial class GeneralSettingsView : UserControl, IDisposable
     private const int MinLockSpeedMs = 250;
     private const int MaxLockSpeedMs = 1200;
 
-    private static readonly AiProviderKind[] Providers = [AiProviderKind.Auto, AiProviderKind.ClaudeCli, AiProviderKind.CodexCli, AiProviderKind.LocalMiniAi];
-    private static readonly SpeedTierKind[] SpeedTiers = [SpeedTierKind.Default, SpeedTierKind.Fast, SpeedTierKind.Priority];
-    private static readonly HoverModifierKey[] HoverModifiers = [HoverModifierKey.Alt, HoverModifierKey.Ctrl, HoverModifierKey.Shift];
-    private static readonly LockMode[] LockModes = [LockMode.HoverHold, LockMode.ClickOrKey, LockMode.Both];
-
     private readonly SettingsStore _settingsStore;
     private readonly UnfoldLookupService _lookupService;
     private readonly LocalAiSettingsPanel _localAiPanel;
@@ -36,11 +31,7 @@ public partial class GeneralSettingsView : UserControl, IDisposable
     private bool _isUpdatingSettings;
     private bool _isDisposed;
     private bool _needsRefresh;
-
-    private sealed record OcrLanguageOption(string Tag, string Label)
-    {
-        public override string ToString() => Label;
-    }
+    private HashSet<string>? _installedOcrTags;
 
     public GeneralSettingsView(
         SettingsStore settingsStore,
@@ -83,6 +74,7 @@ public partial class GeneralSettingsView : UserControl, IDisposable
     public void OnActivated()
     {
         if (_isDisposed) return;
+        PopulateReadingLanguages();
         if (_needsRefresh)
         {
             _needsRefresh = false;
@@ -112,24 +104,34 @@ public partial class GeneralSettingsView : UserControl, IDisposable
     private void PopulateReadingLanguages()
     {
         IReadOnlyList<(string Tag, string DisplayName)> installed = WinRtOcrCapture.GetInstalledLanguages();
-        var options = new List<OcrLanguageOption>(installed.Count + 1) { new("Auto", "Auto (Windows default)") };
+        var currentTags = new HashSet<string>(installed.Select(static l => l.Tag), StringComparer.OrdinalIgnoreCase);
+        bool changed = _installedOcrTags is not null && !_installedOcrTags.SetEquals(currentTags);
+
+        if (_installedOcrTags is not null && !changed) return;
+
+        if (changed) WinRtOcrCapture.ClearEngineCache();
+        _installedOcrTags = currentTags;
+
+        var options = new List<OcrLanguageOption>(installed.Count + 2) { new("Auto", "Auto (Windows default)") };
         foreach ((string tag, string displayName) in installed)
         {
             options.Add(new OcrLanguageOption(tag, string.IsNullOrWhiteSpace(displayName) ? tag : $"{displayName} ({tag})"));
         }
+        options.Add(new(OpenWindowsLanguageSettingsTag, "+ Add another language (Windows Settings)..."));
 
-        ReadingLanguageComboBox.ItemsSource = options;
-        if (installed.Count == 0)
+        bool wasLoading = _isLoading;
+        _isLoading = true;
+        try
         {
-            OcrLanguagesHintText.Text = "No Windows OCR languages detected. Add a language in Windows Settings -> Language.";
-            return;
+            ReadingLanguageComboBox.ItemsSource = options;
+            SelectReadingLanguage(ReadingLanguageComboBox, _settingsStore.Current.ReadingLanguage);
+        }
+        finally
+        {
+            _isLoading = wasLoading;
         }
 
-        string tags = string.Join(", ", installed.Select(static l => l.Tag));
-        bool hasPt = installed.Any(static l => l.Tag.StartsWith("pt", StringComparison.OrdinalIgnoreCase));
-        OcrLanguagesHintText.Text = hasPt
-            ? $"Windows OCR installed: {tags}."
-            : $"Windows OCR installed: {tags}. Add Portuguese in Windows Settings -> Language for Portuguese screen reading.";
+        OcrLanguagesHintText.Text = BuildOcrLanguagesHint(installed);
     }
 
     private void OnSettingsChanged(AppSettings s)
@@ -157,13 +159,14 @@ public partial class GeneralSettingsView : UserControl, IDisposable
         _isLoading = true;
         try
         {
-            ProviderComboBox.SelectedIndex = IndexOf(Providers, s.Provider);
+            ProviderComboBox.SelectedIndex = IndexOf(GeneralSettingsHelper.Providers, s.Provider);
+            UpdateLocalAiPanelVisibility(s.Provider);
             SetEditableComboText(ClaudeModelComboBox, s.ClaudeModel);
             SetEditableComboText(CodexModelComboBox, s.CodexModel);
             SelectStringItem(EffortComboBox, s.EffortLevel);
             SpeedModeComboBox.SelectedIndex = IndexOf(SpeedTiers, s.SpeedTier);
 
-            SelectReadingLanguage(s.ReadingLanguage);
+            SelectReadingLanguage(ReadingLanguageComboBox, s.ReadingLanguage);
             SelectStringItem(OutputLanguageComboBox, s.OutputLanguage);
             SelectStringItem(TranslateLanguageComboBox, s.TranslateLanguage);
             ShowTranslateToggleCheckBox.IsChecked = s.ShowTranslateToggle;
@@ -205,21 +208,6 @@ public partial class GeneralSettingsView : UserControl, IDisposable
         ApplyAvailabilityIndicator(CodexStatusPanel, CodexStatusDot, CodexStatusText, list.FirstOrDefault(static i => i.Kind == AiProviderKind.CodexCli), "Codex");
     }
 
-    private static void ApplyAvailabilityIndicator(FrameworkElement box, Ellipse dot, TextBlock label, ProviderAvailability? info, string fallback)
-    {
-        if (info is null)
-        {
-            dot.SetResourceReference(Shape.FillProperty, "TextMutedBrush");
-            label.Text = $"{fallback}: Unavailable";
-            box.ToolTip = null;
-            return;
-        }
-
-        dot.SetResourceReference(Shape.FillProperty, info.IsAvailable ? "AccentMintBrush" : "TextMutedBrush");
-        label.Text = info.IsAvailable ? $"{info.DisplayName}: Detected" : $"{info.DisplayName}: Not detected";
-        box.ToolTip = info.StatusDetail;
-    }
-
     private void UpdateSettings(Func<AppSettings, AppSettings> updater)
     {
         if (_isLoading || _isDisposed) return;
@@ -240,14 +228,25 @@ public partial class GeneralSettingsView : UserControl, IDisposable
         if (_isLoading || sender is not ComboBox cb || cb.SelectedIndex < 0) return;
 
         int i = cb.SelectedIndex;
-        if (ReferenceEquals(cb, ProviderComboBox) && i < Providers.Length)
-            UpdateSettings(s => s with { Provider = Providers[i] });
+        if (ReferenceEquals(cb, ProviderComboBox) && i < GeneralSettingsHelper.Providers.Length)
+        {
+            AiProviderKind provider = GeneralSettingsHelper.Providers[i];
+            UpdateLocalAiPanelVisibility(provider);
+            UpdateSettings(s => s with { Provider = provider });
+        }
         else if (ReferenceEquals(cb, SpeedModeComboBox) && i < SpeedTiers.Length)
             UpdateSettings(s => s with { SpeedTier = SpeedTiers[i] });
         else if (ReferenceEquals(cb, HoverModifierComboBox) && i < HoverModifiers.Length)
             UpdateSettings(s => s with { HoverModifier = HoverModifiers[i] });
         else if (ReferenceEquals(cb, LockModeComboBox) && i < LockModes.Length)
             UpdateSettings(s => s with { PopupLockMode = LockModes[i] });
+    }
+
+    private void UpdateLocalAiPanelVisibility(AiProviderKind provider)
+    {
+        LocalAiPanelHost.Visibility = provider == AiProviderKind.LocalMiniAi
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     private void StringComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -262,10 +261,33 @@ public partial class GeneralSettingsView : UserControl, IDisposable
             UpdateSettings(s => s with { TranslateLanguage = val });
     }
 
+    private void ReadingLanguageComboBox_DropDownOpened(object? sender, EventArgs e)
+    {
+        if (!_isDisposed) PopulateReadingLanguages();
+    }
+
     private void ReadingLanguageComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!_isLoading && ReadingLanguageComboBox.SelectedItem is OcrLanguageOption opt)
-            UpdateSettings(s => s with { ReadingLanguage = opt.Tag });
+        if (_isLoading || ReadingLanguageComboBox.SelectedItem is not OcrLanguageOption opt) return;
+
+        if (string.Equals(opt.Tag, OpenWindowsLanguageSettingsTag, StringComparison.Ordinal))
+        {
+            bool wasLoading = _isLoading;
+            _isLoading = true;
+            try
+            {
+                SelectReadingLanguage(ReadingLanguageComboBox, _settingsStore.Current.ReadingLanguage);
+            }
+            finally
+            {
+                _isLoading = wasLoading;
+            }
+
+            OpenWindowsLanguageSettings();
+            return;
+        }
+
+        UpdateSettings(s => s with { ReadingLanguage = opt.Tag });
     }
 
     private void ModelComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -379,41 +401,5 @@ public partial class GeneralSettingsView : UserControl, IDisposable
         StartupStatusText.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
         StartupStatusText.Text = errorMessage ?? string.Empty;
         StartupStatusText.Visibility = Visibility.Visible;
-    }
-
-    private static void SetEditableComboText(ComboBox cb, string value)
-    {
-        string? match = cb.Items.OfType<string>().FirstOrDefault(i => string.Equals(i, value, StringComparison.Ordinal));
-        if (match is not null)
-        {
-            if (!Equals(cb.SelectedItem, match)) cb.SelectedItem = match;
-        }
-        else if (cb.SelectedIndex != -1)
-        {
-            cb.SelectedIndex = -1;
-        }
-        string target = match ?? value;
-        if (!string.Equals(cb.Text, target, StringComparison.Ordinal)) cb.Text = target;
-    }
-
-    private static void SelectStringItem(ComboBox cb, string value)
-    {
-        cb.SelectedItem = cb.Items.OfType<string>().FirstOrDefault(t => string.Equals(t, value, StringComparison.OrdinalIgnoreCase))
-            ?? (cb.Items.Count > 0 ? cb.Items[0] : null);
-    }
-
-    private void SelectReadingLanguage(string languageTag)
-    {
-        ReadingLanguageComboBox.SelectedItem = ReadingLanguageComboBox.Items.OfType<OcrLanguageOption>()
-            .FirstOrDefault(o => string.Equals(o.Tag, languageTag, StringComparison.OrdinalIgnoreCase))
-            ?? (ReadingLanguageComboBox.Items.Count > 0 ? ReadingLanguageComboBox.Items[0] : null);
-    }
-
-    private static int ClampMs(double value, int min, int max) => Math.Clamp((int)Math.Round(value), min, max);
-
-    private static int IndexOf<T>(T[] items, T value, int fallback = 0) where T : struct, Enum
-    {
-        int index = Array.IndexOf(items, value);
-        return index >= 0 ? index : fallback;
     }
 }

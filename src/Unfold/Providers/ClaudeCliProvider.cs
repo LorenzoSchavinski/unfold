@@ -34,6 +34,29 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
     public AiProviderKind Kind => AiProviderKind.ClaudeCli;
     public string DisplayName => "Claude";
 
+    internal bool IsWarmFor(AppSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        if (Volatile.Read(ref _disposed) != 0) return false;
+
+        string model;
+        string effort;
+        try
+        {
+            model = ClaudeCliProtocol.NormalizeModel(settings.ClaudeModel);
+            effort = ClaudeCliProtocol.NormalizeEffort(settings.EffortLevel);
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+
+        lock (_processLock)
+        {
+            return IsResidentProcessValidLocked(model, effort, settings.SpeedTier);
+        }
+    }
+
     public ProviderAvailability CheckAvailability()
     {
         string? exe = ResolveExecutable();
@@ -65,7 +88,6 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
     public async Task<ProviderExecutionResult> ExplainAsync(
         CaptureContext context,
         AppSettings settings,
-        IReadOnlyCollection<string> knownTerms,
         Action<string>? onPartialSummary,
         CancellationToken cancellationToken)
     {
@@ -90,7 +112,7 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
 
             Process process = EnsureResidentProcess(model, effort, speedTier);
             string systemPrompt = UnfoldPromptBuilder.BuildSystemPrompt();
-            string userPrompt = UnfoldPromptBuilder.BuildUserPrompt(context, settings, knownTerms);
+            string userPrompt = UnfoldPromptBuilder.BuildUserPrompt(context, settings);
             string requestLine = ClaudeCliProtocol.SerializeUserTurn(userPrompt);
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -176,16 +198,9 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
     {
         lock (_processLock)
         {
-            bool isIdleExpired = _turnsInSession > 0 && DateTimeOffset.UtcNow - _lastActivityUtc >= IdleSessionLifetime;
-            if (_process is not null &&
-                !_process.HasExited &&
-                string.Equals(_activeModel, model, StringComparison.Ordinal) &&
-                string.Equals(_activeEffort, effort, StringComparison.Ordinal) &&
-                _activeSpeedTier == speedTier &&
-                _turnsInSession < MaxTurnsPerSession &&
-                !isIdleExpired)
+            if (IsResidentProcessValidLocked(model, effort, speedTier))
             {
-                return _process;
+                return _process!;
             }
         }
 
@@ -205,6 +220,8 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
             process.Dispose();
             throw new InvalidOperationException("Failed to start Claude CLI process.");
         }
+
+        ChildProcessJob.TryAssign(process);
 
         lock (_processLock)
         {
@@ -358,6 +375,26 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
         lock (_stderrLock) return _stderrLines.Count == 0 ? string.Empty : string.Join(Environment.NewLine, _stderrLines);
     }
 
+    private bool IsResidentProcessValidLocked(string model, string effort, SpeedTierKind speedTier)
+    {
+        if (_process is null) return false;
+        try
+        {
+            if (_process.HasExited) return false;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or ObjectDisposedException)
+        {
+            return false;
+        }
+
+        bool isIdleExpired = _turnsInSession > 0 && DateTimeOffset.UtcNow - _lastActivityUtc >= IdleSessionLifetime;
+        return string.Equals(_activeModel, model, StringComparison.Ordinal) &&
+               string.Equals(_activeEffort, effort, StringComparison.Ordinal) &&
+               _activeSpeedTier == speedTier &&
+               _turnsInSession < MaxTurnsPerSession &&
+               !isIdleExpired;
+    }
+
     private void TearDownProcess()
     {
         Process? process;
@@ -377,11 +414,21 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
 
     private static void KillAndDisposeProcess(Process process)
     {
-        try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
-        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or Win32Exception) { }
-
-        try { process.Dispose(); }
-        catch (InvalidOperationException) { }
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or Win32Exception or AggregateException or ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            try { process.Dispose(); }
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException) { }
+        }
     }
 
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);

@@ -166,26 +166,33 @@ public sealed class GlobalInputMonitor : IDisposable
 
     private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        Dispatcher? dispatcher = _dispatcher;
-        if (nCode >= 0 && !IsDisposed && dispatcher is not null)
+        try
         {
-            int message = wParam.ToInt32();
-            if (message == NativeMethods.WM_MOUSEMOVE)
+            Dispatcher? dispatcher = _dispatcher;
+            if (nCode >= 0 && !IsDisposed && dispatcher is not null && lParam != IntPtr.Zero)
             {
-                AppSettings settings = _cachedSettings;
-                if (IsHoverModifierDown(settings.HoverModifier))
+                int message = unchecked((int)wParam.ToInt64());
+                if (message == NativeMethods.WM_MOUSEMOVE)
+                {
+                    AppSettings settings = _cachedSettings;
+                    if (IsHoverModifierDown(settings.HoverModifier))
+                    {
+                        NativeMethods.MSLLHOOKSTRUCT info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
+                        var point = new ScreenPoint(info.pt.X, info.pt.Y);
+                        dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => HandleMouseMoveWithModifier(point)));
+                    }
+                }
+                else if (message == NativeMethods.WM_LBUTTONDOWN || message == NativeMethods.WM_RBUTTONDOWN)
                 {
                     NativeMethods.MSLLHOOKSTRUCT info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
                     var point = new ScreenPoint(info.pt.X, info.pt.Y);
-                    dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => HandleMouseMoveWithModifier(point)));
+                    dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => HandleMouseButtonDown(point)));
                 }
             }
-            else if (message == NativeMethods.WM_LBUTTONDOWN || message == NativeMethods.WM_RBUTTONDOWN)
-            {
-                NativeMethods.MSLLHOOKSTRUCT info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
-                var point = new ScreenPoint(info.pt.X, info.pt.Y);
-                dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => HandleMouseButtonDown(point)));
-            }
+        }
+        catch
+        {
+            // Never let a managed exception escape a Win32 hook callback on the hook thread.
         }
 
         return NativeMethods.CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
@@ -193,35 +200,42 @@ public sealed class GlobalInputMonitor : IDisposable
 
     private IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        Dispatcher? dispatcher = _dispatcher;
-        if (nCode >= 0 && !IsDisposed && dispatcher is not null)
+        try
         {
-            int message = wParam.ToInt32();
-            if (message == NativeMethods.WM_KEYDOWN || message == NativeMethods.WM_SYSKEYDOWN)
+            Dispatcher? dispatcher = _dispatcher;
+            if (nCode >= 0 && !IsDisposed && dispatcher is not null && lParam != IntPtr.Zero)
             {
-                NativeMethods.KBDLLHOOKSTRUCT info = Marshal.PtrToStructure<NativeMethods.KBDLLHOOKSTRUCT>(lParam);
-                if (info.vkCode == NativeMethods.VK_ESCAPE)
+                int message = unchecked((int)wParam.ToInt64());
+                if (message == NativeMethods.WM_KEYDOWN || message == NativeMethods.WM_SYSKEYDOWN)
                 {
-                    dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(HandleEscapePressed));
+                    NativeMethods.KBDLLHOOKSTRUCT info = Marshal.PtrToStructure<NativeMethods.KBDLLHOOKSTRUCT>(lParam);
+                    if (info.vkCode == NativeMethods.VK_ESCAPE)
+                    {
+                        dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(HandleEscapePressed));
+                    }
+                    else
+                    {
+                        AppSettings settings = _cachedSettings;
+                        if (MatchesHoverModifier(info.vkCode, settings.HoverModifier))
+                        {
+                            dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(HandleHoverModifierPressed));
+                        }
+                    }
                 }
-                else
+                else if (message == WmKeyUp || message == WmSysKeyUp)
                 {
+                    NativeMethods.KBDLLHOOKSTRUCT info = Marshal.PtrToStructure<NativeMethods.KBDLLHOOKSTRUCT>(lParam);
                     AppSettings settings = _cachedSettings;
                     if (MatchesHoverModifier(info.vkCode, settings.HoverModifier))
                     {
-                        dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(HandleHoverModifierPressed));
+                        dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(ResetHoverTracking));
                     }
                 }
             }
-            else if (message == WmKeyUp || message == WmSysKeyUp)
-            {
-                NativeMethods.KBDLLHOOKSTRUCT info = Marshal.PtrToStructure<NativeMethods.KBDLLHOOKSTRUCT>(lParam);
-                AppSettings settings = _cachedSettings;
-                if (MatchesHoverModifier(info.vkCode, settings.HoverModifier))
-                {
-                    dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(ResetHoverTracking));
-                }
-            }
+        }
+        catch
+        {
+            // Never let a managed exception escape a Win32 hook callback on the hook thread.
         }
 
         return NativeMethods.CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);

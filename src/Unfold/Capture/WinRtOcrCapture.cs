@@ -32,7 +32,7 @@ public sealed class WinRtOcrCapture : ITextCaptureSource
     private const double MaxStitchGapPx = 6.0;
     private const string AutoLanguageKey = "Auto";
 
-    private static readonly ConcurrentDictionary<string, OcrEngine?> EngineCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, OcrEngine> EngineCache = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly SettingsStore? _settingsStore;
 
@@ -47,6 +47,8 @@ public sealed class WinRtOcrCapture : ITextCaptureSource
     }
 
     public string Name => "WinRtOcr";
+
+    public static void ClearEngineCache() => EngineCache.Clear();
 
     public static IReadOnlyList<(string Tag, string DisplayName)> GetInstalledLanguages()
     {
@@ -177,7 +179,18 @@ public sealed class WinRtOcrCapture : ITextCaptureSource
             ? AutoLanguageKey
             : languageTag.Trim();
 
-        return EngineCache.GetOrAdd(key, static tag => CreateEngineForTag(tag));
+        if (EngineCache.TryGetValue(key, out OcrEngine? cached))
+        {
+            return cached;
+        }
+
+        OcrEngine? engine = CreateEngineForTag(key);
+        if (engine is not null)
+        {
+            EngineCache[key] = engine;
+        }
+
+        return engine;
     }
 
     private static OcrEngine? CreateEngineForTag(string tag)

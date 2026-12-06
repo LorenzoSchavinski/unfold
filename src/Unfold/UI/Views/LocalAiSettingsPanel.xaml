@@ -229,7 +229,7 @@
                    VerticalAlignment="Center" />
       </DockPanel>
       <TextBlock x:Name="IdleUnloadHintText"
-                 Text="Automatically unloads from GPU and RAM after 30 min idle."
+                 Text="First unfold takes a few seconds to load into GPU/RAM; after that it stays fast and unloads after 30 min idle."
                  Margin="0,3,0,0"
                  FontSize="11.5"
                  Foreground="{DynamicResource TextMutedBrush}"

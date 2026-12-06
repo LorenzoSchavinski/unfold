@@ -44,6 +44,7 @@ public sealed class DeepChatSession : IDisposable
     private readonly ProviderRouter _router;
     private readonly DebugLogStore _debug;
     private readonly SemaphoreSlim _turnGate = new(1, 1);
+    private readonly CancellationTokenSource _sessionCts = new();
     private readonly object _lock = new();
     private readonly List<DeepChatTurn> _history = new();
     private readonly Queue<string> _stderr = new(MaxStderr);
@@ -76,13 +77,17 @@ public sealed class DeepChatSession : IDisposable
         if (!HasText(userMessage)) throw new ArgumentException("Message cannot be empty.", nameof(userMessage));
 
         ThrowDisposed();
-        ct.ThrowIfCancellationRequested();
+
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _sessionCts.Token);
+        CancellationToken turnCt = linkedCts.Token;
+        turnCt.ThrowIfCancellationRequested();
 
         string trimmed = userMessage.Trim();
         long startTs = Stopwatch.GetTimestamp();
-        await _turnGate.WaitAsync(ct).ConfigureAwait(false);
+        await _turnGate.WaitAsync(turnCt).ConfigureAwait(false);
         try
         {
+            turnCt.ThrowIfCancellationRequested();
             ThrowDisposed();
             long queueMs = ElapsedMs(startTs);
             AppSettings settings = _settings.Current;
@@ -115,7 +120,7 @@ public sealed class DeepChatSession : IDisposable
                     effort = ClaudeCliProtocol.NormalizeEffort(settings.EffortLevel);
                     model = normalizedModel.Length == 0 ? "default" : normalizedModel;
                     (reply, rawUsage, logPrompt) = await RunClaudeAsync(
-                        trimmed, sys, normalizedModel, effort, settings.SpeedTier, onDelta, ct).ConfigureAwait(false);
+                        trimmed, sys, normalizedModel, effort, settings.SpeedTier, onDelta, turnCt).ConfigureAwait(false);
                 }
                 else if (prov.Kind == AiProviderKind.LocalMiniAi)
                 {
@@ -123,7 +128,7 @@ public sealed class DeepChatSession : IDisposable
                         ?? throw new InvalidOperationException("Local Mini AI is not registered.");
                     effort = tier = "local";
                     (reply, rawUsage, string localModel) = await local.StreamChatAsync(
-                        sys, SnapshotWithUser(trimmed), settings, onDelta, ct).ConfigureAwait(false);
+                        sys, SnapshotWithUser(trimmed), settings, onDelta, turnCt).ConfigureAwait(false);
                     model = HasText(localModel) ? localModel : "local-mini-ai";
                 }
                 else if (prov.Kind == AiProviderKind.CodexCli)
@@ -134,7 +139,7 @@ public sealed class DeepChatSession : IDisposable
                     var request = new CodexTurnRequest(
                         trimmed, History, sys, normalizedModel, effort, settings.SpeedTier,
                         TurnTimeout, onDelta, RegisterCodexProcess, UnregisterCodexProcess);
-                    (reply, rawUsage, logPrompt) = await DeepChatCodexRunner.SendCodexTurnAsync(request, ct).ConfigureAwait(false);
+                    (reply, rawUsage, logPrompt) = await DeepChatCodexRunner.SendCodexTurnAsync(request, turnCt).ConfigureAwait(false);
                 }
                 else
                 {
@@ -142,11 +147,17 @@ public sealed class DeepChatSession : IDisposable
                 }
 
                 long provMs = ElapsedMs(provTs);
+                if (IsSessionCancelled()) throw new OperationCanceledException(turnCt);
                 string clean = reply.Trim();
                 if (clean.Length == 0) throw new InvalidOperationException($"{provName} returned an empty reply.");
 
                 lock (_lock)
                 {
+                    if (IsSessionCancelled())
+                    {
+                        throw new OperationCanceledException(turnCt);
+                    }
+
                     _history.Add(new DeepChatTurn(true, trimmed));
                     _history.Add(new DeepChatTurn(false, clean));
                 }
@@ -158,6 +169,10 @@ public sealed class DeepChatSession : IDisposable
                 LogTurn(true, null, provMs, usage, clean);
                 return new DeepChatReplyResult(clean, provName, model, effort, tier, provMs, usage);
             }
+            catch (Exception ex) when (ex is ObjectDisposedException or IOException or InvalidOperationException && IsSessionCancelled())
+            {
+                throw new OperationCanceledException("Deep chat session was disposed.", ex, turnCt);
+            }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 LogTurn(false, ex.Message, provTs == 0 ? 0 : ElapsedMs(provTs), null, string.Empty);
@@ -166,14 +181,16 @@ public sealed class DeepChatSession : IDisposable
         }
         finally
         {
-            try { _turnGate.Release(); }
-            catch { }
+            _turnGate.Release();
         }
     }
 
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+
+        try { _sessionCts.Cancel(); }
+        catch (ObjectDisposedException) { }
 
         TearDownClaude();
         Process? codex;
@@ -188,19 +205,23 @@ public sealed class DeepChatSession : IDisposable
 
         DeepChatCodexRunner.KillProcess(codex, dispose: false);
         DeepChatCodexRunner.TryDeleteFile(fastPath);
-
-        try { if (_turnGate.Wait(2000)) _turnGate.Release(); }
-        catch { }
-
-        try { _turnGate.Dispose(); }
-        catch { }
     }
 
     private async Task<(string Reply, TokenUsage? Usage, string LogPrompt)> RunClaudeAsync(
         string msg, string sys, string model, string effort, SpeedTierKind tier, Action<string>? onDelta, CancellationToken ct)
     {
-        Process proc = EnsureClaude(model, effort, tier, sys, out bool fresh);
-        string prompt = fresh ? DeepChatCodexRunner.BuildTranscript(History, msg) : msg;
+        Process proc;
+        string prompt;
+        try
+        {
+            proc = EnsureClaude(model, effort, tier, sys, out bool fresh);
+            prompt = fresh ? DeepChatCodexRunner.BuildTranscript(History, msg) : msg;
+        }
+        catch (ObjectDisposedException ex) when (IsSessionCancelled())
+        {
+            throw new OperationCanceledException("Deep chat session was disposed.", ex, ct);
+        }
+
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TurnTimeout);
 
@@ -215,6 +236,11 @@ public sealed class DeepChatSession : IDisposable
                 string? line = await proc.StandardOutput.ReadLineAsync(cts.Token).ConfigureAwait(false);
                 if (line is null)
                 {
+                    if (IsSessionCancelled())
+                    {
+                        throw new OperationCanceledException(ct);
+                    }
+
                     string err;
                     lock (_lock) { err = string.Join(Environment.NewLine, _stderr); }
                     throw new InvalidOperationException(HasText(err)
@@ -239,6 +265,11 @@ public sealed class DeepChatSession : IDisposable
                     onDelta(buf.ToString(prevLen, buf.Length - prevLen));
                 }
             }
+        }
+        catch (Exception ex) when ((ex is ObjectDisposedException or IOException) && IsSessionCancelled())
+        {
+            TearDownClaude();
+            throw new OperationCanceledException("Deep chat session was disposed.", ex, ct);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -279,6 +310,8 @@ public sealed class DeepChatSession : IDisposable
             proc.Dispose();
             throw new InvalidOperationException("Failed to start Claude CLI.");
         }
+
+        ChildProcessJob.TryAssign(proc);
 
         lock (_lock)
         {
@@ -373,6 +406,8 @@ public sealed class DeepChatSession : IDisposable
 
         DeepChatCodexRunner.KillProcess(proc, dispose: true);
     }
+
+    private bool IsSessionCancelled() => Volatile.Read(ref _disposed) != 0 || _sessionCts.IsCancellationRequested;
 
     private void ThrowDisposed() => ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 

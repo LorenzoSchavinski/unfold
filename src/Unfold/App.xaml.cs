@@ -19,6 +19,7 @@ namespace Unfold;
 public partial class App : Application
 {
     private const string SingleInstanceMutexName = "Local\\Unfold_SingleInstance_Mutex";
+    private const string ActivateSettingsEventName = "Local\\Unfold_ActivateSettings_Event";
     private static readonly string ErrorLogPath = Path.Combine(JsonFileStore.AppDataDirectory, "error.log");
 
     private readonly object _logLock = new object();
@@ -26,6 +27,8 @@ public partial class App : Application
 
     private Mutex? _singleInstanceMutex;
     private bool _ownsMutex;
+    private EventWaitHandle? _activateSettingsEvent;
+    private RegisteredWaitHandle? _activateWaitHandle;
     private CancellationTokenSource? _shutdownCts;
     private CancellationTokenSource? _captureCts;
     private SettingsStore? _settingsStore;
@@ -50,9 +53,23 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        bool launchedAtWindowsStartup = e.Args.Any(static a => a.Equals(StartupRegistrationService.StartupArgument, StringComparison.OrdinalIgnoreCase) || a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
+
         _singleInstanceMutex = new Mutex(true, SingleInstanceMutexName, out bool createdNew);
         if (!createdNew)
         {
+            if (!launchedAtWindowsStartup)
+            {
+                try
+                {
+                    if (EventWaitHandle.TryOpenExisting(ActivateSettingsEventName, out var ev))
+                    {
+                        using (ev) ev.Set();
+                    }
+                }
+                catch { }
+            }
+
             _singleInstanceMutex.Dispose();
             _singleInstanceMutex = null;
             Shutdown();
@@ -60,6 +77,8 @@ public partial class App : Application
         }
 
         _ownsMutex = true;
+        _activateSettingsEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateSettingsEventName);
+        _activateWaitHandle = ThreadPool.RegisterWaitForSingleObject(_activateSettingsEvent, OnActivateSettingsSignaled, null, Timeout.Infinite, false);
         DispatcherUnhandledException += OnDispatcherUnhandledException;
 
         _shutdownCts = new CancellationTokenSource();
@@ -107,8 +126,7 @@ public partial class App : Application
         _inputMonitor.Start();
         TriggerBackgroundWarmUp();
 
-        if (!_settingsStore.Current.HasCompletedFirstRun ||
-            !_providerRouter.GetAvailabilities().Any(static p => p.IsAvailable))
+        if (!launchedAtWindowsStartup || !_settingsStore.Current.HasCompletedFirstRun)
         {
             ShowSettingsWindow(0);
         }
@@ -117,6 +135,9 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         _exiting = true;
+
+        _activateWaitHandle?.Unregister(null);
+        _activateSettingsEvent?.Dispose();
 
         DispatcherUnhandledException -= OnDispatcherUnhandledException;
 
@@ -150,7 +171,6 @@ public partial class App : Application
 
         CancellationTokenSource? activeCaptureCts = Interlocked.Exchange(ref _captureCts, null);
         CancelSafely(activeCaptureCts);
-        activeCaptureCts?.Dispose();
 
         if (_openChatWindows.Count > 0)
         {
@@ -344,6 +364,14 @@ public partial class App : Application
         if (!_exiting)
         {
             _popupStackManager?.HandleOutsideClick(point);
+        }
+    }
+
+    private void OnActivateSettingsSignaled(object? state, bool timedOut)
+    {
+        if (!timedOut && !_exiting && !Dispatcher.HasShutdownStarted)
+        {
+            ShowSettingsWindow(0);
         }
     }
 

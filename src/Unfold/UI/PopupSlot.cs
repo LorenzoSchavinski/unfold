@@ -15,6 +15,7 @@ internal sealed class PopupSlot : IDisposable
     public PopupSlot(
         PopupCardWindow window,
         CaptureContext context,
+        ScreenPoint anchorPoint,
         int hoverLockTickIntervalMs,
         int dismissGraceDelayMs,
         Action<PopupSlot> onHoverLockTick,
@@ -22,6 +23,7 @@ internal sealed class PopupSlot : IDisposable
     {
         Window = window ?? throw new ArgumentNullException(nameof(window));
         Context = context ?? throw new ArgumentNullException(nameof(context));
+        AnchorPoint = anchorPoint;
         LookupCts = new CancellationTokenSource();
         HoverLockTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(hoverLockTickIntervalMs) };
         DismissGraceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(dismissGraceDelayMs) };
@@ -36,10 +38,13 @@ internal sealed class PopupSlot : IDisposable
     public PopupCardWindow Window { get; }
     public CancellationTokenSource LookupCts { get; }
     public CaptureContext Context { get; }
+    public ScreenPoint AnchorPoint { get; }
     public DispatcherTimer HoverLockTimer { get; }
     public DispatcherTimer DismissGraceTimer { get; }
     public Stopwatch HoverLockStopwatch { get; }
     public bool IsPointerInside { get; set; }
+    public bool HasPointerEntered { get; set; }
+    public bool IsDismissGraceRunning => DismissGraceTimer.IsEnabled;
     public CancellationTokenSource? TranslationCts { get; private set; }
     public string? CachedTargetLanguage { get; private set; }
     public string? CachedTranslatedSummary { get; private set; }
@@ -148,7 +153,9 @@ internal sealed class PopupSlot : IDisposable
     {
         if (!string.IsNullOrWhiteSpace(rawUrl) &&
             Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out Uri? parsed) &&
-            string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+            string.IsNullOrEmpty(parsed.UserInfo) &&
+            !parsed.IsLoopback)
         {
             uri = parsed;
             return true;

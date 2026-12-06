@@ -2,11 +2,13 @@ using System;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
 
 namespace Unfold.Storage;
 
 public static class JsonFileStore
 {
+    private static readonly int[] SaveRetryDelaysMs = { 25, 60 };
     public static string AppDataDirectory { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Unfold");
@@ -38,7 +40,11 @@ public static class JsonFileStore
 
         try
         {
-            using FileStream stream = File.OpenRead(filePath);
+            using FileStream stream = new FileStream(
+                filePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
             T? loaded = JsonSerializer.Deserialize<T>(stream, SerializerOptions);
             return loaded is null ? defaultFactory() : loaded;
         }
@@ -62,32 +68,46 @@ public static class JsonFileStore
         Directory.CreateDirectory(directory);
 
         string fileName = Path.GetFileName(fullPath);
-        string tempPath = Path.Combine(directory, $".{fileName}.{Guid.NewGuid():N}.tmp");
 
+        for (int attempt = 0; ; attempt++)
+        {
+            string tempPath = Path.Combine(directory, $".{fileName}.{Guid.NewGuid():N}.tmp");
+
+            try
+            {
+                using (FileStream stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    JsonSerializer.Serialize(stream, value, SerializerOptions);
+                    stream.Flush(flushToDisk: true);
+                }
+
+                File.Move(tempPath, fullPath, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < SaveRetryDelaysMs.Length)
+            {
+                TryDeleteFile(tempPath);
+                Thread.Sleep(SaveRetryDelaysMs[attempt]);
+            }
+            catch
+            {
+                TryDeleteFile(tempPath);
+                throw;
+            }
+        }
+    }
+
+    private static void TryDeleteFile(string path)
+    {
         try
         {
-            using (FileStream stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            if (File.Exists(path))
             {
-                JsonSerializer.Serialize(stream, value, SerializerOptions);
-                stream.Flush(flushToDisk: true);
+                File.Delete(path);
             }
-
-            File.Move(tempPath, fullPath, overwrite: true);
         }
         catch
         {
-            if (File.Exists(tempPath))
-            {
-                try
-                {
-                    File.Delete(tempPath);
-                }
-                catch
-                {
-                }
-            }
-
-            throw;
         }
     }
 }

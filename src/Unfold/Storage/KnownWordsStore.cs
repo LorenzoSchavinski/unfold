@@ -11,7 +11,7 @@ public sealed class KnownWordsStore
 {
     private readonly object _gate = new object();
     private readonly string _filePath;
-    private readonly Dictionary<string, KnownWordEntry> _entries = new Dictionary<string, KnownWordEntry>(StringComparer.Ordinal);
+    private Dictionary<string, KnownWordEntry> _entries = new Dictionary<string, KnownWordEntry>(StringComparer.Ordinal);
 
     public event Action? Changed;
 
@@ -79,7 +79,7 @@ public sealed class KnownWordsStore
     {
         lock (_gate)
         {
-            return GetOrderedEntriesLocked().AsReadOnly();
+            return GetOrderedEntries(_entries).AsReadOnly();
         }
     }
 
@@ -93,15 +93,29 @@ public sealed class KnownWordsStore
 
         string normalized = NormalizeTerm(term);
         string cleanTopic = CollapseWhitespace(topic);
+        var entry = new KnownWordEntry(
+            normalized,
+            displayTerm,
+            cleanTopic,
+            DateTimeOffset.UtcNow);
 
         lock (_gate)
         {
-            _entries[normalized] = new KnownWordEntry(
-                normalized,
-                displayTerm,
-                cleanTopic,
-                DateTimeOffset.UtcNow);
-            JsonFileStore.SaveAtomic(_filePath, GetOrderedEntriesLocked());
+            var nextEntries = new Dictionary<string, KnownWordEntry>(_entries, StringComparer.Ordinal)
+            {
+                [normalized] = entry
+            };
+
+            try
+            {
+                JsonFileStore.SaveAtomic(_filePath, GetOrderedEntries(nextEntries));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return;
+            }
+
+            _entries = nextEntries;
         }
 
         Changed?.Invoke();
@@ -115,38 +129,54 @@ public sealed class KnownWordsStore
             return false;
         }
 
-        bool removed;
         lock (_gate)
         {
-            removed = _entries.Remove(normalized);
-            if (removed)
+            if (!_entries.ContainsKey(normalized))
             {
-                JsonFileStore.SaveAtomic(_filePath, GetOrderedEntriesLocked());
+                return false;
             }
+
+            var nextEntries = new Dictionary<string, KnownWordEntry>(_entries, StringComparer.Ordinal);
+            nextEntries.Remove(normalized);
+
+            try
+            {
+                JsonFileStore.SaveAtomic(_filePath, GetOrderedEntries(nextEntries));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+
+            _entries = nextEntries;
         }
 
-        if (removed)
-        {
-            Changed?.Invoke();
-        }
-
-        return removed;
+        Changed?.Invoke();
+        return true;
     }
 
     public void ClearAll()
     {
         lock (_gate)
         {
+            try
+            {
+                JsonFileStore.SaveAtomic(_filePath, new List<KnownWordEntry>());
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return;
+            }
+
             _entries.Clear();
-            JsonFileStore.SaveAtomic(_filePath, new List<KnownWordEntry>());
         }
 
         Changed?.Invoke();
     }
 
-    private List<KnownWordEntry> GetOrderedEntriesLocked()
+    private static List<KnownWordEntry> GetOrderedEntries(Dictionary<string, KnownWordEntry> entries)
     {
-        return _entries.Values
+        return entries.Values
             .OrderByDescending(static entry => entry.MarkedKnownAtUtc)
             .ThenBy(static entry => entry.NormalizedTerm, StringComparer.Ordinal)
             .ToList();

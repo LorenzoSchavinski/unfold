@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.IO.Compression;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
@@ -16,8 +15,6 @@ public sealed class LocalAiRuntimeManager : IDisposable
     private const string VulkanVariant = "vulkan";
     private const string CpuVariant = "cpu";
     private const long MinimumModelSizeBytes = 1_000_000L;
-    private const int DownloadBufferSize = 81_920;
-    private const int ProgressThrottleMs = 100;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -39,7 +36,10 @@ public sealed class LocalAiRuntimeManager : IDisposable
         ModelsDirectory = Path.Combine(BaseDirectory, "models");
         ServerExecutablePath = Path.Combine(RuntimeDirectory, ServerExecutableName);
 
-        _httpClient = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        _httpClient = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false })
+        {
+            Timeout = Timeout.InfiniteTimeSpan
+        };
         _httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Unfold");
     }
 
@@ -242,29 +242,17 @@ public sealed class LocalAiRuntimeManager : IDisposable
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
-        {
-            return;
-        }
-
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _httpClient.Dispose();
         _downloadGate.Dispose();
     }
 
-    private void ThrowIfDisposed()
-    {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-    }
+    private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
     private void ReleaseDownloadGate()
     {
-        try
-        {
-            _downloadGate.Release();
-        }
-        catch (ObjectDisposedException)
-        {
-        }
+        try { _downloadGate.Release(); }
+        catch (ObjectDisposedException) { }
     }
 
     private async Task DownloadAndInstallRuntimeAsync(
@@ -275,6 +263,7 @@ public sealed class LocalAiRuntimeManager : IDisposable
         Directory.CreateDirectory(BaseDirectory);
 
         string url = useVulkan ? ProviderModelCatalog.LocalAiVulkanRuntimeUrl : ProviderModelCatalog.LocalAiCpuRuntimeUrl;
+        string expectedSha256 = useVulkan ? ProviderModelCatalog.LocalAiVulkanRuntimeSha256 : ProviderModelCatalog.LocalAiCpuRuntimeSha256;
         string variant = useVulkan ? VulkanVariant : CpuVariant;
         string id = Guid.NewGuid().ToString("N");
         string tempZipPath = Path.Combine(BaseDirectory, $"runtime-{variant}-{id}.zip.part");
@@ -282,14 +271,15 @@ public sealed class LocalAiRuntimeManager : IDisposable
 
         try
         {
-            await DownloadFileAsync(url, tempZipPath, "Downloading local AI engine...", null, onProgress, cancellationToken)
+            await LocalAiArchiveHelper
+                .DownloadFileAsync(_httpClient, url, tempZipPath, "Downloading local AI engine...", null, expectedSha256, onProgress, cancellationToken)
                 .ConfigureAwait(false);
 
             onProgress?.Invoke(new LocalAiDownloadProgress("Extracting local AI engine...", 0, null, 0.0, true));
 
-            ExtractZipSafely(tempZipPath, stagingDir, cancellationToken);
+            LocalAiArchiveHelper.ExtractZipSafely(tempZipPath, stagingDir, cancellationToken);
 
-            string sourceDir = FlattenSingleRootDirectory(stagingDir);
+            string sourceDir = LocalAiArchiveHelper.FlattenSingleRootDirectory(stagingDir);
             if (!File.Exists(Path.Combine(sourceDir, ServerExecutableName)))
             {
                 throw new InvalidDataException($"Downloaded archive did not contain {ServerExecutableName}.");
@@ -299,12 +289,12 @@ public sealed class LocalAiRuntimeManager : IDisposable
             await File.WriteAllTextAsync(Path.Combine(sourceDir, RuntimeInfoFileName), infoJson, cancellationToken)
                 .ConfigureAwait(false);
 
-            SwapRuntimeDirectory(sourceDir);
+            LocalAiArchiveHelper.SwapDirectory(sourceDir, RuntimeDirectory, BaseDirectory);
         }
         finally
         {
-            TryDeleteFile(tempZipPath);
-            TryDeleteDirectory(stagingDir);
+            LocalAiArchiveHelper.TryDeleteFile(tempZipPath);
+            LocalAiArchiveHelper.TryDeleteDirectory(stagingDir);
         }
     }
 
@@ -318,10 +308,13 @@ public sealed class LocalAiRuntimeManager : IDisposable
         string modelPath = Path.Combine(ModelsDirectory, preset.FileName);
         string partPath = modelPath + ".part";
         string stage = $"Downloading {preset.DisplayName}...";
+        string expectedSha256 = ProviderModelCatalog.FindLocalAiPresetSha256(preset.Kind)
+            ?? throw new InvalidOperationException($"Missing pinned SHA256 hash for local AI preset: {preset.Kind}.");
 
         try
         {
-            await DownloadFileAsync(preset.DownloadUrl, partPath, stage, preset.ApproximateBytes, onProgress, cancellationToken)
+            await LocalAiArchiveHelper
+                .DownloadFileAsync(_httpClient, preset.DownloadUrl, partPath, stage, preset.ApproximateBytes, expectedSha256, onProgress, cancellationToken)
                 .ConfigureAwait(false);
 
             long downloadedBytes = new FileInfo(partPath).Length;
@@ -334,217 +327,13 @@ public sealed class LocalAiRuntimeManager : IDisposable
         }
         catch
         {
-            TryDeleteFile(partPath);
+            LocalAiArchiveHelper.TryDeleteFile(partPath);
             throw;
         }
     }
 
-    private async Task DownloadFileAsync(
-        string url,
-        string destinationPath,
-        string stage,
-        long? fallbackTotalBytes,
-        Action<LocalAiDownloadProgress>? onProgress,
-        CancellationToken cancellationToken)
-    {
-        using HttpResponseMessage response = await _httpClient
-            .GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-            .ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-
-        long? totalBytes = response.Content.Headers.ContentLength ?? fallbackTotalBytes;
-        if (totalBytes is <= 0)
-        {
-            totalBytes = null;
-        }
-
-        if (onProgress is not null)
-        {
-            ReportProgress(onProgress, stage, 0, totalBytes);
-        }
-
-        await using Stream responseStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        await using FileStream fileStream = new(
-            destinationPath,
-            FileMode.Create,
-            FileAccess.Write,
-            FileShare.None,
-            DownloadBufferSize,
-            useAsync: true);
-
-        byte[] buffer = new byte[DownloadBufferSize];
-        long bytesDownloaded = 0;
-        long lastReportTick = Environment.TickCount64;
-
-        while (true)
-        {
-            int bytesRead = await responseStream.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
-            if (bytesRead == 0)
-            {
-                break;
-            }
-
-            await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
-            bytesDownloaded += bytesRead;
-
-            if (onProgress is not null)
-            {
-                long now = Environment.TickCount64;
-                if (now - lastReportTick >= ProgressThrottleMs)
-                {
-                    lastReportTick = now;
-                    ReportProgress(onProgress, stage, bytesDownloaded, totalBytes);
-                }
-            }
-        }
-
-        await fileStream.FlushAsync(cancellationToken).ConfigureAwait(false);
-
-        if (onProgress is not null)
-        {
-            ReportProgress(onProgress, stage, bytesDownloaded, totalBytes ?? bytesDownloaded);
-        }
-    }
-
-    private static void ReportProgress(
-        Action<LocalAiDownloadProgress> onProgress,
-        string stage,
-        long bytesDownloaded,
-        long? totalBytes)
-    {
-        if (totalBytes is > 0)
-        {
-            double fraction = Math.Clamp((double)bytesDownloaded / totalBytes.Value, 0.0, 1.0);
-            onProgress(new LocalAiDownloadProgress(stage, bytesDownloaded, totalBytes, fraction, false));
-            return;
-        }
-
-        onProgress(new LocalAiDownloadProgress(stage, bytesDownloaded, null, 0.0, true));
-    }
-
-    private static void ExtractZipSafely(string zipPath, string stagingDir, CancellationToken cancellationToken)
-    {
-        Directory.CreateDirectory(stagingDir);
-        string stagingFull = Path.GetFullPath(stagingDir);
-        string stagingRootWithSep = stagingFull.EndsWith(Path.DirectorySeparatorChar)
-            || stagingFull.EndsWith(Path.AltDirectorySeparatorChar)
-            ? stagingFull
-            : stagingFull + Path.DirectorySeparatorChar;
-
-        using ZipArchive archive = ZipFile.OpenRead(zipPath);
-        foreach (ZipArchiveEntry entry in archive.Entries)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            if (string.IsNullOrEmpty(entry.Name)
-                || entry.FullName.EndsWith('/')
-                || entry.FullName.EndsWith('\\'))
-            {
-                continue;
-            }
-
-            string destinationPath = Path.GetFullPath(Path.Combine(stagingDir, entry.FullName));
-            if (!destinationPath.StartsWith(stagingRootWithSep, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidDataException($"Archive entry '{entry.FullName}' escapes extraction directory.");
-            }
-
-            string? parentDir = Path.GetDirectoryName(destinationPath);
-            if (!string.IsNullOrEmpty(parentDir))
-            {
-                Directory.CreateDirectory(parentDir);
-            }
-
-            entry.ExtractToFile(destinationPath, overwrite: true);
-        }
-    }
-
-    private static string FlattenSingleRootDirectory(string stagingDir)
-    {
-        string current = stagingDir;
-        while (Directory.GetFiles(current).Length == 0)
-        {
-            string[] subDirs = Directory.GetDirectories(current);
-            if (subDirs.Length != 1)
-            {
-                break;
-            }
-
-            current = subDirs[0];
-        }
-
-        return current;
-    }
-
-    private void SwapRuntimeDirectory(string sourceDir)
-    {
-        string? backupDir = null;
-        if (Directory.Exists(RuntimeDirectory))
-        {
-            backupDir = Path.Combine(BaseDirectory, $"runtime-old-{Guid.NewGuid():N}");
-            Directory.Move(RuntimeDirectory, backupDir);
-        }
-
-        try
-        {
-            Directory.Move(sourceDir, RuntimeDirectory);
-        }
-        catch
-        {
-            if (backupDir is not null && Directory.Exists(backupDir) && !Directory.Exists(RuntimeDirectory))
-            {
-                try
-                {
-                    Directory.Move(backupDir, RuntimeDirectory);
-                }
-                catch (IOException)
-                {
-                }
-            }
-
-            throw;
-        }
-
-        if (backupDir is not null)
-        {
-            TryDeleteDirectory(backupDir);
-        }
-    }
-
-    private static bool IsValidModelFile(string? path)
-    {
-        return path is { Length: > 0 }
-            && File.Exists(path)
-            && new FileInfo(path).Length > MinimumModelSizeBytes;
-    }
-
-    private static void TryDeleteFile(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-        }
-    }
-
-    private static void TryDeleteDirectory(string path)
-    {
-        try
-        {
-            if (Directory.Exists(path))
-            {
-                Directory.Delete(path, recursive: true);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-        }
-    }
+    private static bool IsValidModelFile(string? path) =>
+        path is { Length: > 0 } && File.Exists(path) && new FileInfo(path).Length > MinimumModelSizeBytes;
 
     private sealed record RuntimeInfo(string Tag, string Variant);
 }

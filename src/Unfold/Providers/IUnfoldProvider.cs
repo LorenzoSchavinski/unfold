@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Unfold.Models;
@@ -33,7 +32,6 @@ public interface IUnfoldProvider : IDisposable
     Task<ProviderExecutionResult> ExplainAsync(
         CaptureContext context,
         AppSettings settings,
-        IReadOnlyCollection<string> knownTerms,
         Action<string>? onPartialSummary,
         CancellationToken cancellationToken);
 }

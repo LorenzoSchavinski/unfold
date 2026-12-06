@@ -61,7 +61,6 @@ public sealed class CodexCliProvider : IUnfoldProvider
     public async Task<ProviderExecutionResult> ExplainAsync(
         CaptureContext context,
         AppSettings settings,
-        IReadOnlyCollection<string> knownTerms,
         Action<string>? onPartialSummary,
         CancellationToken cancellationToken)
     {
@@ -81,7 +80,7 @@ public sealed class CodexCliProvider : IUnfoldProvider
         string outputFile = Path.Combine(Path.GetTempPath(), $"unfold-codex-out-{Guid.NewGuid():N}.json");
 
         string systemPrompt = UnfoldPromptBuilder.BuildSystemPrompt();
-        string userPrompt = UnfoldPromptBuilder.BuildUserPrompt(context, settings, knownTerms);
+        string userPrompt = UnfoldPromptBuilder.BuildUserPrompt(context, settings);
         string combinedPrompt = string.Concat(systemPrompt, "\n\n", userPrompt);
 
         ProcessStartInfo startInfo = BuildStartInfo(executablePath, schemaPath, outputFile, model, effort, speedTier);
@@ -98,6 +97,7 @@ public sealed class CodexCliProvider : IUnfoldProvider
                 throw new InvalidOperationException("Failed to start Codex CLI process.");
             }
 
+            ChildProcessJob.TryAssign(process);
             started = true;
             TrackProcess(process);
 

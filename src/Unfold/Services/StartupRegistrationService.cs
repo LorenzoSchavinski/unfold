@@ -10,6 +10,7 @@ public static class StartupRegistrationService
     private const string RunRegistryKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValueName = "Unfold";
     private const string InvalidExecutableMessage = "Run Unfold.exe directly to enable startup with Windows.";
+    public const string StartupArgument = "--startup";
 
     public static bool IsEnabled()
     {
@@ -45,7 +46,7 @@ public static class StartupRegistrationService
                     return false;
                 }
 
-                runKey.SetValue(RunValueName, $"\"{exePath}\"", RegistryValueKind.String);
+                runKey.SetValue(RunValueName, FormatCommandLine(exePath), RegistryValueKind.String);
                 return true;
             }
 
@@ -75,7 +76,7 @@ public static class StartupRegistrationService
                 return;
             }
 
-            string expectedValue = $"\"{exePath}\"";
+            string expectedValue = FormatCommandLine(exePath);
             if (string.Equals(currentValue, expectedValue, StringComparison.Ordinal))
             {
                 return;
@@ -103,4 +104,6 @@ public static class StartupRegistrationService
         exePath = processPath;
         return true;
     }
+
+    private static string FormatCommandLine(string exePath) => $"\"{exePath}\" {StartupArgument}";
 }

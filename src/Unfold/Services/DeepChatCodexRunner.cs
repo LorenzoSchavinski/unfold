@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
@@ -42,7 +43,7 @@ internal static class DeepChatCodexRunner
         string term = (context.Term ?? string.Empty).Trim();
         return term.Length == 0
             ? "Explain this concept more deeply in this context with a short concrete example."
-            : $"Explain \"{term}\" more deeply in this context with a short concrete example.";
+            : $"Explain \"{term}\" in more depth for this context (include a short example if helpful).";
     }
 
     internal static string BuildClipboardPrompt(DeepChatContext context, IReadOnlyList<DeepChatTurn> turns)
@@ -94,13 +95,16 @@ internal static class DeepChatCodexRunner
             : rawLang;
 
         var sb = new StringBuilder("You are Unfold's deep-dive tutor. Stay grounded in the term, source app, and context.\n")
-            .AppendLine("Explain clearly with short concrete examples. Stay concise unless asked for depth. Use plain text or light markdown, never JSON.")
+            .AppendLine("Explain clearly and stay concise unless asked for depth. Use plain text only: no markdown syntax like **, #, or backticks, and never JSON.")
+            .AppendLine("If the user corrects the initial summary or topic, accept their correction immediately and drop the earlier assumption.")
+            .AppendLine("Answer the user's latest message directly without repeating previous replies.")
+            .AppendLine("Never invent facts or names; if you do not reliably know a specific person, product, or detail, say so plainly in one sentence.")
             .Append("Answer in: ").AppendLine(lang);
 
         AppendLineIfPresent(sb, "Term", context.Term);
-        AppendLineIfPresent(sb, "Topic", context.Topic);
+        AppendLineIfPresent(sb, "Initial lookup topic (may be wrong)", context.Topic);
         AppendLineIfPresent(sb, "Source app", context.SourceAppTitle);
-        AppendLineIfPresent(sb, "Summary", HasText(context.InitialSummary) ? Truncate(context.InitialSummary, MaxSummaryChars) : null);
+        AppendLineIfPresent(sb, "Initial lookup summary (may be wrong)", HasText(context.InitialSummary) ? Truncate(context.InitialSummary, MaxSummaryChars) : null);
         if (HasText(context.SurroundingContext))
         {
             sb.AppendLine("Context:").AppendLine(Truncate(context.SurroundingContext, MaxContextChars));
@@ -176,6 +180,8 @@ internal static class DeepChatCodexRunner
         cts.CancelAfter(request.Timeout);
 
         bool started = false;
+        Task<string>? outTask = null;
+        Task<string>? errTask = null;
         try
         {
             if (!proc.Start())
@@ -183,19 +189,28 @@ internal static class DeepChatCodexRunner
                 throw new InvalidOperationException("Failed to start Codex CLI.");
             }
 
+            ChildProcessJob.TryAssign(proc);
             started = true;
             request.OnProcessStarted(proc);
 
-            Task<string> outTask = proc.StandardOutput.ReadToEndAsync(cts.Token);
-            Task<string> errTask = proc.StandardError.ReadToEndAsync(cts.Token);
+            outTask = proc.StandardOutput.ReadToEndAsync(cts.Token);
+            errTask = proc.StandardError.ReadToEndAsync(cts.Token);
 
-            await proc.StandardInput.WriteAsync(string.Concat(request.SystemPrompt, "\n\n", transcript).AsMemory(), cts.Token).ConfigureAwait(false);
-            await proc.StandardInput.FlushAsync(cts.Token).ConfigureAwait(false);
-            proc.StandardInput.Close();
+            try
+            {
+                await proc.StandardInput.WriteAsync(string.Concat(request.SystemPrompt, "\n\n", transcript).AsMemory(), cts.Token).ConfigureAwait(false);
+                await proc.StandardInput.FlushAsync(cts.Token).ConfigureAwait(false);
+                proc.StandardInput.Close();
+            }
+            catch (IOException)
+            {
+            }
 
             await proc.WaitForExitAsync(cts.Token).ConfigureAwait(false);
             string stdout = await outTask.ConfigureAwait(false);
             string stderr = await errTask.ConfigureAwait(false);
+
+            ct.ThrowIfCancellationRequested();
 
             if (proc.ExitCode != 0 || !File.Exists(outFile))
             {
@@ -222,6 +237,14 @@ internal static class DeepChatCodexRunner
                 request.OnProcessEnded(proc);
             }
 
+            if (outTask is { IsCompleted: false } || errTask is { IsCompleted: false })
+            {
+                try { cts.Cancel(); }
+                catch (ObjectDisposedException) { }
+            }
+
+            await ObserveStreamTaskAsync(outTask).ConfigureAwait(false);
+            await ObserveStreamTaskAsync(errTask).ConfigureAwait(false);
             TryDeleteFile(outFile);
         }
     }
@@ -240,19 +263,37 @@ internal static class DeepChatCodexRunner
                 process.Kill(entireProcessTree: true);
             }
         }
-        catch
+        catch (Exception ex) when (ex is AggregateException or ObjectDisposedException or InvalidOperationException or Win32Exception or NotSupportedException)
         {
         }
-
-        if (dispose)
+        finally
         {
-            try
+            if (dispose)
             {
-                process.Dispose();
+                try
+                {
+                    process.Dispose();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
             }
-            catch
-            {
-            }
+        }
+    }
+
+    private static async Task ObserveStreamTaskAsync(Task<string>? task)
+    {
+        if (task is null || task.IsCompletedSuccessfully)
+        {
+            return;
+        }
+
+        try
+        {
+            await task.ConfigureAwait(false);
+        }
+        catch
+        {
         }
     }
 

@@ -30,8 +30,8 @@ Requires the **.NET 9 SDK** on **Windows 10/11**.
 # Run directly
 dotnet run --project src/Unfold
 
-# Create portable single-file release (dist\Unfold-win-x64\Unfold.exe + zip + SHA256)
-.\scripts\publish-release.ps1
+# Publish a self-contained single-file executable
+dotnet publish src/Unfold/Unfold.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
 ```
 
 ## Privacy & CLI Safety

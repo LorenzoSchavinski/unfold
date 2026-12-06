@@ -2,7 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Unfold.Models;
@@ -126,6 +126,9 @@ public sealed class UnfoldLookupService : IDisposable
     public IReadOnlyList<ProviderAvailability> GetProviderAvailabilities()
         => _providerRouter.GetAvailabilities();
 
+    public bool IsCurrentEngineWarm()
+        => _providerRouter.IsEngineWarm(_settingsStore.Current);
+
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
@@ -220,10 +223,6 @@ public sealed class UnfoldLookupService : IDisposable
         long providerStart = 0;
         (string ProviderName, string ModelName)? targetProvider = null;
 
-        string[] knownTerms = _knownWordsStore.GetAll()
-            .Select(static entry => entry.NormalizedTerm)
-            .ToArray();
-
         try
         {
             ProviderExecutionResult execution = await _rateLimiter.ExecuteAsync(
@@ -237,15 +236,13 @@ public sealed class UnfoldLookupService : IDisposable
                         }
 
                         providerStart = Stopwatch.GetTimestamp();
-                        return _providerRouter.ExplainAsync(context, settings, knownTerms, onPartialSummary, token);
+                        return _providerRouter.ExplainAsync(context, settings, onPartialSummary, token);
                     },
                     cancellationToken)
                 .ConfigureAwait(false);
 
             UnfoldDefinition definition = execution.Definition;
-            _cacheStore.Put(
-                definition, settings.ShowQuickExample,
-                settings.ShowOfficialDocsLink, settings.ShowAskDeeperButton, settings.OutputLanguage);
+            TryCacheDefinition(definition, settings);
 
             if (!string.IsNullOrWhiteSpace(context.TopicHint))
             {
@@ -254,10 +251,7 @@ public sealed class UnfoldLookupService : IDisposable
                 if (normalizedHint.Length > 0 &&
                     !string.Equals(normalizedHint, normalizedReturnedTopic, StringComparison.Ordinal))
                 {
-                    _cacheStore.Put(
-                        definition with { Topic = context.TopicHint.Trim() },
-                        settings.ShowQuickExample, settings.ShowOfficialDocsLink,
-                        settings.ShowAskDeeperButton, settings.OutputLanguage);
+                    TryCacheDefinition(definition with { Topic = context.TopicHint.Trim() }, settings);
                 }
             }
 
@@ -317,6 +311,23 @@ public sealed class UnfoldLookupService : IDisposable
         finally
         {
             if (acquired) _preloadGate.Release();
+        }
+    }
+
+    private void TryCacheDefinition(UnfoldDefinition definition, AppSettings settings)
+    {
+        try
+        {
+            _cacheStore.Put(
+                definition,
+                settings.ShowQuickExample,
+                settings.ShowOfficialDocsLink,
+                settings.ShowAskDeeperButton,
+                settings.OutputLanguage);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Caching is best-effort; transient disk locks must not fail a completed lookup.
         }
     }
 

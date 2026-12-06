@@ -89,7 +89,8 @@
             </ComboBox>
             <TextBlock Text="Provider" Style="{StaticResource LabelStyle}" />
           </DockPanel>
-          <ContentControl x:Name="LocalAiPanelHost" Margin="0,10,0,4" />
+          <TextBlock Text="First unfold takes a moment to warm up the engine; lookups after that are fast." Style="{StaticResource HintStyle}" Margin="0,5,0,0" />
+          <ContentControl x:Name="LocalAiPanelHost" Margin="0,10,0,4" Visibility="Collapsed" />
           <Grid Margin="0,10,0,0">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
             <StackPanel x:Name="ClaudeStatusPanel" Orientation="Horizontal" Margin="0,0,8,0">
@@ -131,7 +132,7 @@
             </ComboBox>
             <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
               <TextBlock Text="Speed mode" Style="{StaticResource LabelStyle}" />
-              <TextBlock Text="enables fast/priority tier where supported (e.g. gpt-6-luna fast)" Style="{StaticResource HintStyle}" Margin="0,2,0,0" />
+              <TextBlock Text="Enables fast/priority tier where supported" Style="{StaticResource HintStyle}" Margin="0,2,0,0" />
             </StackPanel>
           </DockPanel>
         </StackPanel>
@@ -141,7 +142,7 @@
         <StackPanel>
           <TextBlock Text="Languages" Style="{StaticResource HeaderStyle}" Margin="0,0,0,12" />
           <DockPanel>
-            <ComboBox x:Name="ReadingLanguageComboBox" DockPanel.Dock="Right" Width="210" Style="{DynamicResource DarkComboBoxStyle}" SelectionChanged="ReadingLanguageComboBox_SelectionChanged" />
+            <ComboBox x:Name="ReadingLanguageComboBox" DockPanel.Dock="Right" Width="210" Style="{DynamicResource DarkComboBoxStyle}" SelectionChanged="ReadingLanguageComboBox_SelectionChanged" DropDownOpened="ReadingLanguageComboBox_DropDownOpened" />
             <TextBlock Text="Reading / OCR language" Style="{StaticResource LabelStyle}" />
           </DockPanel>
           <TextBlock x:Name="OcrLanguagesHintText" Style="{StaticResource HintStyle}" Margin="0,5,0,0" />

@@ -115,7 +115,7 @@ public sealed partial class LocalAiSettingsPanel : UserControl, IDisposable
 
             IdleUnloadHintText.Text = string.Create(
                 CultureInfo.InvariantCulture,
-                $"Automatically unloads from GPU and RAM after {settings.LocalAiIdleUnloadMinutes} min idle.");
+                $"First unfold takes a few seconds to load into GPU/RAM; after that it stays fast and unloads after {settings.LocalAiIdleUnloadMinutes} min idle.");
 
             bool isCustom = settings.LocalAiPreset == LocalAiPresetKind.Custom;
             CustomModelRow.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;

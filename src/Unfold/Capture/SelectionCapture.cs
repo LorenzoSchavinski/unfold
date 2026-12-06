@@ -17,6 +17,8 @@ public sealed class SelectionCapture
     private const int MaxTermLength = 200;
     private const int MaxUiaParagraphReadChars = 2000;
 
+    private static readonly SemaphoreSlim ClipboardGate = new(1, 1);
+
     public async Task<CaptureContext?> CaptureCurrentSelectionAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -148,6 +150,7 @@ public sealed class SelectionCapture
             return null;
         }
 
+        bool gateAcquired = false;
         string sentinel = "__unfold_selection_" + Guid.NewGuid().ToString("N") + "__";
         bool hadPreviousText = false;
         string? previousText = null;
@@ -155,6 +158,9 @@ public sealed class SelectionCapture
 
         try
         {
+            await ClipboardGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            gateAcquired = true;
+
             (hadPreviousText, previousText, sentinelWritten) = await dispatcher.InvokeAsync(() =>
             {
                 try
@@ -220,27 +226,37 @@ public sealed class SelectionCapture
         }
         finally
         {
-            if (sentinelWritten)
+            try
             {
-                await dispatcher.InvokeAsync(() =>
+                if (sentinelWritten)
                 {
-                    try
+                    await dispatcher.InvokeAsync(() =>
                     {
-                        if (hadPreviousText && previousText is not null)
+                        try
                         {
-                            Clipboard.SetText(previousText);
+                            if (hadPreviousText && previousText is not null)
+                            {
+                                Clipboard.SetText(previousText);
+                            }
+                            else if (Clipboard.ContainsText() &&
+                                     string.Equals(Clipboard.GetText(), sentinel, StringComparison.Ordinal))
+                            {
+                                Clipboard.Clear();
+                            }
                         }
-                        else if (Clipboard.ContainsText() &&
-                                 string.Equals(Clipboard.GetText(), sentinel, StringComparison.Ordinal))
+                        catch
                         {
-                            Clipboard.Clear();
+                            // Clipboard may be transiently locked by another process.
                         }
-                    }
-                    catch
-                    {
-                        // Clipboard may be transiently locked by another process.
-                    }
-                }).Task.ConfigureAwait(false);
+                    }).Task.ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                if (gateAcquired)
+                {
+                    ClipboardGate.Release();
+                }
             }
         }
     }

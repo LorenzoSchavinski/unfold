@@ -178,6 +178,11 @@
           </StackPanel>
         </Border>
       </UniformGrid>
+      <TextBlock Margin="4,6,4,0"
+                 FontSize="11.5"
+                 Foreground="{DynamicResource TextMutedBrush}"
+                 TextWrapping="Wrap"
+                 Text="The first unfold takes a few seconds while the AI warms up; lookups after that are fast." />
 
       <!-- Section: TRY IT RIGHT HERE (only when a provider is ready) -->
       <StackPanel x:Name="TryItSection" Margin="0,16,0,0">

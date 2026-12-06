@@ -333,6 +333,8 @@ public static class UnfoldResponseParser
         }
 
         return Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) &&
-               string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+               string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+               string.IsNullOrEmpty(uri.UserInfo) &&
+               !uri.IsLoopback;
     }
 }
