@@ -23,6 +23,9 @@
             BorderThickness="1"
             MouseEnter="CardBorder_MouseEnter"
             MouseLeave="CardBorder_MouseLeave">
+        <Border.RenderTransform>
+            <TranslateTransform x:Name="CardSlideTransform" />
+        </Border.RenderTransform>
         <Border.Effect>
             <DropShadowEffect BlurRadius="18"
                               ShadowDepth="4"
@@ -31,7 +34,26 @@
                               Color="#000000" />
         </Border.Effect>
 
-        <StackPanel Margin="14,12,14,12">
+        <Grid x:Name="CardContentGrid" SizeChanged="CardContentGrid_SizeChanged">
+            <!-- Top-edge hover-hold lock progress bar -->
+            <Grid x:Name="LockProgressTrack"
+                  Height="3"
+                  VerticalAlignment="Top"
+                  ClipToBounds="True"
+                  Visibility="Collapsed"
+                  IsHitTestVisible="False">
+                <Border Background="{DynamicResource BorderSubtleBrush}"
+                        Opacity="0.45" />
+                <Border x:Name="LockProgressFill"
+                        Background="{DynamicResource AccentMintBrush}"
+                        RenderTransformOrigin="0,0.5">
+                    <Border.RenderTransform>
+                        <ScaleTransform x:Name="LockProgressScale" ScaleX="0" ScaleY="1" />
+                    </Border.RenderTransform>
+                </Border>
+            </Grid>
+
+            <StackPanel Margin="14,12,14,12">
             <!-- Header row -->
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -84,29 +106,11 @@
                             FontSize="11"
                             Padding="8,3"
                             VerticalAlignment="Top"
+                            RenderTransformOrigin="0.5,0.5"
                             Cursor="Hand"
                             Focusable="False"
                             Click="LockButton_Click" />
                 </StackPanel>
-            </Grid>
-
-            <!-- Thin 2px hover-hold lock progress bar -->
-            <Grid x:Name="LockProgressTrack"
-                  Height="2"
-                  Margin="0,8,0,0"
-                  Visibility="Collapsed"
-                  ClipToBounds="True">
-                <Border Background="{DynamicResource BorderSubtleBrush}"
-                        CornerRadius="1"
-                        Opacity="0.45" />
-                <Border x:Name="LockProgressFill"
-                        Background="{DynamicResource AccentMintBrush}"
-                        CornerRadius="1"
-                        RenderTransformOrigin="0,0.5">
-                    <Border.RenderTransform>
-                        <ScaleTransform x:Name="LockProgressScale" ScaleX="0" ScaleY="1" />
-                    </Border.RenderTransform>
-                </Border>
             </Grid>
 
             <!-- Body definition / status -->
@@ -196,5 +200,6 @@
                 </Grid>
             </Border>
         </StackPanel>
+        </Grid>
     </Border>
 </Window>

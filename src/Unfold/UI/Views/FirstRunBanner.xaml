@@ -1,0 +1,372 @@
+<UserControl x:Class="Unfold.UI.Views.FirstRunBanner"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             SnapsToDevicePixels="True"
+             UseLayoutRounding="True">
+  <ScrollViewer VerticalScrollBarVisibility="Visible"
+                HorizontalScrollBarVisibility="Disabled"
+                Padding="{StaticResource PageScrollPadding}">
+    <StackPanel Margin="0,8,0,0">
+
+      <!-- Hero header -->
+      <TextBlock Text="Welcome to Unfold"
+                 FontSize="18"
+                 FontWeight="Bold"
+                 Foreground="{DynamicResource TextPrimaryBrush}" />
+      <TextBlock Text="Understand unfamiliar words anywhere on your screen without leaving what you are reading."
+                 Margin="0,4,0,0"
+                 FontSize="12.5"
+                 Foreground="{DynamicResource TextSecondaryBrush}"
+                 TextWrapping="Wrap" />
+
+      <!-- Optional setup notice (only when no provider is ready) -->
+      <Border x:Name="SetupNoticeBorder"
+              Visibility="Collapsed"
+              Margin="0,14,0,0"
+              Padding="16,14"
+              CornerRadius="{StaticResource CardCornerRadius}"
+              Background="{DynamicResource SurfaceBrush}"
+              BorderBrush="{DynamicResource BorderSubtleBrush}"
+              BorderThickness="1">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+          <Ellipse Grid.Column="0"
+                   Width="8"
+                   Height="8"
+                   Margin="0,5,10,0"
+                   VerticalAlignment="Top"
+                   Fill="{DynamicResource DangerBrush}" />
+          <TextBlock Grid.Column="1"
+                     Text="Sign into Claude or Codex on this PC to turn on AI explanations, then come back and hover any word."
+                     FontSize="12"
+                     Foreground="{DynamicResource TextPrimaryBrush}"
+                     TextWrapping="Wrap" />
+        </Grid>
+      </Border>
+
+      <!-- Section: WHAT YOU CAN DO -->
+      <TextBlock Text="WHAT YOU CAN DO"
+                 Margin="4,18,0,6"
+                 FontSize="10.5"
+                 FontWeight="SemiBold"
+                 Foreground="{DynamicResource TextMutedBrush}" />
+      <UniformGrid Columns="2" Margin="-4,0,-4,0">
+        <!-- Card 1 -->
+        <Border Background="{DynamicResource SurfaceBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                BorderThickness="1"
+                CornerRadius="{StaticResource SubCardCornerRadius}"
+                Padding="12,10"
+                Margin="4">
+          <StackPanel>
+            <Border HorizontalAlignment="Left"
+                    Background="{DynamicResource AccentTermHoverBgBrush}"
+                    CornerRadius="5"
+                    Padding="7,2"
+                    Margin="0,0,0,7">
+              <TextBlock x:Name="HoverBadgeText"
+                         FontSize="11"
+                         FontWeight="SemiBold"
+                         Foreground="{DynamicResource AccentTermBrush}" />
+            </Border>
+            <TextBlock Text="Unfold any word"
+                       FontSize="13"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextPrimaryBrush}"
+                       Margin="0,0,0,3" />
+            <TextBlock Text="Point at a word in any app, chat, browser, or PDF to get a short explanation in context."
+                       FontSize="11.5"
+                       LineHeight="17"
+                       Foreground="{DynamicResource TextSecondaryBrush}"
+                       TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
+
+        <!-- Card 2 -->
+        <Border Background="{DynamicResource SurfaceBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                BorderThickness="1"
+                CornerRadius="{StaticResource SubCardCornerRadius}"
+                Padding="12,10"
+                Margin="4">
+          <StackPanel>
+            <Border HorizontalAlignment="Left"
+                    Background="{DynamicResource AccentTermHoverBgBrush}"
+                    CornerRadius="5"
+                    Padding="7,2"
+                    Margin="0,0,0,7">
+              <TextBlock x:Name="SelectionBadgeText"
+                         FontSize="11"
+                         FontWeight="SemiBold"
+                         Foreground="{DynamicResource AccentTermBrush}" />
+            </Border>
+            <TextBlock Text="Explain a phrase"
+                       FontSize="13"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextPrimaryBrush}"
+                       Margin="0,0,0,3" />
+            <TextBlock Text="Highlight a full phrase or tricky line anywhere and press the shortcut to explain it."
+                       FontSize="11.5"
+                       LineHeight="17"
+                       Foreground="{DynamicResource TextSecondaryBrush}"
+                       TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
+
+        <!-- Card 3 -->
+        <Border Background="{DynamicResource SurfaceBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                BorderThickness="1"
+                CornerRadius="{StaticResource SubCardCornerRadius}"
+                Padding="12,10"
+                Margin="4">
+          <StackPanel>
+            <Border HorizontalAlignment="Left"
+                    Background="{DynamicResource AccentTermHoverBgBrush}"
+                    CornerRadius="5"
+                    Padding="7,2"
+                    Margin="0,0,0,7">
+              <TextBlock Text="Rest or Pin"
+                         FontSize="11"
+                         FontWeight="SemiBold"
+                         Foreground="{DynamicResource AccentTermBrush}" />
+            </Border>
+            <TextBlock Text="Lock &amp; stack deeper"
+                       FontSize="13"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextPrimaryBrush}"
+                       Margin="0,0,0,3" />
+            <TextBlock Text="Keep your pointer on a card (or click Pin) to lock it open, then hover underlined words inside it to keep unfolding."
+                       FontSize="11.5"
+                       LineHeight="17"
+                       Foreground="{DynamicResource TextSecondaryBrush}"
+                       TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
+
+        <!-- Card 4 -->
+        <Border Background="{DynamicResource SurfaceBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                BorderThickness="1"
+                CornerRadius="{StaticResource SubCardCornerRadius}"
+                Padding="12,10"
+                Margin="4">
+          <StackPanel>
+            <Border HorizontalAlignment="Left"
+                    Background="{DynamicResource AccentTermHoverBgBrush}"
+                    CornerRadius="5"
+                    Padding="7,2"
+                    Margin="0,0,0,7">
+              <TextBlock Text="Got it · Translate"
+                         FontSize="11"
+                         FontWeight="SemiBold"
+                         Foreground="{DynamicResource AccentTermBrush}" />
+            </Border>
+            <TextBlock Text="Adapt as you learn"
+                       FontSize="13"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextPrimaryBrush}"
+                       Margin="0,0,0,3" />
+            <TextBlock Text="Click Got it on words you already know so they stay out of your way, or tap the language pill for instant translation."
+                       FontSize="11.5"
+                       LineHeight="17"
+                       Foreground="{DynamicResource TextSecondaryBrush}"
+                       TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
+      </UniformGrid>
+
+      <!-- Section: TRY IT RIGHT HERE (only when a provider is ready) -->
+      <StackPanel x:Name="TryItSection" Margin="0,16,0,0">
+        <TextBlock Text="TRY IT RIGHT HERE"
+                   Margin="4,0,0,6"
+                   FontSize="10.5"
+                   FontWeight="SemiBold"
+                   Foreground="{DynamicResource TextMutedBrush}" />
+        <Border Background="{DynamicResource SurfaceElevatedBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                BorderThickness="1"
+                CornerRadius="{StaticResource CardCornerRadius}"
+                Padding="16,14">
+          <StackPanel>
+            <TextBlock x:Name="TryPromptText"
+                       FontSize="12"
+                       Foreground="{DynamicResource TextSecondaryBrush}"
+                       TextWrapping="Wrap"
+                       Margin="0,0,0,8" />
+            <TextBox x:Name="SamplePromptBox"
+                     IsReadOnly="True"
+                     IsReadOnlyCaretVisible="False"
+                     IsUndoEnabled="False"
+                     BorderThickness="0"
+                     Background="Transparent"
+                     Foreground="{DynamicResource TextPrimaryBrush}"
+                     SelectionBrush="{DynamicResource AccentTermBrush}"
+                     SelectionOpacity="0.35"
+                     FontFamily="{DynamicResource AppFontFamily}"
+                     FontSize="13"
+                     Padding="0"
+                     TextWrapping="Wrap"
+                     HorizontalScrollBarVisibility="Disabled"
+                     VerticalScrollBarVisibility="Disabled"
+                     Cursor="IBeam"
+                     FocusVisualStyle="{x:Null}"
+                     Text="A webhook sends an HTTP callback with a JSON payload whenever an event triggers." />
+          </StackPanel>
+        </Border>
+      </StackPanel>
+
+      <!-- Section: WHAT EACH TAB DOES -->
+      <TextBlock Text="WHAT EACH TAB DOES"
+                 Margin="4,16,0,6"
+                 FontSize="10.5"
+                 FontWeight="SemiBold"
+                 Foreground="{DynamicResource TextMutedBrush}" />
+      <Border Background="{DynamicResource SurfaceBrush}"
+              BorderBrush="{DynamicResource BorderSubtleBrush}"
+              BorderThickness="1"
+              CornerRadius="{StaticResource CardCornerRadius}"
+              Padding="16,14">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+          </Grid.RowDefinitions>
+
+          <!-- General -->
+          <Border Grid.Row="0" Grid.Column="0"
+                  MinWidth="84"
+                  Margin="0,0,12,9"
+                  Padding="8,2"
+                  CornerRadius="6"
+                  HorizontalAlignment="Left"
+                  VerticalAlignment="Top"
+                  Background="{DynamicResource SurfaceElevatedBrush}"
+                  BorderBrush="{DynamicResource BorderSubtleBrush}"
+                  BorderThickness="1">
+            <TextBlock Text="General"
+                       FontSize="11.5"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextPrimaryBrush}"
+                       HorizontalAlignment="Center" />
+          </Border>
+          <TextBlock x:Name="GeneralTabDescText"
+                     Grid.Row="0" Grid.Column="1"
+                     Margin="0,2,0,9"
+                     FontSize="12"
+                     LineHeight="17"
+                     Foreground="{DynamicResource TextSecondaryBrush}"
+                     TextWrapping="Wrap" />
+
+          <!-- Appearance -->
+          <Border Grid.Row="1" Grid.Column="0"
+                  MinWidth="84"
+                  Margin="0,0,12,9"
+                  Padding="8,2"
+                  CornerRadius="6"
+                  HorizontalAlignment="Left"
+                  VerticalAlignment="Top"
+                  Background="{DynamicResource SurfaceElevatedBrush}"
+                  BorderBrush="{DynamicResource BorderSubtleBrush}"
+                  BorderThickness="1">
+            <TextBlock Text="Appearance"
+                       FontSize="11.5"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextPrimaryBrush}"
+                       HorizontalAlignment="Center" />
+          </Border>
+          <TextBlock Grid.Row="1" Grid.Column="1"
+                     Margin="0,2,0,9"
+                     FontSize="12"
+                     LineHeight="17"
+                     Foreground="{DynamicResource TextSecondaryBrush}"
+                     TextWrapping="Wrap"
+                     Text="Switch dark or light themes, customize colors, font size, popup width, and toggle bionic reading." />
+
+          <!-- Words -->
+          <Border Grid.Row="2" Grid.Column="0"
+                  MinWidth="84"
+                  Margin="0,0,12,9"
+                  Padding="8,2"
+                  CornerRadius="6"
+                  HorizontalAlignment="Left"
+                  VerticalAlignment="Top"
+                  Background="{DynamicResource SurfaceElevatedBrush}"
+                  BorderBrush="{DynamicResource BorderSubtleBrush}"
+                  BorderThickness="1">
+            <TextBlock Text="Words"
+                       FontSize="11.5"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextPrimaryBrush}"
+                       HorizontalAlignment="Center" />
+          </Border>
+          <TextBlock Grid.Row="2" Grid.Column="1"
+                     Margin="0,2,0,9"
+                     FontSize="12"
+                     LineHeight="17"
+                     Foreground="{DynamicResource TextSecondaryBrush}"
+                     TextWrapping="Wrap"
+                     Text="Review your recent lookups (hover any word to peek at its saved explanation) and manage known words." />
+
+          <!-- Debug -->
+          <Border Grid.Row="3" Grid.Column="0"
+                  MinWidth="84"
+                  Margin="0,0,12,0"
+                  Padding="8,2"
+                  CornerRadius="6"
+                  HorizontalAlignment="Left"
+                  VerticalAlignment="Top"
+                  Background="{DynamicResource SurfaceElevatedBrush}"
+                  BorderBrush="{DynamicResource BorderSubtleBrush}"
+                  BorderThickness="1">
+            <TextBlock Text="Debug"
+                       FontSize="11.5"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextPrimaryBrush}"
+                       HorizontalAlignment="Center" />
+          </Border>
+          <TextBlock Grid.Row="3" Grid.Column="1"
+                     Margin="0,2,0,0"
+                     FontSize="12"
+                     LineHeight="17"
+                     Foreground="{DynamicResource TextSecondaryBrush}"
+                     TextWrapping="Wrap"
+                     Text="View live session token totals and optionally inspect prompts and timings." />
+        </Grid>
+      </Border>
+
+      <!-- Footer row -->
+      <Grid Margin="0,18,0,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <TextBlock Grid.Column="0"
+                   Margin="0,0,16,0"
+                   VerticalAlignment="Center"
+                   FontSize="11"
+                   Foreground="{DynamicResource TextMutedBrush}"
+                   TextWrapping="Wrap"
+                   Text="Unfold stays in your system tray. Click the tray icon anytime to pause or open Settings." />
+        <Button x:Name="DismissButton"
+                Grid.Column="1"
+                VerticalAlignment="Center"
+                Style="{DynamicResource PrimaryButtonStyle}"
+                Padding="16,8"
+                FontSize="12.5"
+                Content="Start using Unfold"
+                Click="DismissButton_Click" />
+      </Grid>
+
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -61,6 +62,11 @@ public partial class App : Application
         _debugLogStore = new DebugLogStore(_settingsStore);
         ThemeApplicator.Apply(_settingsStore.Current.Appearance);
 
+        if (_settingsStore.Current.StartWithWindows)
+        {
+            StartupRegistrationService.RefreshPathIfEnabled();
+        }
+
         _knownWordsStore = new KnownWordsStore();
         _cacheStore = new DefinitionCacheStore();
         _providerRouter = ProviderRouter.CreateDefault();
@@ -93,6 +99,12 @@ public partial class App : Application
         if (_settingsStore.Current.LearningModeEnabled)
         {
             TriggerBackgroundWarmUp();
+        }
+
+        if (!_settingsStore.Current.HasCompletedFirstRun ||
+            !_providerRouter.GetAvailabilities().Any(static p => p.IsAvailable))
+        {
+            ShowSettingsWindow(0);
         }
     }
 
@@ -137,6 +149,18 @@ public partial class App : Application
             _settingsWindow = null;
         }
 
+        if (_settingsStore is not null)
+        {
+            try
+            {
+                _settingsStore.Flush();
+            }
+            catch (Exception ex)
+            {
+                LogError("Settings flush failed", ex);
+            }
+        }
+
         _inputMonitor?.Dispose();
         _popupStackManager?.Dispose();
         _trayIconService?.Dispose();
@@ -145,6 +169,7 @@ public partial class App : Application
         _lookupService?.Dispose();
         _providerRouter?.Dispose();
         _shutdownCts?.Dispose();
+        _settingsStore?.Dispose();
 
         if (_singleInstanceMutex is not null)
         {

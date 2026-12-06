@@ -41,7 +41,7 @@ public sealed class TrayIconService : IDisposable
         _activeIcon = CreateTrayIcon(learningEnabled: true);
         _pausedIcon = CreateTrayIcon(learningEnabled: false);
 
-        _learningModeItem = new WinForms.ToolStripMenuItem("Learning Mode")
+        _learningModeItem = new WinForms.ToolStripMenuItem("Active")
         {
             CheckOnClick = false
         };
@@ -91,7 +91,7 @@ public sealed class TrayIconService : IDisposable
         _debugInspectorItem.Visible = settings.DebugModeEnabled;
         _notifyIcon.Icon = enabled ? _activeIcon : _pausedIcon;
 
-        string text = enabled ? "Unfold (Learning Mode ON)" : "Unfold (Paused)";
+        string text = enabled ? "Unfold (Active)" : "Unfold (Paused)";
         _notifyIcon.Text = text.Length <= MaxNotifyTextLength
             ? text
             : text[..MaxNotifyTextLength];

@@ -321,7 +321,6 @@ public sealed class PopupStackManager : IDisposable
             _lastOutputLanguage = settings.OutputLanguage;
             _lastShowTranslateToggle = settings.ShowTranslateToggle;
 
-            ThemeApplicator.Apply(settings.Appearance);
             for (int i = 0; i < _slots.Count; i++)
             {
                 PopupSlot slot = _slots[i];

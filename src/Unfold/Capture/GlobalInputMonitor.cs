@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using Unfold.Models;
@@ -41,16 +42,14 @@ public sealed class GlobalInputMonitor : IDisposable
     private bool _selectionHotkeyRegistered;
     private bool _toggleHotkeyRegistered;
 
-    // Keep hook delegates rooted as fields so GC cannot collect them while native hooks are active.
-    private NativeMethods.LowLevelHookProc? _mouseHookProc;
-    private NativeMethods.LowLevelHookProc? _keyboardHookProc;
-    private IntPtr _mouseHookHandle;
-    private IntPtr _keyboardHookHandle;
+    private Win32HookThread? _hookThread;
 
     private ScreenPoint? _pendingHoverPoint;
     private ScreenPoint? _lastTriggeredPoint;
     private bool _started;
-    private bool _disposed;
+    private int _disposed;
+
+    private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     public GlobalInputMonitor(
         SettingsStore settingsStore,
@@ -76,7 +75,7 @@ public sealed class GlobalInputMonitor : IDisposable
 
     public void Start()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
         if (_started)
         {
             return;
@@ -87,19 +86,20 @@ public sealed class GlobalInputMonitor : IDisposable
         _hoverTimer.Tick += OnHoverTimerTick;
 
         CreateHotkeyWindow();
-        InstallHooks();
+
+        _hookThread = new Win32HookThread(MouseHookCallback, KeyboardHookCallback);
+        _hookThread.Start();
 
         _started = true;
     }
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
 
-        _disposed = true;
         _settingsStore.SettingsChanged -= OnSettingsChanged;
 
         if (_hoverTimer is not null)
@@ -109,20 +109,8 @@ public sealed class GlobalInputMonitor : IDisposable
             _hoverTimer = null;
         }
 
-        if (_mouseHookHandle != IntPtr.Zero)
-        {
-            NativeMethods.UnhookWindowsHookEx(_mouseHookHandle);
-            _mouseHookHandle = IntPtr.Zero;
-        }
-
-        if (_keyboardHookHandle != IntPtr.Zero)
-        {
-            NativeMethods.UnhookWindowsHookEx(_keyboardHookHandle);
-            _keyboardHookHandle = IntPtr.Zero;
-        }
-
-        _mouseHookProc = null;
-        _keyboardHookProc = null;
+        _hookThread?.Dispose();
+        _hookThread = null;
 
         if (_hotkeySource is not null)
         {
@@ -172,28 +160,9 @@ public sealed class GlobalInputMonitor : IDisposable
             VkL);
     }
 
-    private void InstallHooks()
-    {
-        IntPtr moduleHandle = NativeMethods.GetModuleHandle(null);
-        _mouseHookProc = MouseHookCallback;
-        _keyboardHookProc = KeyboardHookCallback;
-
-        _mouseHookHandle = NativeMethods.SetWindowsHookEx(
-            NativeMethods.WH_MOUSE_LL,
-            _mouseHookProc,
-            moduleHandle,
-            0);
-
-        _keyboardHookHandle = NativeMethods.SetWindowsHookEx(
-            NativeMethods.WH_KEYBOARD_LL,
-            _keyboardHookProc,
-            moduleHandle,
-            0);
-    }
-
     private IntPtr HotkeyWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg == NativeMethods.WM_HOTKEY && !_disposed)
+        if (msg == NativeMethods.WM_HOTKEY && !IsDisposed)
         {
             int hotkeyId = wParam.ToInt32();
             if (hotkeyId == HotkeyIdSelectionLookup)
@@ -221,7 +190,8 @@ public sealed class GlobalInputMonitor : IDisposable
 
     private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && !_disposed && _dispatcher is not null)
+        Dispatcher? dispatcher = _dispatcher;
+        if (nCode >= 0 && !IsDisposed && dispatcher is not null)
         {
             int message = wParam.ToInt32();
             if (message == NativeMethods.WM_MOUSEMOVE)
@@ -231,23 +201,24 @@ public sealed class GlobalInputMonitor : IDisposable
                 {
                     NativeMethods.MSLLHOOKSTRUCT info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
                     var point = new ScreenPoint(info.pt.X, info.pt.Y);
-                    _dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => HandleMouseMoveWithModifier(point)));
+                    dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => HandleMouseMoveWithModifier(point)));
                 }
             }
             else if (message == NativeMethods.WM_LBUTTONDOWN || message == NativeMethods.WM_RBUTTONDOWN)
             {
                 NativeMethods.MSLLHOOKSTRUCT info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
                 var point = new ScreenPoint(info.pt.X, info.pt.Y);
-                _dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => HandleMouseButtonDown(point)));
+                dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => HandleMouseButtonDown(point)));
             }
         }
 
-        return NativeMethods.CallNextHookEx(_mouseHookHandle, nCode, wParam, lParam);
+        return NativeMethods.CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
     }
 
     private IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && !_disposed && _dispatcher is not null)
+        Dispatcher? dispatcher = _dispatcher;
+        if (nCode >= 0 && !IsDisposed && dispatcher is not null)
         {
             int message = wParam.ToInt32();
             if (message == NativeMethods.WM_KEYDOWN || message == NativeMethods.WM_SYSKEYDOWN)
@@ -255,14 +226,14 @@ public sealed class GlobalInputMonitor : IDisposable
                 NativeMethods.KBDLLHOOKSTRUCT info = Marshal.PtrToStructure<NativeMethods.KBDLLHOOKSTRUCT>(lParam);
                 if (info.vkCode == NativeMethods.VK_ESCAPE)
                 {
-                    _dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(HandleEscapePressed));
+                    dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(HandleEscapePressed));
                 }
                 else
                 {
                     AppSettings settings = _cachedSettings;
                     if (settings.LearningModeEnabled && MatchesHoverModifier(info.vkCode, settings.HoverModifier))
                     {
-                        _dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(HandleHoverModifierPressed));
+                        dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(HandleHoverModifierPressed));
                     }
                 }
             }
@@ -272,17 +243,17 @@ public sealed class GlobalInputMonitor : IDisposable
                 AppSettings settings = _cachedSettings;
                 if (MatchesHoverModifier(info.vkCode, settings.HoverModifier))
                 {
-                    _dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(ResetHoverTracking));
+                    dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(ResetHoverTracking));
                 }
             }
         }
 
-        return NativeMethods.CallNextHookEx(_keyboardHookHandle, nCode, wParam, lParam);
+        return NativeMethods.CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
     }
 
     private void HandleMouseMoveWithModifier(ScreenPoint point)
     {
-        if (_disposed || _hoverTimer is null)
+        if (IsDisposed || _hoverTimer is null)
         {
             return;
         }
@@ -321,7 +292,7 @@ public sealed class GlobalInputMonitor : IDisposable
 
     private void HandleHoverModifierPressed()
     {
-        if (_disposed || _hoverTimer is null)
+        if (IsDisposed || _hoverTimer is null)
         {
             return;
         }
@@ -358,7 +329,7 @@ public sealed class GlobalInputMonitor : IDisposable
     {
         _hoverTimer?.Stop();
 
-        if (_disposed)
+        if (IsDisposed)
         {
             return;
         }
@@ -389,7 +360,7 @@ public sealed class GlobalInputMonitor : IDisposable
 
     private void HandleMouseButtonDown(ScreenPoint point)
     {
-        if (_disposed)
+        if (IsDisposed)
         {
             return;
         }
@@ -402,7 +373,7 @@ public sealed class GlobalInputMonitor : IDisposable
 
     private void HandleEscapePressed()
     {
-        if (_disposed)
+        if (IsDisposed)
         {
             return;
         }

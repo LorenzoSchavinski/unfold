@@ -3,14 +3,6 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              SnapsToDevicePixels="True">
   <UserControl.Resources>
-    <Style x:Key="CardStyle" TargetType="Border">
-      <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="12" />
-      <Setter Property="Padding" Value="16,14" />
-      <Setter Property="Margin" Value="0,0,0,12" />
-    </Style>
     <Style x:Key="HeaderStyle" TargetType="TextBlock">
       <Setter Property="FontSize" Value="13.5" />
       <Setter Property="FontWeight" Value="SemiBold" />
@@ -71,20 +63,25 @@
     </Style>
   </UserControl.Resources>
 
-  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="20,4,20,20">
+  <ScrollViewer VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled" Padding="{StaticResource PageScrollPadding}">
     <StackPanel>
-      <Border Style="{StaticResource CardStyle}">
+      <Border Style="{StaticResource SectionCardStyle}">
         <StackPanel>
-          <TextBlock Text="Learning Mode" Style="{StaticResource HeaderStyle}" Margin="0,0,0,10" />
+          <TextBlock Text="Unfold" Style="{StaticResource HeaderStyle}" Margin="0,0,0,10" />
           <DockPanel>
-            <CheckBox x:Name="LearningModeCheckBox" DockPanel.Dock="Right" AutomationProperties.Name="Enable learning mode" Style="{DynamicResource ToggleCheckBoxStyle}" Checked="ToggleCheckBox_Changed" Unchecked="ToggleCheckBox_Changed" />
-            <TextBlock Text="Enable learning mode" Style="{StaticResource LabelStyle}" />
+            <CheckBox x:Name="LearningModeCheckBox" DockPanel.Dock="Right" AutomationProperties.Name="Enable Unfold" Style="{DynamicResource ToggleCheckBoxStyle}" Checked="ToggleCheckBox_Changed" Unchecked="ToggleCheckBox_Changed" />
+            <TextBlock Text="Enable Unfold" Style="{StaticResource LabelStyle}" />
           </DockPanel>
           <TextBlock x:Name="ShortcutsHintText" Style="{StaticResource HintStyle}" Margin="0,10,0,0" />
+          <DockPanel Margin="0,10,0,0">
+            <CheckBox x:Name="StartWithWindowsCheckBox" DockPanel.Dock="Right" Style="{DynamicResource ToggleCheckBoxStyle}" AutomationProperties.Name="Start Unfold automatically with Windows" Checked="StartWithWindowsCheckBox_Changed" Unchecked="StartWithWindowsCheckBox_Changed" />
+            <TextBlock Text="Start Unfold automatically with Windows" VerticalAlignment="Center" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" />
+          </DockPanel>
+          <TextBlock x:Name="StartupStatusText" Visibility="Collapsed" Foreground="{DynamicResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0" />
         </StackPanel>
       </Border>
 
-      <Border Style="{StaticResource CardStyle}">
+      <Border Style="{StaticResource SectionCardStyle}">
         <StackPanel>
           <TextBlock Text="AI Engine" Style="{StaticResource HeaderStyle}" Margin="0,0,0,12" />
           <DockPanel>
@@ -148,7 +145,7 @@
         </StackPanel>
       </Border>
 
-      <Border Style="{StaticResource CardStyle}">
+      <Border Style="{StaticResource SectionCardStyle}">
         <StackPanel>
           <TextBlock Text="Languages" Style="{StaticResource HeaderStyle}" Margin="0,0,0,12" />
           <DockPanel>
@@ -171,7 +168,7 @@
         </StackPanel>
       </Border>
 
-      <Border Style="{StaticResource CardStyle}">
+      <Border Style="{StaticResource SectionCardStyle}">
         <StackPanel>
           <TextBlock Text="Popups &amp; Locking" Style="{StaticResource HeaderStyle}" Margin="0,0,0,12" />
           <DockPanel>
@@ -212,7 +209,7 @@
         </StackPanel>
       </Border>
 
-      <Border Style="{StaticResource CardStyle}" Margin="0">
+      <Border Style="{StaticResource SectionCardStyle}" Margin="0">
         <StackPanel>
           <TextBlock Text="Popup Extras" Style="{StaticResource HeaderStyle}" />
           <TextBlock Text="Off by default for clean 1 to 2 sentence popups" Style="{StaticResource HintStyle}" Margin="0,3,0,12" />

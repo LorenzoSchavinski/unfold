@@ -27,6 +27,22 @@
   <sys:Double x:Key="PopupBodyFontSize">13.5</sys:Double>
   <FontWeight x:Key="PopupBodyFontWeight">Normal</FontWeight>
   <sys:Double x:Key="PopupCardWidth">356</sys:Double>
+  <Thickness x:Key="PageScrollPadding">20,4,20,20</Thickness>
+  <Thickness x:Key="PageHeaderMargin">20,4,30,12</Thickness>
+  <Thickness x:Key="PageFooterMargin">20,12,30,20</Thickness>
+  <Thickness x:Key="PageSplitMargin">20,4,30,20</Thickness>
+  <CornerRadius x:Key="CardCornerRadius">12</CornerRadius>
+  <CornerRadius x:Key="SubCardCornerRadius">10</CornerRadius>
+
+  <!-- Section Card -->
+  <Style x:Key="SectionCardStyle" TargetType="{x:Type Border}">
+    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Padding" Value="16,14" />
+    <Setter Property="Margin" Value="0,0,0,12" />
+  </Style>
 
   <!-- Subtle Dark Button -->
   <Style x:Key="SubtleButtonStyle" TargetType="Button">

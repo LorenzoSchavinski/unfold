@@ -32,11 +32,14 @@ public partial class PopupCardWindow : Window
     private string? _translatedExample;
     private string _targetTranslateShortCode = "TR";
     private string _originalShortCode = "EN";
+    private bool _hasPlayedEntrance;
 
     public PopupCardWindow(int depth)
     {
         Depth = depth;
         InitializeComponent();
+        PopupMotionHelper.PrepareEntrance(CardBorder, CardSlideTransform);
+        Loaded += OnWindowLoaded;
 
         _nestedHoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(NestedTermHoverDelayMs) };
         _nestedHoverTimer.Tick += NestedHoverTimer_Tick;
@@ -214,22 +217,22 @@ public partial class PopupCardWindow : Window
 
     public void SetLocked(bool locked)
     {
+        bool wasLocked = IsLocked;
         IsLocked = locked;
         CardBorder.SetResourceReference(
             System.Windows.Controls.Border.BorderBrushProperty,
             locked ? "BorderLockedBrush" : "BorderSubtleBrush");
         LockButton.Content = locked ? "Pinned" : "Pin";
         LockButton.SetResourceReference(ForegroundProperty, locked ? "AccentMintBrush" : "TextSecondaryBrush");
-        if (locked) HideLockProgress();
+        if (locked)
+        {
+            PopupMotionHelper.SetLockProgressVisual(LockProgressTrack, LockProgressScale, 0.0);
+            if (!wasLocked) PopupMotionHelper.PlayLockPulse(CardBorder, LockButton);
+        }
     }
 
-    public void SetLockProgress(double progress01)
-    {
-        double clamped = Math.Clamp(progress01, 0.0, 1.0);
-        if (IsLocked || clamped <= 0.0) { HideLockProgress(); return; }
-        LockProgressTrack.Visibility = Visibility.Visible;
-        LockProgressScale.ScaleX = clamped;
-    }
+    public void SetLockProgress(double progress01) =>
+        PopupMotionHelper.SetLockProgressVisual(LockProgressTrack, LockProgressScale, IsLocked ? 0.0 : progress01);
 
     public bool ContainsPhysicalPoint(ScreenPoint point)
     {
@@ -250,11 +253,19 @@ public partial class PopupCardWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        Loaded -= OnWindowLoaded;
         _nestedHoverTimer.Stop();
         _nestedHoverTimer.Tick -= NestedHoverTimer_Tick;
         _copiedResetTimer.Stop();
         _copiedResetTimer.Tick -= CopiedResetTimer_Tick;
         base.OnClosed(e);
+    }
+
+    private void OnWindowLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_hasPlayedEntrance) return;
+        _hasPlayedEntrance = true;
+        PopupMotionHelper.PlayEntrance(CardBorder, CardSlideTransform);
     }
 
     private void ResetToStatus(string term, string fallbackTerm, string message, string brushKey)
@@ -347,12 +358,6 @@ public partial class PopupCardWindow : Window
         GotItButton.IsEnabled = !alreadyKnown;
     }
 
-    private void HideLockProgress()
-    {
-        LockProgressTrack.Visibility = Visibility.Collapsed;
-        LockProgressScale.ScaleX = 0;
-    }
-
     private void ResetTranslationState()
     {
         IsShowingTranslation = false;
@@ -390,6 +395,9 @@ public partial class PopupCardWindow : Window
     private void StopPendingHover() { _nestedHoverTimer.Stop(); _pendingHoverTerm = null; }
 
     private void ResetAskDeeperButton() { _copiedResetTimer.Stop(); AskDeeperButton.Content = DefaultAskDeeperText; }
+
+    private void CardContentGrid_SizeChanged(object sender, SizeChangedEventArgs e) =>
+        PopupMotionHelper.UpdateRoundedClip(CardContentGrid, 11.0);
 
     private void CardBorder_MouseEnter(object sender, MouseEventArgs e) => PointerEnteredCard?.Invoke(this);
 

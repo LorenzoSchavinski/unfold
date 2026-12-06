@@ -15,6 +15,8 @@ public sealed class DefinitionCacheStore
         new Dictionary<string, (CachedDefinitionEntry Entry, long Sequence)>(StringComparer.Ordinal);
     private long _sequence;
 
+    public event Action? Changed;
+
     public DefinitionCacheStore(string? filePath = null, int maxEntries = 500)
     {
         if (maxEntries <= 0)
@@ -137,6 +139,80 @@ public sealed class DefinitionCacheStore
 
             JsonFileStore.SaveAtomic(_filePath, snapshot);
         }
+
+        Changed?.Invoke();
+    }
+
+    public IReadOnlyList<CachedDefinitionEntry> GetRecentEntries(int maxCount = 100)
+    {
+        if (maxCount <= 0)
+        {
+            return Array.Empty<CachedDefinitionEntry>();
+        }
+
+        lock (_gate)
+        {
+            List<CachedDefinitionEntry> results = new List<CachedDefinitionEntry>(Math.Min(maxCount, _entries.Count));
+            HashSet<(string Term, string Topic)> seen = new HashSet<(string Term, string Topic)>();
+
+            foreach ((CachedDefinitionEntry entry, long _) in _entries.Values
+                .OrderByDescending(static item => item.Entry.SavedAtUtc)
+                .ThenByDescending(static item => item.Sequence))
+            {
+                (string Term, string Topic) dedupeKey = (
+                    KnownWordsStore.NormalizeTerm(entry.Definition.Term),
+                    NormalizePart(entry.Definition.Topic));
+
+                if (!seen.Add(dedupeKey))
+                {
+                    continue;
+                }
+
+                results.Add(entry);
+                if (results.Count >= maxCount)
+                {
+                    break;
+                }
+            }
+
+            return results.AsReadOnly();
+        }
+    }
+
+    public CachedDefinitionEntry? TryFindLatestForTerm(string term)
+    {
+        string normalizedTerm = KnownWordsStore.NormalizeTerm(term);
+        if (normalizedTerm.Length == 0)
+        {
+            return null;
+        }
+
+        lock (_gate)
+        {
+            CachedDefinitionEntry? bestEntry = null;
+            long bestSequence = -1;
+
+            foreach ((CachedDefinitionEntry entry, long sequence) in _entries.Values)
+            {
+                if (!string.Equals(
+                    KnownWordsStore.NormalizeTerm(entry.Definition.Term),
+                    normalizedTerm,
+                    StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (bestEntry is null ||
+                    entry.SavedAtUtc > bestEntry.SavedAtUtc ||
+                    (entry.SavedAtUtc == bestEntry.SavedAtUtc && sequence > bestSequence))
+                {
+                    bestEntry = entry;
+                    bestSequence = sequence;
+                }
+            }
+
+            return bestEntry;
+        }
     }
 
     public void ClearAll()
@@ -147,11 +223,16 @@ public sealed class DefinitionCacheStore
             _sequence = 0;
             JsonFileStore.SaveAtomic(_filePath, new List<CachedDefinitionEntry>());
         }
+
+        Changed?.Invoke();
     }
+
+    private static string NormalizePart(string? value)
+        => KnownWordsStore.NormalizeTerm(value ?? string.Empty);
 
     private static string NormalizeOutputLanguage(string? outputLanguage)
     {
-        string normalized = KnownWordsStore.NormalizeTerm(outputLanguage ?? string.Empty);
+        string normalized = NormalizePart(outputLanguage);
         return normalized.Length == 0 ? "english" : normalized;
     }
 

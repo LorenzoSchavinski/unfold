@@ -128,6 +128,8 @@ public sealed record AppSettings
     public int MaxPopupDepth { get; init; } = 4;
     public string SelectionShortcutDisplay { get; init; } = DefaultSelectionShortcutDisplay;
     public string LearningToggleShortcutDisplay { get; init; } = DefaultLearningToggleShortcutDisplay;
+    public bool StartWithWindows { get; init; } = false;
+    public bool HasCompletedFirstRun { get; init; } = false;
     public AppearanceSettings Appearance { get; init; } = new();
 
     public AppSettings Sanitize() => this with

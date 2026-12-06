@@ -10,8 +10,13 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\Unfold.ico</ApplicationIcon>
     <AssemblyName>Unfold</AssemblyName>
     <RootNamespace>Unfold</RootNamespace>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\Unfold.ico" />
+  </ItemGroup>
 
 </Project>

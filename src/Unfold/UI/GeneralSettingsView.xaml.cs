@@ -33,6 +33,7 @@ public partial class GeneralSettingsView : UserControl, IDisposable
     private bool _isLoading;
     private bool _isUpdatingSettings;
     private bool _isDisposed;
+    private bool _needsRefresh;
 
     private sealed record OcrLanguageOption(string Tag, string Label)
     {
@@ -71,14 +72,20 @@ public partial class GeneralSettingsView : UserControl, IDisposable
 
     public void OnActivated()
     {
-        if (!_isDisposed) RefreshProviderAvailability();
+        if (_isDisposed) return;
+        if (_needsRefresh)
+        {
+            _needsRefresh = false;
+            ApplySettingsToUi(_settingsStore.Current);
+        }
+        RefreshProviderAvailability();
     }
 
     public void Dispose()
     {
         if (_isDisposed) return;
 
-        if (!_isLoading)
+        if (!_isLoading && !_needsRefresh)
         {
             CommitModelText(ClaudeModelComboBox);
             CommitModelText(CodexModelComboBox);
@@ -113,15 +120,16 @@ public partial class GeneralSettingsView : UserControl, IDisposable
             : $"Windows OCR installed: {tags}. Add Portuguese in Windows Settings -> Language for Portuguese screen reading.";
     }
 
-    private void OnSettingsChanged(AppSettings _)
+    private void OnSettingsChanged(AppSettings s)
     {
         if (_isDisposed) return;
         if (!Dispatcher.CheckAccess())
         {
             if (!Dispatcher.HasShutdownStarted)
-                Dispatcher.BeginInvoke(new Action(() => { if (!_isDisposed) ApplySettingsToUi(_settingsStore.Current); }));
+                Dispatcher.BeginInvoke(new Action(() => OnSettingsChanged(s)));
             return;
         }
+        if (!IsVisible) { _needsRefresh = true; return; }
 
         AppSettings current = _settingsStore.Current;
         if (_isUpdatingSettings)
@@ -165,6 +173,7 @@ public partial class GeneralSettingsView : UserControl, IDisposable
             ShowQuickExampleCheckBox.IsChecked = s.ShowQuickExample;
             ShowAskDeeperButtonCheckBox.IsChecked = s.ShowAskDeeperButton;
             ShowOfficialDocsLinkCheckBox.IsChecked = s.ShowOfficialDocsLink;
+            StartWithWindowsCheckBox.IsChecked = StartupRegistrationService.IsEnabled();
             UpdateShortcutsHint(s);
         }
         finally
@@ -177,7 +186,7 @@ public partial class GeneralSettingsView : UserControl, IDisposable
     {
         string sel = string.IsNullOrWhiteSpace(s.SelectionShortcutDisplay) ? "Ctrl+Shift+U" : s.SelectionShortcutDisplay.Trim();
         string tog = string.IsNullOrWhiteSpace(s.LearningToggleShortcutDisplay) ? "Ctrl+Shift+L" : s.LearningToggleShortcutDisplay.Trim();
-        ShortcutsHintText.Text = $"Hold {s.HoverModifier} + hover \u00B7 {sel} (selection) \u00B7 {tog} (toggle learning mode)";
+        ShortcutsHintText.Text = $"Hold {s.HoverModifier} + hover \u00B7 {sel} (selection) \u00B7 {tog} (toggle on/off)";
     }
 
     private void RefreshProviderAvailability()
@@ -345,6 +354,34 @@ public partial class GeneralSettingsView : UserControl, IDisposable
         else if (ReferenceEquals(cb, ShowQuickExampleCheckBox)) UpdateSettings(s => s with { ShowQuickExample = on });
         else if (ReferenceEquals(cb, ShowAskDeeperButtonCheckBox)) UpdateSettings(s => s with { ShowAskDeeperButton = on });
         else if (ReferenceEquals(cb, ShowOfficialDocsLinkCheckBox)) UpdateSettings(s => s with { ShowOfficialDocsLink = on });
+    }
+
+    private void StartWithWindowsCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isLoading || _isDisposed) return;
+
+        bool wantEnabled = StartWithWindowsCheckBox.IsChecked == true;
+        if (StartupRegistrationService.TrySetEnabled(wantEnabled, out string? errorMessage))
+        {
+            StartupStatusText.Text = string.Empty;
+            StartupStatusText.Visibility = Visibility.Collapsed;
+            UpdateSettings(s => s with { StartWithWindows = wantEnabled });
+            return;
+        }
+
+        _isLoading = true;
+        try
+        {
+            StartWithWindowsCheckBox.IsChecked = !wantEnabled;
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+
+        StartupStatusText.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
+        StartupStatusText.Text = errorMessage ?? string.Empty;
+        StartupStatusText.Visibility = Visibility.Visible;
     }
 
     private static void SetEditableComboText(ComboBox cb, string value)

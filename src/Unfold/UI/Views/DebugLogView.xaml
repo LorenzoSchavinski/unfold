@@ -46,7 +46,7 @@
                   <Border x:Name="Bd" Background="{TemplateBinding Background}"
                           BorderBrush="{TemplateBinding BorderBrush}"
                           BorderThickness="{TemplateBinding BorderThickness}"
-                          CornerRadius="9" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                          CornerRadius="{StaticResource SubCardCornerRadius}" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
                     <ContentPresenter />
                   </Border>
                   <ControlTemplate.Triggers>
@@ -67,7 +67,7 @@
     </Style>
   </UserControl.Resources>
 
-  <Grid Margin="20,4,20,18">
+  <Grid Margin="{StaticResource PageSplitMargin}">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
@@ -76,7 +76,7 @@
 
     <!-- Top Bar -->
     <Border Grid.Row="0" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}"
-            BorderThickness="1" CornerRadius="11" Padding="14,10" Margin="0,0,0,10">
+            BorderThickness="1" CornerRadius="{StaticResource CardCornerRadius}" Padding="16,10" Margin="0,0,0,10">
       <Grid>
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="Auto" />
@@ -106,7 +106,7 @@
     <!-- Session Usage Summary -->
     <Border Grid.Row="1" Background="{DynamicResource SurfaceElevatedBrush}"
             BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1"
-            CornerRadius="11" Padding="14,9" Margin="0,0,0,10">
+            CornerRadius="{StaticResource CardCornerRadius}" Padding="14,9" Margin="0,0,0,10">
       <Grid>
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*" />
@@ -164,7 +164,7 @@
 
     <!-- Empty / Off State -->
     <Border x:Name="EmptyStateCard" Grid.Row="2" Background="{DynamicResource SurfaceBrush}"
-            BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12"
+            BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="{StaticResource CardCornerRadius}"
             Padding="24" Visibility="Collapsed">
       <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="360">
         <TextBlock x:Name="EmptyTitleText" FontSize="14.5" FontWeight="SemiBold"
@@ -229,7 +229,7 @@
 
       <!-- Detail Inspector -->
       <Border Grid.Row="2" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}"
-              BorderThickness="1" CornerRadius="12" Padding="12">
+              BorderThickness="1" CornerRadius="{StaticResource CardCornerRadius}" Padding="12">
         <Grid>
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />

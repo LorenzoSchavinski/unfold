@@ -3,14 +3,6 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              SnapsToDevicePixels="True">
   <UserControl.Resources>
-    <Style x:Key="CardBorderStyle" TargetType="Border">
-      <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="12" />
-      <Setter Property="Padding" Value="16,14" />
-      <Setter Property="Margin" Value="0,0,0,12" />
-    </Style>
     <Style x:Key="CardHeaderTextStyle" TargetType="TextBlock">
       <Setter Property="FontSize" Value="13.5" />
       <Setter Property="FontWeight" Value="SemiBold" />
@@ -96,9 +88,9 @@
     </Style>
   </UserControl.Resources>
 
-  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="20,4,20,20">
+  <ScrollViewer VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled" Padding="{StaticResource PageScrollPadding}">
     <StackPanel>
-      <Border Style="{StaticResource CardBorderStyle}">
+      <Border Style="{StaticResource SectionCardStyle}">
         <StackPanel>
           <DockPanel Margin="0,0,0,10">
             <Button x:Name="ResetAppearanceButton" DockPanel.Dock="Right" Content="Reset"
@@ -119,7 +111,7 @@
         </StackPanel>
       </Border>
 
-      <Border Style="{StaticResource CardBorderStyle}">
+      <Border Style="{StaticResource SectionCardStyle}">
         <StackPanel>
           <TextBlock Text="Typography &amp; Size" Style="{StaticResource CardHeaderTextStyle}" Margin="0,0,0,12" />
           <DockPanel>
@@ -173,7 +165,7 @@
         </StackPanel>
       </Border>
 
-      <Border Style="{StaticResource CardBorderStyle}">
+      <Border Style="{StaticResource SectionCardStyle}">
         <StackPanel>
           <TextBlock Text="Custom Colors" Style="{StaticResource CardHeaderTextStyle}" />
           <TextBlock Text="Accepts #RRGGBB or #AARRGGBB hex values" Style="{StaticResource HintTextStyle}" Margin="0,2,0,12" />
@@ -206,7 +198,7 @@
         </StackPanel>
       </Border>
 
-      <Border Style="{StaticResource CardBorderStyle}" Margin="0">
+      <Border Style="{StaticResource SectionCardStyle}" Margin="0">
         <StackPanel>
           <DockPanel Margin="0,0,0,10">
             <TextBlock x:Name="PreviewMetaText" DockPanel.Dock="Right" Style="{StaticResource HintTextStyle}" VerticalAlignment="Center" />
