@@ -15,16 +15,11 @@ namespace Unfold.UI;
 public partial class PopupCardWindow : Window
 {
     private const int NestedTermHoverDelayMs = 180;
-    private const int CopiedConfirmationDurationMs = 1500;
-    private const string DefaultAskDeeperText = "Ask deeper in chat";
-    private const string CopiedAskDeeperText = "Copied for chat";
-    private const string ClipboardBusyText = "Clipboard busy";
 
     private readonly DispatcherTimer _nestedHoverTimer;
-    private readonly DispatcherTimer _copiedResetTimer;
     private string? _pendingHoverTerm;
     private string? _officialDocsUrl;
-    private string? _followUpPrompt;
+    private string _followUpPrompt = string.Empty;
     private AppSettings? _lastSettings;
     private Func<string, bool>? _lastIsKnown;
     private string? _streamingPartialSummary;
@@ -43,8 +38,6 @@ public partial class PopupCardWindow : Window
 
         _nestedHoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(NestedTermHoverDelayMs) };
         _nestedHoverTimer.Tick += NestedHoverTimer_Tick;
-        _copiedResetTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(CopiedConfirmationDurationMs) };
-        _copiedResetTimer.Tick += CopiedResetTimer_Tick;
     }
 
     public int Depth { get; }
@@ -52,12 +45,14 @@ public partial class PopupCardWindow : Window
     public bool IsShowingTranslation { get; private set; }
     public string CurrentTerm { get; private set; } = string.Empty;
     public UnfoldDefinition? CurrentDefinition { get; private set; }
+    public string FollowUpPrompt => _followUpPrompt;
 
     public event Action<PopupCardWindow, string, ScreenPoint>? NestedTermHovered;
     public event Action<PopupCardWindow, string, ScreenPoint>? NestedTermClicked;
     public event Action<PopupCardWindow>? LockToggleRequested;
     public event Action<PopupCardWindow>? MarkKnownRequested;
     public event Action<PopupCardWindow>? TranslateToggleRequested;
+    public event Action<PopupCardWindow>? AskDeeperRequested;
     public event Action<PopupCardWindow>? PointerEnteredCard;
     public event Action<PopupCardWindow>? PointerLeftCard;
 
@@ -105,7 +100,6 @@ public partial class PopupCardWindow : Window
         ArgumentNullException.ThrowIfNull(isKnown);
 
         StopPendingHover();
-        ResetAskDeeperButton();
         ResetTranslationState();
 
         ApplyAppearance(settings.Appearance);
@@ -256,8 +250,6 @@ public partial class PopupCardWindow : Window
         Loaded -= OnWindowLoaded;
         _nestedHoverTimer.Stop();
         _nestedHoverTimer.Tick -= NestedHoverTimer_Tick;
-        _copiedResetTimer.Stop();
-        _copiedResetTimer.Tick -= CopiedResetTimer_Tick;
         base.OnClosed(e);
     }
 
@@ -271,13 +263,12 @@ public partial class PopupCardWindow : Window
     private void ResetToStatus(string term, string fallbackTerm, string message, string brushKey)
     {
         StopPendingHover();
-        ResetAskDeeperButton();
         ResetTranslationState();
 
         CurrentTerm = term ?? string.Empty;
         CurrentDefinition = null;
         _officialDocsUrl = null;
-        _followUpPrompt = null;
+        _followUpPrompt = string.Empty;
         _streamingPartialSummary = null;
 
         TermText.Text = string.IsNullOrWhiteSpace(CurrentTerm) ? fallbackTerm : CurrentTerm;
@@ -322,7 +313,7 @@ public partial class PopupCardWindow : Window
         }
 
         bool showAskDeeper = settings.ShowAskDeeperButton;
-        _followUpPrompt = showAskDeeper ? PopupSlot.BuildFollowUpPrompt(def) : null;
+        _followUpPrompt = showAskDeeper ? PopupSlot.BuildFollowUpPrompt(def) : string.Empty;
         AskDeeperButton.Visibility = showAskDeeper ? Visibility.Visible : Visibility.Collapsed;
         ExtrasActionsPanel.Visibility = (showDocs || showAskDeeper) ? Visibility.Visible : Visibility.Collapsed;
         ExtrasPanel.Visibility = (showExample || showDocs || showAskDeeper) ? Visibility.Visible : Visibility.Collapsed;
@@ -390,11 +381,7 @@ public partial class PopupCardWindow : Window
         NestedTermHovered?.Invoke(this, term, PopupSlot.GetCursorPhysicalPoint());
     }
 
-    private void CopiedResetTimer_Tick(object? sender, EventArgs e) => ResetAskDeeperButton();
-
     private void StopPendingHover() { _nestedHoverTimer.Stop(); _pendingHoverTerm = null; }
-
-    private void ResetAskDeeperButton() { _copiedResetTimer.Stop(); AskDeeperButton.Content = DefaultAskDeeperText; }
 
     private void CardContentGrid_SizeChanged(object sender, SizeChangedEventArgs e) =>
         PopupMotionHelper.UpdateRoundedClip(CardContentGrid, 11.0);
@@ -422,17 +409,6 @@ public partial class PopupCardWindow : Window
     private void AskDeeperButton_Click(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrWhiteSpace(_followUpPrompt)) return;
-        try
-        {
-            System.Windows.Clipboard.SetText(_followUpPrompt);
-            AskDeeperButton.Content = CopiedAskDeeperText;
-        }
-        catch (System.Runtime.InteropServices.ExternalException)
-        {
-            AskDeeperButton.Content = ClipboardBusyText;
-        }
-
-        _copiedResetTimer.Stop();
-        _copiedResetTimer.Start();
+        AskDeeperRequested?.Invoke(this);
     }
 }

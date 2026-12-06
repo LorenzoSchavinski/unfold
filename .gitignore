@@ -11,6 +11,7 @@ obj/
 .vscode/
 
 # Test and package outputs
+dist/
 TestResults/
 *.nupkg
 *.snupkg

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Unfold.Models;
+using Unfold.Storage;
 
 namespace Unfold.Providers;
 
@@ -12,6 +13,7 @@ public sealed class ProviderRouter : IDisposable
     [
         AiProviderKind.ClaudeCli,
         AiProviderKind.CodexCli,
+        AiProviderKind.LocalMiniAi,
     ];
 
     private readonly IReadOnlyList<IUnfoldProvider> _providers;
@@ -34,15 +36,27 @@ public sealed class ProviderRouter : IDisposable
 
         _providers = copy;
         _providersByKind = byKind;
+        LocalMiniAiProvider = byKind.TryGetValue(AiProviderKind.LocalMiniAi, out IUnfoldProvider? localProvider)
+            ? localProvider as LocalMiniAiProvider
+            : null;
     }
 
-    public static ProviderRouter CreateDefault()
+    public LocalMiniAiProvider? LocalMiniAiProvider { get; }
+
+    public static ProviderRouter CreateDefault(
+        SettingsStore settingsStore,
+        LocalAiRuntimeManager runtimeManager,
+        LocalAiServerClient serverClient)
     {
+        ArgumentNullException.ThrowIfNull(settingsStore);
+        ArgumentNullException.ThrowIfNull(runtimeManager);
+        ArgumentNullException.ThrowIfNull(serverClient);
+
         return new ProviderRouter(
         [
             new ClaudeCliProvider(),
             new CodexCliProvider(),
-            new LocalMiniAiProvider(),
+            new LocalMiniAiProvider(settingsStore, runtimeManager, serverClient),
         ]);
     }
 

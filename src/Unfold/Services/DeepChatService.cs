@@ -1,0 +1,382 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Unfold.Models;
+using Unfold.Providers;
+using Unfold.Storage;
+
+namespace Unfold.Services;
+
+public sealed class DeepChatService
+{
+    private readonly SettingsStore _settings;
+    private readonly ProviderRouter _router;
+    private readonly DebugLogStore _debug;
+
+    public DeepChatService(SettingsStore settingsStore, ProviderRouter providerRouter, DebugLogStore debugLogStore)
+    {
+        _settings = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
+        _router = providerRouter ?? throw new ArgumentNullException(nameof(providerRouter));
+        _debug = debugLogStore ?? throw new ArgumentNullException(nameof(debugLogStore));
+    }
+
+    public DeepChatSession CreateSession(DeepChatContext context) =>
+        new(context ?? throw new ArgumentNullException(nameof(context)), _settings, _router, _debug);
+
+    public static string BuildInitialQuestion(DeepChatContext context) =>
+        DeepChatCodexRunner.BuildInitialQuestion(context);
+
+    public static string BuildClipboardPrompt(DeepChatContext context, IReadOnlyList<DeepChatTurn> turns) =>
+        DeepChatCodexRunner.BuildClipboardPrompt(context, turns);
+}
+
+public sealed class DeepChatSession : IDisposable
+{
+    private const int MaxStderr = 40;
+    private static readonly TimeSpan TurnTimeout = TimeSpan.FromSeconds(60);
+
+    private readonly DeepChatContext _ctx;
+    private readonly SettingsStore _settings;
+    private readonly ProviderRouter _router;
+    private readonly DebugLogStore _debug;
+    private readonly SemaphoreSlim _turnGate = new(1, 1);
+    private readonly object _lock = new();
+    private readonly List<DeepChatTurn> _history = new();
+    private readonly Queue<string> _stderr = new(MaxStderr);
+    private Process? _claudeProc;
+    private Process? _codexProc;
+    private string? _claudeModel;
+    private string? _claudeEffort;
+    private string? _claudeSys;
+    private string? _fastPath;
+    private SpeedTierKind _claudeSpeed;
+    private int _disposed;
+
+    internal DeepChatSession(DeepChatContext ctx, SettingsStore settings, ProviderRouter router, DebugLogStore debug)
+    {
+        _ctx = ctx;
+        _settings = settings;
+        _router = router;
+        _debug = debug;
+    }
+
+    public DeepChatContext Context => _ctx;
+
+    public IReadOnlyList<DeepChatTurn> History
+    {
+        get { lock (_lock) { return _history.Count == 0 ? [] : _history.ToArray(); } }
+    }
+
+    public async Task<DeepChatReplyResult> SendTurnAsync(string userMessage, Action<string>? onDelta, CancellationToken ct)
+    {
+        if (!HasText(userMessage)) throw new ArgumentException("Message cannot be empty.", nameof(userMessage));
+
+        ThrowDisposed();
+        ct.ThrowIfCancellationRequested();
+
+        string trimmed = userMessage.Trim();
+        long startTs = Stopwatch.GetTimestamp();
+        await _turnGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            ThrowDisposed();
+            long queueMs = ElapsedMs(startTs);
+            AppSettings settings = _settings.Current;
+            string sys = DeepChatCodexRunner.BuildSystemPrompt(_ctx, settings);
+            string provName = string.Empty, model = string.Empty, effort = string.Empty;
+            string tier = settings.SpeedTier.ToString(), logPrompt = trimmed;
+            long provTs = 0;
+
+            void LogTurn(bool ok, string? err, long provMs, TokenUsage? usage, string raw)
+            {
+                if (!_debug.IsEnabled) { _debug.RecordUsageOnly("Chat", usage, false, ok); return; }
+                TokenUsage u = usage ?? TokenUsage.ZeroExact;
+                _debug.Record(new DebugRequestRecord(
+                    Guid.NewGuid(), DateTimeOffset.UtcNow, "Chat", _ctx.Term, _ctx.SourceAppTitle, "DeepChat",
+                    provName, model, effort, tier, false, ok, err, 0, queueMs, provMs, ElapsedMs(startTs),
+                    u.InputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.OutputTokens, u.CostUsd, u.IsExact, sys, logPrompt, raw));
+            }
+
+            try
+            {
+                IUnfoldProvider prov = _router.ResolveActiveProvider(settings);
+                provName = prov.DisplayName;
+                provTs = Stopwatch.GetTimestamp();
+
+                string reply;
+                TokenUsage? rawUsage;
+                if (prov.Kind == AiProviderKind.ClaudeCli)
+                {
+                    string normalizedModel = ClaudeCliProtocol.NormalizeModel(settings.ClaudeModel);
+                    effort = ClaudeCliProtocol.NormalizeEffort(settings.EffortLevel);
+                    model = normalizedModel.Length == 0 ? "default" : normalizedModel;
+                    (reply, rawUsage, logPrompt) = await RunClaudeAsync(
+                        trimmed, sys, normalizedModel, effort, settings.SpeedTier, onDelta, ct).ConfigureAwait(false);
+                }
+                else if (prov.Kind == AiProviderKind.LocalMiniAi)
+                {
+                    LocalMiniAiProvider local = _router.LocalMiniAiProvider
+                        ?? throw new InvalidOperationException("Local Mini AI is not registered.");
+                    effort = tier = "local";
+                    (reply, rawUsage, string localModel) = await local.StreamChatAsync(
+                        sys, SnapshotWithUser(trimmed), settings, onDelta, ct).ConfigureAwait(false);
+                    model = HasText(localModel) ? localModel : "local-mini-ai";
+                }
+                else if (prov.Kind == AiProviderKind.CodexCli)
+                {
+                    string normalizedModel = ClaudeCliProtocol.NormalizeModel(settings.CodexModel);
+                    effort = DeepChatCodexRunner.NormalizeEffort(settings.EffortLevel);
+                    model = normalizedModel.Length == 0 ? "default" : normalizedModel;
+                    var request = new CodexTurnRequest(
+                        trimmed, History, sys, normalizedModel, effort, settings.SpeedTier,
+                        TurnTimeout, onDelta, RegisterCodexProcess, UnregisterCodexProcess);
+                    (reply, rawUsage, logPrompt) = await DeepChatCodexRunner.SendCodexTurnAsync(request, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    throw new NotSupportedException($"Deep chat unsupported for '{prov.Kind}'.");
+                }
+
+                long provMs = ElapsedMs(provTs);
+                string clean = reply.Trim();
+                if (clean.Length == 0) throw new InvalidOperationException($"{provName} returned an empty reply.");
+
+                lock (_lock)
+                {
+                    _history.Add(new DeepChatTurn(true, trimmed));
+                    _history.Add(new DeepChatTurn(false, clean));
+                }
+
+                TokenUsage usage = rawUsage ?? new(
+                    DebugLogStore.EstimateTokens(sys) + DebugLogStore.EstimateTokens(logPrompt),
+                    0, 0, DebugLogStore.EstimateTokens(clean), null, false);
+
+                LogTurn(true, null, provMs, usage, clean);
+                return new DeepChatReplyResult(clean, provName, model, effort, tier, provMs, usage);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LogTurn(false, ex.Message, provTs == 0 ? 0 : ElapsedMs(provTs), null, string.Empty);
+                throw;
+            }
+        }
+        finally
+        {
+            try { _turnGate.Release(); }
+            catch { }
+        }
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+
+        TearDownClaude();
+        Process? codex;
+        string? fastPath;
+        lock (_lock)
+        {
+            codex = _codexProc;
+            _codexProc = null;
+            fastPath = _fastPath;
+            _fastPath = null;
+        }
+
+        DeepChatCodexRunner.KillProcess(codex, dispose: false);
+        DeepChatCodexRunner.TryDeleteFile(fastPath);
+
+        try { if (_turnGate.Wait(2000)) _turnGate.Release(); }
+        catch { }
+
+        try { _turnGate.Dispose(); }
+        catch { }
+    }
+
+    private async Task<(string Reply, TokenUsage? Usage, string LogPrompt)> RunClaudeAsync(
+        string msg, string sys, string model, string effort, SpeedTierKind tier, Action<string>? onDelta, CancellationToken ct)
+    {
+        Process proc = EnsureClaude(model, effort, tier, sys, out bool fresh);
+        string prompt = fresh ? DeepChatCodexRunner.BuildTranscript(History, msg) : msg;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TurnTimeout);
+
+        try
+        {
+            await proc.StandardInput.WriteLineAsync(ClaudeCliProtocol.SerializeUserTurn(prompt).AsMemory(), cts.Token).ConfigureAwait(false);
+            await proc.StandardInput.FlushAsync(cts.Token).ConfigureAwait(false);
+
+            var buf = new StringBuilder();
+            while (true)
+            {
+                string? line = await proc.StandardOutput.ReadLineAsync(cts.Token).ConfigureAwait(false);
+                if (line is null)
+                {
+                    string err;
+                    lock (_lock) { err = string.Join(Environment.NewLine, _stderr); }
+                    throw new InvalidOperationException(HasText(err)
+                        ? $"Claude CLI exited: {err}"
+                        : "Claude CLI exited before returning a result.");
+                }
+
+                if (!HasText(line)) continue;
+
+                int prevLen = buf.Length;
+                if (ClaudeCliProtocol.TryProcessStreamLine(line, buf, out bool appended, out string? res, out bool isErr, out TokenUsage? usage))
+                {
+                    if (isErr) throw new InvalidOperationException(HasText(res) ? $"Claude CLI error: {res}" : "Claude CLI error.");
+
+                    string final = HasText(res) ? res! : buf.ToString();
+                    if (buf.Length == 0 && final.Length > 0) onDelta?.Invoke(final);
+                    return (final, usage, prompt);
+                }
+
+                if (appended && onDelta is not null && buf.Length > prevLen)
+                {
+                    onDelta(buf.ToString(prevLen, buf.Length - prevLen));
+                }
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            TearDownClaude();
+            throw new TimeoutException($"Claude CLI timed out after {(int)TurnTimeout.TotalSeconds}s.");
+        }
+        catch
+        {
+            TearDownClaude();
+            throw;
+        }
+    }
+
+    private Process EnsureClaude(string model, string effort, SpeedTierKind tier, string sys, out bool fresh)
+    {
+        lock (_lock)
+        {
+            if (_claudeProc is not null && !_claudeProc.HasExited &&
+                _claudeModel == model && _claudeEffort == effort && _claudeSpeed == tier && _claudeSys == sys)
+            {
+                fresh = false;
+                return _claudeProc;
+            }
+        }
+
+        TearDownClaude();
+        string exe = CliExecutableResolver.Resolve("claude", @"%USERPROFILE%\.local\bin\claude.exe")
+            ?? throw new InvalidOperationException(@"Claude CLI not found on PATH or in %USERPROFILE%\.local\bin.");
+
+        lock (_lock) { _stderr.Clear(); }
+
+        ProcessStartInfo si = ClaudeCliProtocol.BuildStartInfo(exe, model, effort, tier, EnsureFastFile);
+        DeepChatCodexRunner.ApplySystemPrompt(si, sys);
+
+        var proc = new Process { StartInfo = si };
+        if (!proc.Start())
+        {
+            proc.Dispose();
+            throw new InvalidOperationException("Failed to start Claude CLI.");
+        }
+
+        lock (_lock)
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                DeepChatCodexRunner.KillProcess(proc, dispose: true);
+                throw new ObjectDisposedException(nameof(DeepChatSession));
+            }
+
+            _claudeProc = proc;
+            _claudeModel = model;
+            _claudeEffort = effort;
+            _claudeSpeed = tier;
+            _claudeSys = sys;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (await proc.StandardError.ReadLineAsync().ConfigureAwait(false) is { } line)
+                {
+                    if (!HasText(line)) continue;
+                    lock (_lock)
+                    {
+                        if (_stderr.Count >= MaxStderr) _stderr.Dequeue();
+                        _stderr.Enqueue(line.Trim());
+                    }
+                }
+            }
+            catch { }
+        });
+
+        fresh = true;
+        return proc;
+    }
+
+    private void RegisterCodexProcess(Process proc)
+    {
+        lock (_lock)
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                DeepChatCodexRunner.KillProcess(proc, dispose: false);
+                throw new ObjectDisposedException(nameof(DeepChatSession));
+            }
+
+            _codexProc = proc;
+        }
+    }
+
+    private void UnregisterCodexProcess(Process proc)
+    {
+        lock (_lock) { if (ReferenceEquals(_codexProc, proc)) _codexProc = null; }
+    }
+
+    private DeepChatTurn[] SnapshotWithUser(string msg)
+    {
+        lock (_lock)
+        {
+            var result = new DeepChatTurn[_history.Count + 1];
+            _history.CopyTo(result, 0);
+            result[_history.Count] = new DeepChatTurn(true, msg);
+            return result;
+        }
+    }
+
+    private string EnsureFastFile()
+    {
+        lock (_lock)
+        {
+            ThrowDisposed();
+            if (HasText(_fastPath) && File.Exists(_fastPath)) return _fastPath!;
+            string path = Path.Combine(Path.GetTempPath(), $"unfold-claude-chat-{Guid.NewGuid():N}.json");
+            File.WriteAllText(path, ClaudeCliProtocol.FastModeSettingsJson, ClaudeCliProtocol.Utf8NoBom);
+            return _fastPath = path;
+        }
+    }
+
+    private void TearDownClaude()
+    {
+        Process? proc;
+        lock (_lock)
+        {
+            proc = _claudeProc;
+            _claudeProc = null;
+            _claudeModel = null;
+            _claudeEffort = null;
+            _claudeSys = null;
+            _claudeSpeed = SpeedTierKind.Default;
+        }
+
+        DeepChatCodexRunner.KillProcess(proc, dispose: true);
+    }
+
+    private void ThrowDisposed() => ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+    private static bool HasText(string? value) => !string.IsNullOrWhiteSpace(value);
+
+    private static long ElapsedMs(long startTimestamp) => (long)Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds;
+}

@@ -1,28 +1,40 @@
 # Unfold
 
-Floating Windows hover overlay with stacked, lockable popups for instant word and phrase lookup.
+*Crusader Kings–style nested hover explanations for any Windows app — powered by a built-in offline Local AI or your existing Claude / Codex subscription.*
 
-## Features
+![Unfold nested popups demo](assets/demo-nested-popups.gif)
 
-- **Hover & selection lookup**: Non-intrusive popup near hovered text on Windows, or on demand for selected text with `Ctrl+Shift+U` (toggle Learning Mode with `Ctrl+Shift+L`). Hover spin deduplication prevents duplicate requests.
-- **Stacked lockable popups**: Pin popups in place and follow nested lookups in stacked cards.
-- **Known words & "Got it"**: Tracks known words so repeated terms stay out of your way; **Got it** marks a word known and closes the popup cleanly.
-- **Models & speed controls**: Curated model dropdowns for Claude (Haiku, Sonnet, Opus, Fable) and Codex (GPT-6 Luna, Sol, Astra), configurable reasoning effort (defaults to `low`), Fast / Priority speed tier, and live streaming explanations on Claude.
-- **2x upscaled OCR**: Faster screen text capture with 2x upscaled OCR and a selectable Reading/OCR language.
-- **Translation & output language**: Selectable output language and a one-click quick translate toggle on popups (free MyMemory API with local cache).
-- **Bionic reading & Appearance**: Bionic reading mode plus an Appearance tab for presets, custom colors, font family/size/weight, and popup width.
-- **Debug Inspector**: Built-in Debug Inspector tab to audit exact prompts, token estimates, and step-by-step latency.
-- **CLI-safe defaults**: Reuses your installed Claude or Codex CLI with non-interactive, CLI-safe defaults and no separate API setup.
+## Highlights
 
-## Requirements
+- **Hover any word anywhere**: Hold `Alt` + hover in browsers, PDFs, terminals, IDEs, or chats via Windows UI Automation with automatic 2x upscaled Windows OCR fallback.
+- **Explain selected phrases**: Highlight any phrase and press `Ctrl+Shift+U` to explain it in context.
+- **Lockable nested popups**: Crusader Kings–style stacked cards with a top-edge lock progress bar — pin a card and hover underlined words inside it to unfold deeper cards.
+- **Ask Deeper**: Built-in mini follow-up chat window isolated from quick hovers, with live streaming and a copy button.
+- **Built-in Local AI (offline)**: One-click download (`Fast ~1.1 GB`, `Balanced ~2.4 GB`, `Quality ~4.5 GB`, or custom `.gguf`), Vulkan GPU + CPU fallback, and automatic GPU/RAM unload after 30 minutes idle.
+- **Or use Claude / Codex CLI**: Reuse your already signed-in local `claude` or `codex` CLI with no extra API keys or separate billing.
+- **Reading & customization**: **Bionic Reading**, quick inline translation (anonymous per-IP MyMemory API with local cache), **Words** history with hover-to-preview, dark/light themes with custom colors, and live session token tracking in the Debug tab.
 
-- Windows 10 (19041+) or Windows 11
-- .NET 9 SDK
-- Installed Claude or Codex CLI
-- Windows OCR language packs installed for non-English Reading/OCR languages (such as Portuguese)
+## Quick Start
 
-## Running
+### Portable Release
+
+1. Download `Unfold-win-x64.zip` from GitHub Releases and unzip it.
+2. Run `Unfold.exe` (self-contained — no .NET install required).
+3. Click the tray icon anytime to open **Settings**.
+
+### Build from Source
+
+Requires the **.NET 9 SDK** on **Windows 10/11**.
 
 ```powershell
+# Run directly
 dotnet run --project src/Unfold
+
+# Create portable single-file release (dist\Unfold-win-x64\Unfold.exe + zip + SHA256)
+.\scripts\publish-release.ps1
 ```
+
+## Privacy & CLI Safety
+
+- **100% local storage**: Settings, known words, cached definitions, and downloaded local AI models stay in `%LOCALAPPDATA%\Unfold`.
+- **Conservative CLI reuse**: Runs your official signed-in `claude` / `codex` CLIs without token scraping or retry storms, using a paced queue and auto-recycled warm Claude sessions.

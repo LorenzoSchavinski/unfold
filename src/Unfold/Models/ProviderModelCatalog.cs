@@ -6,6 +6,51 @@ namespace Unfold.Models;
 
 public static class ProviderModelCatalog
 {
+    public const string LocalAiRuntimeTag = "b13024";
+    public const string LocalAiVulkanRuntimeUrl = "https://github.com/ggml-org/llama.cpp/releases/download/b13024/llama-b13024-bin-win-vulkan-x64.zip";
+    public const string LocalAiCpuRuntimeUrl = "https://github.com/ggml-org/llama.cpp/releases/download/b13024/llama-b13024-bin-win-cpu-x64.zip";
+
+    public static IReadOnlyList<LocalAiModelPreset> LocalAiPresets { get; } =
+    [
+        new LocalAiModelPreset(
+            LocalAiPresetKind.Fast,
+            "qwen2.5-1.5b",
+            "Fast (~1.1 GB)",
+            "Qwen 2.5 1.5B · instant on any PC",
+            "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+            "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+            1_117_320_736L),
+        new LocalAiModelPreset(
+            LocalAiPresetKind.Balanced,
+            "qwen3-4b",
+            "Balanced (~2.4 GB)",
+            "Qwen 3 4B · great clarity and speed",
+            "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+            "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+            2_497_281_120L),
+        new LocalAiModelPreset(
+            LocalAiPresetKind.Quality,
+            "qwen2.5-7b",
+            "Quality (~4.5 GB)",
+            "Qwen 2.5 7B · deepest explanations",
+            "Qwen2.5-7B-Instruct-Q4_K_M.gguf",
+            "https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/main/Qwen2.5-7B-Instruct-Q4_K_M.gguf",
+            4_683_074_240L)
+    ];
+
+    public static LocalAiModelPreset? FindLocalAiPreset(LocalAiPresetKind kind)
+    {
+        foreach (LocalAiModelPreset preset in LocalAiPresets)
+        {
+            if (preset.Kind == kind)
+            {
+                return preset;
+            }
+        }
+
+        return null;
+    }
+
     public static IReadOnlyList<string> ClaudeModels { get; } =
     [
         "claude-haiku-5-5",

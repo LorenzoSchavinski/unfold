@@ -11,14 +11,11 @@ namespace Unfold.Services;
 public sealed class TrayIconService : IDisposable
 {
     private const int IconSize = 32;
-    private const int MaxNotifyTextLength = 63;
 
     private readonly SettingsStore _settingsStore;
     private readonly SynchronizationContext? _syncContext;
     private readonly int _uiThreadId;
-    private readonly Drawing.Icon _activeIcon;
-    private readonly Drawing.Icon _pausedIcon;
-    private readonly WinForms.ToolStripMenuItem _learningModeItem;
+    private readonly Drawing.Icon _trayIcon;
     private readonly WinForms.ToolStripMenuItem _settingsItem;
     private readonly WinForms.ToolStripMenuItem _knownWordsItem;
     private readonly WinForms.ToolStripMenuItem _debugInspectorItem;
@@ -38,29 +35,21 @@ public sealed class TrayIconService : IDisposable
         _syncContext = SynchronizationContext.Current;
         _uiThreadId = Environment.CurrentManagedThreadId;
 
-        _activeIcon = CreateTrayIcon(learningEnabled: true);
-        _pausedIcon = CreateTrayIcon(learningEnabled: false);
+        _trayIcon = CreateTrayIcon();
 
-        _learningModeItem = new WinForms.ToolStripMenuItem("Active")
-        {
-            CheckOnClick = false
-        };
-        _learningModeItem.Click += OnLearningModeClick;
-
-        _settingsItem = new WinForms.ToolStripMenuItem("Settings...");
+        _settingsItem = new WinForms.ToolStripMenuItem("Settings");
         _settingsItem.Click += OnSettingsClick;
 
-        _knownWordsItem = new WinForms.ToolStripMenuItem("Known Words...");
+        _knownWordsItem = new WinForms.ToolStripMenuItem("Words");
         _knownWordsItem.Click += OnKnownWordsClick;
 
-        _debugInspectorItem = new WinForms.ToolStripMenuItem("Debug Inspector...");
+        _debugInspectorItem = new WinForms.ToolStripMenuItem("Debug Inspector");
         _debugInspectorItem.Click += OnDebugInspectorClick;
 
-        _exitItem = new WinForms.ToolStripMenuItem("Quit Unfold");
+        _exitItem = new WinForms.ToolStripMenuItem("Quit");
         _exitItem.Click += OnExitClick;
 
         _contextMenu = new WinForms.ContextMenuStrip();
-        _contextMenu.Items.Add(_learningModeItem);
         _contextMenu.Items.Add(_settingsItem);
         _contextMenu.Items.Add(_knownWordsItem);
         _contextMenu.Items.Add(_debugInspectorItem);
@@ -69,6 +58,8 @@ public sealed class TrayIconService : IDisposable
 
         _notifyIcon = new WinForms.NotifyIcon
         {
+            Icon = _trayIcon,
+            Text = "Unfold",
             ContextMenuStrip = _contextMenu
         };
         _notifyIcon.MouseClick += OnNotifyIconMouseClick;
@@ -85,16 +76,7 @@ public sealed class TrayIconService : IDisposable
             return;
         }
 
-        AppSettings settings = _settingsStore.Current;
-        bool enabled = settings.LearningModeEnabled;
-        _learningModeItem.Checked = enabled;
-        _debugInspectorItem.Visible = settings.DebugModeEnabled;
-        _notifyIcon.Icon = enabled ? _activeIcon : _pausedIcon;
-
-        string text = enabled ? "Unfold (Active)" : "Unfold (Paused)";
-        _notifyIcon.Text = text.Length <= MaxNotifyTextLength
-            ? text
-            : text[..MaxNotifyTextLength];
+        _debugInspectorItem.Visible = _settingsStore.Current.DebugModeEnabled;
     }
 
     public void Dispose()
@@ -106,7 +88,6 @@ public sealed class TrayIconService : IDisposable
 
         _settingsStore.SettingsChanged -= OnSettingsChanged;
         _notifyIcon.MouseClick -= OnNotifyIconMouseClick;
-        _learningModeItem.Click -= OnLearningModeClick;
         _settingsItem.Click -= OnSettingsClick;
         _knownWordsItem.Click -= OnKnownWordsClick;
         _debugInspectorItem.Click -= OnDebugInspectorClick;
@@ -116,8 +97,7 @@ public sealed class TrayIconService : IDisposable
         _notifyIcon.Icon = null;
         _notifyIcon.Dispose();
         _contextMenu.Dispose();
-        _activeIcon.Dispose();
-        _pausedIcon.Dispose();
+        _trayIcon.Dispose();
     }
 
     private void OnSettingsChanged(AppSettings _)
@@ -140,13 +120,8 @@ public sealed class TrayIconService : IDisposable
     {
         if (e.Button == WinForms.MouseButtons.Left)
         {
-            ToggleLearningMode();
+            OpenSettingsRequested?.Invoke();
         }
-    }
-
-    private void OnLearningModeClick(object? sender, EventArgs e)
-    {
-        ToggleLearningMode();
     }
 
     private void OnSettingsClick(object? sender, EventArgs e)
@@ -169,17 +144,7 @@ public sealed class TrayIconService : IDisposable
         ExitRequested?.Invoke();
     }
 
-    private void ToggleLearningMode()
-    {
-        if (Volatile.Read(ref _disposed) != 0)
-        {
-            return;
-        }
-
-        _settingsStore.Update(static s => s with { LearningModeEnabled = !s.LearningModeEnabled });
-    }
-
-    private static Drawing.Icon CreateTrayIcon(bool learningEnabled)
+    private static Drawing.Icon CreateTrayIcon()
     {
         using Drawing.Bitmap bitmap = new Drawing.Bitmap(IconSize, IconSize, Drawing.Imaging.PixelFormat.Format32bppArgb);
         using (Drawing.Graphics graphics = Drawing.Graphics.FromImage(bitmap))
@@ -192,9 +157,7 @@ public sealed class TrayIconService : IDisposable
             Drawing.Color baseColor = Drawing.Color.FromArgb(255, 28, 31, 38);
             Drawing.Color borderColor = Drawing.Color.FromArgb(72, 255, 255, 255);
             Drawing.Color glyphColor = Drawing.Color.FromArgb(255, 245, 247, 250);
-            Drawing.Color dotColor = learningEnabled
-                ? Drawing.Color.FromArgb(255, 86, 227, 159)
-                : Drawing.Color.FromArgb(255, 130, 138, 150);
+            Drawing.Color dotColor = Drawing.Color.FromArgb(255, 86, 227, 159);
 
             Drawing.RectangleF badgeRect = new Drawing.RectangleF(1.5f, 1.5f, 29f, 29f);
             using (Drawing.Drawing2D.GraphicsPath badgePath = CreateRoundedRectPath(badgeRect, 7.5f))

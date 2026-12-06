@@ -11,9 +11,7 @@ namespace Unfold.Capture;
 public sealed class GlobalInputMonitor : IDisposable
 {
     private const int HotkeyIdSelectionLookup = 1;
-    private const int HotkeyIdLearningToggle = 2;
     private const uint VkU = 0x55;
-    private const uint VkL = 0x4C;
 
     private const int WmKeyUp = 0x0101;
     private const int WmSysKeyUp = 0x0105;
@@ -40,7 +38,6 @@ public sealed class GlobalInputMonitor : IDisposable
     private DispatcherTimer? _hoverTimer;
     private HwndSource? _hotkeySource;
     private bool _selectionHotkeyRegistered;
-    private bool _toggleHotkeyRegistered;
 
     private Win32HookThread? _hookThread;
 
@@ -69,7 +66,6 @@ public sealed class GlobalInputMonitor : IDisposable
 
     public event Action<ScreenPoint>? HoverTriggered;
     public event Action? SelectionLookupRequested;
-    public event Action? LearningModeToggleRequested;
     public event Action? EscapePressed;
     public event Action<ScreenPoint>? OutsideClickDetected;
 
@@ -121,12 +117,6 @@ public sealed class GlobalInputMonitor : IDisposable
                 _selectionHotkeyRegistered = false;
             }
 
-            if (_toggleHotkeyRegistered && handle != IntPtr.Zero)
-            {
-                NativeMethods.UnregisterHotKey(handle, HotkeyIdLearningToggle);
-                _toggleHotkeyRegistered = false;
-            }
-
             _hotkeySource.RemoveHook(HotkeyWndProc);
             _hotkeySource.Dispose();
             _hotkeySource = null;
@@ -152,12 +142,6 @@ public sealed class GlobalInputMonitor : IDisposable
             HotkeyIdSelectionLookup,
             modifiers,
             VkU);
-
-        _toggleHotkeyRegistered = NativeMethods.RegisterHotKey(
-            _hotkeySource.Handle,
-            HotkeyIdLearningToggle,
-            modifiers,
-            VkL);
     }
 
     private IntPtr HotkeyWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -168,15 +152,7 @@ public sealed class GlobalInputMonitor : IDisposable
             if (hotkeyId == HotkeyIdSelectionLookup)
             {
                 handled = true;
-                if (_settingsStore.Current.LearningModeEnabled)
-                {
-                    SelectionLookupRequested?.Invoke();
-                }
-            }
-            else if (hotkeyId == HotkeyIdLearningToggle)
-            {
-                handled = true;
-                LearningModeToggleRequested?.Invoke();
+                SelectionLookupRequested?.Invoke();
             }
         }
 
@@ -197,7 +173,7 @@ public sealed class GlobalInputMonitor : IDisposable
             if (message == NativeMethods.WM_MOUSEMOVE)
             {
                 AppSettings settings = _cachedSettings;
-                if (settings.LearningModeEnabled && IsHoverModifierDown(settings.HoverModifier))
+                if (IsHoverModifierDown(settings.HoverModifier))
                 {
                     NativeMethods.MSLLHOOKSTRUCT info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
                     var point = new ScreenPoint(info.pt.X, info.pt.Y);
@@ -231,7 +207,7 @@ public sealed class GlobalInputMonitor : IDisposable
                 else
                 {
                     AppSettings settings = _cachedSettings;
-                    if (settings.LearningModeEnabled && MatchesHoverModifier(info.vkCode, settings.HoverModifier))
+                    if (MatchesHoverModifier(info.vkCode, settings.HoverModifier))
                     {
                         dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(HandleHoverModifierPressed));
                     }
@@ -259,7 +235,7 @@ public sealed class GlobalInputMonitor : IDisposable
         }
 
         AppSettings settings = _settingsStore.Current;
-        if (!settings.LearningModeEnabled || !IsHoverModifierDown(settings.HoverModifier))
+        if (!IsHoverModifierDown(settings.HoverModifier))
         {
             ResetHoverTracking();
             return;
@@ -298,11 +274,6 @@ public sealed class GlobalInputMonitor : IDisposable
         }
 
         AppSettings settings = _settingsStore.Current;
-        if (!settings.LearningModeEnabled)
-        {
-            ResetHoverTracking();
-            return;
-        }
 
         NativeMethods.POINT cursor = NativeMethods.GetCurrentCursorPos();
         var point = new ScreenPoint(cursor.X, cursor.Y);
@@ -335,7 +306,7 @@ public sealed class GlobalInputMonitor : IDisposable
         }
 
         AppSettings settings = _settingsStore.Current;
-        if (!settings.LearningModeEnabled || !IsHoverModifierDown(settings.HoverModifier))
+        if (!IsHoverModifierDown(settings.HoverModifier))
         {
             ResetHoverTracking();
             return;

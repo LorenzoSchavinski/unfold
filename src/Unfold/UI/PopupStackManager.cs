@@ -21,17 +21,15 @@ public sealed class PopupStackManager : IDisposable
     private readonly KnownWordsStore _knownWordsStore;
     private readonly UnfoldLookupService _lookupService;
     private readonly TranslationService _translationService;
-    private readonly List<PopupSlot> _slots = new List<PopupSlot>();
+    private readonly List<PopupSlot> _slots = new();
     private string _lastTranslateLanguage;
     private string _lastOutputLanguage;
     private bool _lastShowTranslateToggle;
     private bool _disposed;
 
     public PopupStackManager(
-        SettingsStore settingsStore,
-        KnownWordsStore knownWordsStore,
-        UnfoldLookupService lookupService,
-        TranslationService translationService)
+        SettingsStore settingsStore, KnownWordsStore knownWordsStore,
+        UnfoldLookupService lookupService, TranslationService translationService)
     {
         _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
         _knownWordsStore = knownWordsStore ?? throw new ArgumentNullException(nameof(knownWordsStore));
@@ -47,11 +45,13 @@ public sealed class PopupStackManager : IDisposable
 
     public bool HasOpenPopups => _slots.Count > 0;
 
+    public event Action<DeepChatContext>? AskDeeperRequested;
+
     public bool IsPointInsideAnyPopup(ScreenPoint physicalPoint)
     {
         if (_disposed) return false;
-        for (int i = 0; i < _slots.Count; i++)
-            if (_slots[i].Window.ContainsPhysicalPoint(physicalPoint)) return true;
+        foreach (PopupSlot slot in _slots)
+            if (slot.Window.ContainsPhysicalPoint(physicalPoint)) return true;
         return false;
     }
 
@@ -104,14 +104,14 @@ public sealed class PopupStackManager : IDisposable
     {
         var window = new PopupCardWindow(depth);
         window.ApplyAppearance(_settingsStore.Current.Appearance);
-        var slot = new PopupSlot(
-            window, context, HoverLockTickIntervalMs, DismissGraceDelayMs, OnHoverLockTick, OnDismissGraceTick);
+        var slot = new PopupSlot(window, context, HoverLockTickIntervalMs, DismissGraceDelayMs, OnHoverLockTick, OnDismissGraceTick);
 
         window.NestedTermHovered += OnNestedTermHovered;
         window.NestedTermClicked += OnNestedTermClicked;
         window.LockToggleRequested += OnLockToggleRequested;
         window.MarkKnownRequested += OnMarkKnownRequested;
         window.TranslateToggleRequested += OnTranslateToggleRequested;
+        window.AskDeeperRequested += OnCardAskDeeperRequested;
         window.PointerEnteredCard += OnPointerEnteredCard;
         window.PointerLeftCard += OnPointerLeftCard;
         return slot;
@@ -270,6 +270,21 @@ public sealed class PopupStackManager : IDisposable
         _ = TranslateSlotAsync(slot, def, settings, targetCode, needsExample);
     }
 
+    private void OnCardAskDeeperRequested(PopupCardWindow sender)
+    {
+        if (_disposed || sender.CurrentDefinition is not UnfoldDefinition def) return;
+        int index = FindSlotIndex(sender);
+        if (index < 0) return;
+
+        PopupSlot slot = _slots[index];
+        var chatContext = new DeepChatContext(
+            def.Term, def.Topic, def.Summary, slot.Context.SurroundingParagraph,
+            slot.Context.SourceAppTitle, sender.FollowUpPrompt, _settingsStore.Current.OutputLanguage);
+
+        CloseSlotsFromIndex(0);
+        AskDeeperRequested?.Invoke(chatContext);
+    }
+
     private async Task TranslateSlotAsync(
         PopupSlot slot, UnfoldDefinition def, AppSettings settings, string targetCode, bool translateExample)
     {
@@ -283,10 +298,8 @@ public sealed class PopupStackManager : IDisposable
 
             string? example = null;
             if (translateExample && !string.IsNullOrWhiteSpace(def.QuickExample))
-            {
                 example = await _translationService.TranslateAsync(
                     def.QuickExample, settings.OutputLanguage, settings.TranslateLanguage, def.Term, ct);
-            }
 
             if (_disposed || ct.IsCancellationRequested || !_slots.Contains(slot)) return;
 
@@ -304,9 +317,7 @@ public sealed class PopupStackManager : IDisposable
 
     private void OnSettingsChanged(AppSettings settings)
     {
-        if (_disposed) return;
-        Dispatcher? dispatcher = Application.Current?.Dispatcher;
-        if (dispatcher is null) return;
+        if (_disposed || Application.Current?.Dispatcher is not Dispatcher dispatcher) return;
 
         dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
         {
@@ -321,9 +332,8 @@ public sealed class PopupStackManager : IDisposable
             _lastOutputLanguage = settings.OutputLanguage;
             _lastShowTranslateToggle = settings.ShowTranslateToggle;
 
-            for (int i = 0; i < _slots.Count; i++)
+            foreach (PopupSlot slot in _slots)
             {
-                PopupSlot slot = _slots[i];
                 if (translationChanged)
                 {
                     slot.ResetTranslation();
@@ -441,6 +451,7 @@ public sealed class PopupStackManager : IDisposable
         slot.Window.LockToggleRequested -= OnLockToggleRequested;
         slot.Window.MarkKnownRequested -= OnMarkKnownRequested;
         slot.Window.TranslateToggleRequested -= OnTranslateToggleRequested;
+        slot.Window.AskDeeperRequested -= OnCardAskDeeperRequested;
         slot.Window.PointerEnteredCard -= OnPointerEnteredCard;
         slot.Window.PointerLeftCard -= OnPointerLeftCard;
         slot.Dispose();

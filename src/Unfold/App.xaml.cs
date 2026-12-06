@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -11,6 +12,7 @@ using Unfold.Providers;
 using Unfold.Services;
 using Unfold.Storage;
 using Unfold.UI;
+using Unfold.UI.Views;
 
 namespace Unfold;
 
@@ -20,6 +22,7 @@ public partial class App : Application
     private static readonly string ErrorLogPath = Path.Combine(JsonFileStore.AppDataDirectory, "error.log");
 
     private readonly object _logLock = new object();
+    private readonly HashSet<DeepChatWindow> _openChatWindows = new();
 
     private Mutex? _singleInstanceMutex;
     private bool _ownsMutex;
@@ -29,8 +32,11 @@ public partial class App : Application
     private DebugLogStore? _debugLogStore;
     private KnownWordsStore? _knownWordsStore;
     private DefinitionCacheStore? _cacheStore;
+    private LocalAiRuntimeManager? _localAiRuntimeManager;
+    private LocalAiServerClient? _localAiServerClient;
     private ProviderRouter? _providerRouter;
     private UnfoldLookupService? _lookupService;
+    private DeepChatService? _deepChatService;
     private TranslationService? _translationService;
     private ScreenCaptureService? _captureService;
     private PopupStackManager? _popupStackManager;
@@ -69,8 +75,11 @@ public partial class App : Application
 
         _knownWordsStore = new KnownWordsStore();
         _cacheStore = new DefinitionCacheStore();
-        _providerRouter = ProviderRouter.CreateDefault();
+        _localAiRuntimeManager = new LocalAiRuntimeManager();
+        _localAiServerClient = new LocalAiServerClient(_localAiRuntimeManager);
+        _providerRouter = ProviderRouter.CreateDefault(_settingsStore, _localAiRuntimeManager, _localAiServerClient);
         _lookupService = new UnfoldLookupService(_settingsStore, _knownWordsStore, _cacheStore, _providerRouter, _debugLogStore);
+        _deepChatService = new DeepChatService(_settingsStore, _providerRouter, _debugLogStore);
         _translationService = new TranslationService(_debugLogStore);
         _captureService = ScreenCaptureService.CreateDefault(_settingsStore);
         _popupStackManager = new PopupStackManager(_settingsStore, _knownWordsStore, _lookupService, _translationService);
@@ -83,9 +92,10 @@ public partial class App : Application
         _lastSettings = _settingsStore.Current;
         _settingsStore.SettingsChanged += OnSettingsChanged;
 
+        _popupStackManager.AskDeeperRequested += OnAskDeeperRequested;
+
         _inputMonitor.HoverTriggered += OnHoverTriggered;
         _inputMonitor.SelectionLookupRequested += OnSelectionLookupRequested;
-        _inputMonitor.LearningModeToggleRequested += OnLearningModeToggleRequested;
         _inputMonitor.EscapePressed += OnEscapePressed;
         _inputMonitor.OutsideClickDetected += OnOutsideClickDetected;
 
@@ -95,11 +105,7 @@ public partial class App : Application
         _trayIconService.ExitRequested += OnExitRequested;
 
         _inputMonitor.Start();
-
-        if (_settingsStore.Current.LearningModeEnabled)
-        {
-            TriggerBackgroundWarmUp();
-        }
+        TriggerBackgroundWarmUp();
 
         if (!_settingsStore.Current.HasCompletedFirstRun ||
             !_providerRouter.GetAvailabilities().Any(static p => p.IsAvailable))
@@ -119,11 +125,15 @@ public partial class App : Application
             _settingsStore.SettingsChanged -= OnSettingsChanged;
         }
 
+        if (_popupStackManager is not null)
+        {
+            _popupStackManager.AskDeeperRequested -= OnAskDeeperRequested;
+        }
+
         if (_inputMonitor is not null)
         {
             _inputMonitor.HoverTriggered -= OnHoverTriggered;
             _inputMonitor.SelectionLookupRequested -= OnSelectionLookupRequested;
-            _inputMonitor.LearningModeToggleRequested -= OnLearningModeToggleRequested;
             _inputMonitor.EscapePressed -= OnEscapePressed;
             _inputMonitor.OutsideClickDetected -= OnOutsideClickDetected;
         }
@@ -141,6 +151,17 @@ public partial class App : Application
         CancellationTokenSource? activeCaptureCts = Interlocked.Exchange(ref _captureCts, null);
         CancelSafely(activeCaptureCts);
         activeCaptureCts?.Dispose();
+
+        if (_openChatWindows.Count > 0)
+        {
+            DeepChatWindow[] chatWindows = _openChatWindows.ToArray();
+            _openChatWindows.Clear();
+            foreach (DeepChatWindow win in chatWindows)
+            {
+                win.Closed -= OnChatWindowClosed;
+                win.Close();
+            }
+        }
 
         if (_settingsWindow is not null)
         {
@@ -168,6 +189,8 @@ public partial class App : Application
         _translationService?.Dispose();
         _lookupService?.Dispose();
         _providerRouter?.Dispose();
+        _localAiServerClient?.Dispose();
+        _localAiRuntimeManager?.Dispose();
         _shutdownCts?.Dispose();
         _settingsStore?.Dispose();
 
@@ -247,7 +270,7 @@ public partial class App : Application
 
             await Dispatcher.InvokeAsync(() =>
             {
-                if (!ct.IsCancellationRequested && !_exiting && _settingsStore?.Current.LearningModeEnabled == true)
+                if (!ct.IsCancellationRequested && !_exiting)
                 {
                     _popupStackManager?.ShowRootLookup(context);
                 }
@@ -270,24 +293,41 @@ public partial class App : Application
         }
     }
 
-    private void OnLearningModeToggleRequested()
+    private void OnAskDeeperRequested(DeepChatContext context)
     {
-        if (_exiting || _settingsStore is null)
+        if (_exiting || context is null)
         {
             return;
         }
 
-        bool turnedOff = false;
-        _settingsStore.Update(s =>
+        if (!Dispatcher.CheckAccess())
         {
-            bool nextEnabled = !s.LearningModeEnabled;
-            turnedOff = !nextEnabled;
-            return s with { LearningModeEnabled = nextEnabled };
-        });
+            if (!Dispatcher.HasShutdownStarted)
+            {
+                _ = Dispatcher.BeginInvoke(new Action(() => OnAskDeeperRequested(context)));
+            }
 
-        if (turnedOff)
+            return;
+        }
+
+        if (_exiting || _deepChatService is null || _settingsStore is null)
         {
-            _popupStackManager?.DismissTopOrAll(true);
+            return;
+        }
+
+        var win = new DeepChatWindow(context, _deepChatService, _settingsStore);
+        _openChatWindows.Add(win);
+        win.Closed += OnChatWindowClosed;
+        win.Show();
+        win.Activate();
+    }
+
+    private void OnChatWindowClosed(object? sender, EventArgs e)
+    {
+        if (sender is DeepChatWindow win)
+        {
+            win.Closed -= OnChatWindowClosed;
+            _openChatWindows.Remove(win);
         }
     }
 
@@ -353,7 +393,9 @@ public partial class App : Application
             return;
         }
 
-        if (_settingsStore is null || _knownWordsStore is null || _cacheStore is null || _lookupService is null || _debugLogStore is null)
+        if (_settingsStore is null || _knownWordsStore is null || _cacheStore is null ||
+            _lookupService is null || _debugLogStore is null ||
+            _localAiRuntimeManager is null || _localAiServerClient is null)
         {
             return;
         }
@@ -366,6 +408,8 @@ public partial class App : Application
                 _cacheStore,
                 _lookupService,
                 _debugLogStore,
+                _localAiRuntimeManager,
+                _localAiServerClient,
                 tabIndex);
             _settingsWindow.Closed += OnSettingsWindowClosed;
             _settingsWindow.Show();
@@ -410,26 +454,25 @@ public partial class App : Application
             return;
         }
 
-        if (previous.LearningModeEnabled && !updated.LearningModeEnabled)
-        {
-            CancellationTokenSource? activeCaptureCts = Interlocked.Exchange(ref _captureCts, null);
-            CancelSafely(activeCaptureCts);
-            InvokeOnUiThread(() => _popupStackManager?.DismissTopOrAll(true));
-        }
-
         if (updated.Appearance != previous.Appearance)
         {
             AppearanceSettings appearance = updated.Appearance;
             InvokeOnUiThread(() => ThemeApplicator.Apply(appearance));
         }
 
-        bool becameEnabled = !previous.LearningModeEnabled && updated.LearningModeEnabled;
-        bool warmUpSettingChanged = updated.LearningModeEnabled &&
-            (updated.Provider != previous.Provider ||
-             !string.Equals(updated.EffortLevel, previous.EffortLevel, StringComparison.Ordinal) ||
-             updated.SpeedTier != previous.SpeedTier ||
-             !string.Equals(updated.ClaudeModel, previous.ClaudeModel, StringComparison.Ordinal));
-        if (becameEnabled || warmUpSettingChanged)
+        if (updated.LocalAiPreset != previous.LocalAiPreset ||
+            !string.Equals(updated.LocalAiCustomModelPath, previous.LocalAiCustomModelPath, StringComparison.Ordinal) ||
+            updated.LocalAiPreferGpu != previous.LocalAiPreferGpu)
+        {
+            _localAiServerClient?.UnloadNow();
+        }
+
+        bool warmUpSettingChanged =
+            updated.Provider != previous.Provider ||
+            !string.Equals(updated.EffortLevel, previous.EffortLevel, StringComparison.Ordinal) ||
+            updated.SpeedTier != previous.SpeedTier ||
+            !string.Equals(updated.ClaudeModel, previous.ClaudeModel, StringComparison.Ordinal);
+        if (warmUpSettingChanged)
         {
             TriggerBackgroundWarmUp();
         }

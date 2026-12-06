@@ -40,7 +40,7 @@
                    VerticalAlignment="Top"
                    Fill="{DynamicResource DangerBrush}" />
           <TextBlock Grid.Column="1"
-                     Text="Sign into Claude or Codex on this PC to turn on AI explanations, then come back and hover any word."
+                     Text="Sign into Claude or Codex, or download the built-in Local AI in General settings to turn on explanations."
                      FontSize="12"
                      Foreground="{DynamicResource TextPrimaryBrush}"
                      TextWrapping="Wrap" />
@@ -356,7 +356,7 @@
                    FontSize="11"
                    Foreground="{DynamicResource TextMutedBrush}"
                    TextWrapping="Wrap"
-                   Text="Unfold stays in your system tray. Click the tray icon anytime to pause or open Settings." />
+                   Text="Unfold stays in your system tray. Click the tray icon anytime to open Settings." />
         <Button x:Name="DismissButton"
                 Grid.Column="1"
                 VerticalAlignment="Center"

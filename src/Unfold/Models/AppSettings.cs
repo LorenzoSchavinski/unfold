@@ -130,6 +130,10 @@ public sealed record AppSettings
     public string LearningToggleShortcutDisplay { get; init; } = DefaultLearningToggleShortcutDisplay;
     public bool StartWithWindows { get; init; } = false;
     public bool HasCompletedFirstRun { get; init; } = false;
+    public LocalAiPresetKind LocalAiPreset { get; init; } = LocalAiPresetKind.Balanced;
+    public string LocalAiCustomModelPath { get; init; } = string.Empty;
+    public int LocalAiIdleUnloadMinutes { get; init; } = 30;
+    public bool LocalAiPreferGpu { get; init; } = true;
     public AppearanceSettings Appearance { get; init; } = new();
 
     public AppSettings Sanitize() => this with
@@ -153,6 +157,9 @@ public sealed record AppSettings
         LearningToggleShortcutDisplay = string.IsNullOrWhiteSpace(LearningToggleShortcutDisplay)
             ? DefaultLearningToggleShortcutDisplay
             : LearningToggleShortcutDisplay.Trim(),
+        LocalAiPreset = Enum.IsDefined(LocalAiPreset) ? LocalAiPreset : LocalAiPresetKind.Balanced,
+        LocalAiCustomModelPath = (LocalAiCustomModelPath ?? string.Empty).Trim(),
+        LocalAiIdleUnloadMinutes = LocalAiIdleUnloadMinutes <= 0 ? 30 : Math.Clamp(LocalAiIdleUnloadMinutes, 1, 240),
         Appearance = (Appearance ?? new AppearanceSettings()).Sanitize(),
     };
 

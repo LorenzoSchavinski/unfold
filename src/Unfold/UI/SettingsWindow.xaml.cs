@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Unfold.Models;
+using Unfold.Providers;
 using Unfold.Services;
 using Unfold.Storage;
 using Unfold.UI.Views;
@@ -29,6 +30,8 @@ public partial class SettingsWindow : Window
         DefinitionCacheStore cacheStore,
         UnfoldLookupService lookupService,
         DebugLogStore debugLogStore,
+        LocalAiRuntimeManager localAiRuntimeManager,
+        LocalAiServerClient localAiServerClient,
         int initialTabIndex = 0)
     {
         if (settingsStore is null)
@@ -56,6 +59,16 @@ public partial class SettingsWindow : Window
             throw new ArgumentNullException(nameof(debugLogStore));
         }
 
+        if (localAiRuntimeManager is null)
+        {
+            throw new ArgumentNullException(nameof(localAiRuntimeManager));
+        }
+
+        if (localAiServerClient is null)
+        {
+            throw new ArgumentNullException(nameof(localAiServerClient));
+        }
+
         InitializeComponent();
 
         _settingsStore = settingsStore;
@@ -63,7 +76,7 @@ public partial class SettingsWindow : Window
         _firstRunBanner.DismissRequested += OnGuideDismissRequested;
         WelcomeHost.Content = _firstRunBanner;
 
-        _generalView = new GeneralSettingsView(settingsStore, lookupService);
+        _generalView = new GeneralSettingsView(settingsStore, lookupService, localAiRuntimeManager, localAiServerClient);
         _appearanceView = new AppearanceSettingsView(settingsStore);
         _knownWordsView = new KnownWordsView(knownWordsStore, cacheStore, settingsStore);
         _debugView = new DebugLogView(settingsStore, debugLogStore);
