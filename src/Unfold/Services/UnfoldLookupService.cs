@@ -66,11 +66,8 @@ public sealed class UnfoldLookupService : IDisposable
 
             if (cached is not null)
             {
-                if (_debugLogStore.IsEnabled)
-                {
-                    long cacheMs = (long)Stopwatch.GetElapsedTime(cacheStart).TotalMilliseconds;
-                    LookupDebugRecorder.RecordCacheHit(_debugLogStore, context, settings, cached, cacheMs);
-                }
+                long cacheMs = (long)Stopwatch.GetElapsedTime(cacheStart).TotalMilliseconds;
+                LookupDebugRecorder.RecordCacheHit(_debugLogStore, context, settings, cached, cacheMs);
 
                 return cached;
             }
@@ -264,29 +261,25 @@ public sealed class UnfoldLookupService : IDisposable
                 }
             }
 
-            if (_debugLogStore.IsEnabled)
-            {
-                long totalMs = context.CaptureMs + (long)Stopwatch.GetElapsedTime(lookupStart).TotalMilliseconds;
-                LookupDebugRecorder.RecordAiSuccess(_debugLogStore, context, execution, queueWaitMs, totalMs);
-            }
+            long totalMs = context.CaptureMs + (long)Stopwatch.GetElapsedTime(lookupStart).TotalMilliseconds;
+            LookupDebugRecorder.RecordAiSuccess(_debugLogStore, context, execution, queueWaitMs, totalMs);
 
             return definition;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            if (_debugLogStore.IsEnabled)
-            {
-                long elapsedMs = (long)Stopwatch.GetElapsedTime(lookupStart).TotalMilliseconds;
-                long effectiveQueueWaitMs = providerStart == 0 ? elapsedMs : queueWaitMs;
-                long providerMs = providerStart == 0
-                    ? 0
-                    : (long)Stopwatch.GetElapsedTime(providerStart).TotalMilliseconds;
-                (string providerName, string modelName) = targetProvider
-                    ?? LookupDebugRecorder.ResolveProviderAndModel(_providerRouter, settings);
-                LookupDebugRecorder.RecordAiFailure(
-                    _debugLogStore, context, settings, providerName, modelName,
-                    ex.Message, effectiveQueueWaitMs, providerMs, context.CaptureMs + elapsedMs);
-            }
+            long elapsedMs = (long)Stopwatch.GetElapsedTime(lookupStart).TotalMilliseconds;
+            long effectiveQueueWaitMs = providerStart == 0 ? elapsedMs : queueWaitMs;
+            long providerMs = providerStart == 0
+                ? 0
+                : (long)Stopwatch.GetElapsedTime(providerStart).TotalMilliseconds;
+            (string providerName, string modelName) = targetProvider
+                ?? (_debugLogStore.IsEnabled
+                    ? LookupDebugRecorder.ResolveProviderAndModel(_providerRouter, settings)
+                    : (string.Empty, string.Empty));
+            LookupDebugRecorder.RecordAiFailure(
+                _debugLogStore, context, settings, providerName, modelName,
+                ex.Message, effectiveQueueWaitMs, providerMs, context.CaptureMs + elapsedMs);
 
             throw;
         }

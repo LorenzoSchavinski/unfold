@@ -145,11 +145,13 @@ internal static class ClaudeCliProtocol
         StringBuilder? streamBuffer,
         out bool deltaAppended,
         out string? resultText,
-        out bool isError)
+        out bool isError,
+        out TokenUsage? usage)
     {
         deltaAppended = false;
         resultText = null;
         isError = false;
+        usage = null;
 
         try
         {
@@ -168,6 +170,7 @@ internal static class ClaudeCliProtocol
                     TryGetString(root, "error", out resultText);
                 }
 
+                usage = ParseUsage(root);
                 return true;
             }
 
@@ -189,6 +192,118 @@ internal static class ClaudeCliProtocol
         {
             return false;
         }
+    }
+
+    private static TokenUsage? ParseUsage(JsonElement root)
+    {
+        if (root.TryGetProperty("model_usage_since_last_result", out JsonElement modelUsage) &&
+            modelUsage.ValueKind == JsonValueKind.Object)
+        {
+            long uncachedInput = 0;
+            long cacheRead = 0;
+            long cacheWrite = 0;
+            long output = 0;
+            double costSum = 0;
+            bool hasEntries = false;
+            bool hasCost = false;
+
+            foreach (JsonProperty entry in modelUsage.EnumerateObject())
+            {
+                if (entry.Value.ValueKind != JsonValueKind.Object) continue;
+
+                hasEntries = true;
+                uncachedInput += ReadNonNegativeInt(entry.Value, "inputTokens");
+                cacheRead += ReadNonNegativeInt(entry.Value, "cacheReadInputTokens");
+                cacheWrite += ReadNonNegativeInt(entry.Value, "cacheCreationInputTokens");
+                output += ReadNonNegativeInt(entry.Value, "outputTokens");
+
+                if (TryReadNonNegativeDouble(entry.Value, "costUSD", out double entryCost))
+                {
+                    costSum += entryCost;
+                    hasCost = true;
+                }
+            }
+
+            if (hasEntries)
+            {
+                double? costUsd = hasCost && double.IsFinite(costSum) && costSum >= 0 ? costSum : null;
+                return new TokenUsage(
+                    InputTokens: ClampToInt(uncachedInput + cacheRead + cacheWrite),
+                    CacheReadTokens: ClampToInt(cacheRead),
+                    CacheWriteTokens: ClampToInt(cacheWrite),
+                    OutputTokens: ClampToInt(output),
+                    CostUsd: costUsd,
+                    IsExact: true);
+            }
+        }
+
+        if (root.TryGetProperty("usage", out JsonElement usageObj) &&
+            usageObj.ValueKind == JsonValueKind.Object)
+        {
+            long uncachedInput = ReadNonNegativeInt(usageObj, "input_tokens");
+            long cacheRead = ReadNonNegativeInt(usageObj, "cache_read_input_tokens");
+            long cacheWrite = ReadNonNegativeInt(usageObj, "cache_creation_input_tokens");
+            long output = ReadNonNegativeInt(usageObj, "output_tokens");
+            double? costUsd = TryReadNonNegativeDouble(root, "total_cost_usd", out double totalCost) ? totalCost : null;
+
+            return new TokenUsage(
+                InputTokens: ClampToInt(uncachedInput + cacheRead + cacheWrite),
+                CacheReadTokens: ClampToInt(cacheRead),
+                CacheWriteTokens: ClampToInt(cacheWrite),
+                OutputTokens: ClampToInt(output),
+                CostUsd: costUsd,
+                IsExact: true);
+        }
+
+        return null;
+    }
+
+    private static int ReadNonNegativeInt(JsonElement obj, string name)
+    {
+        if (!obj.TryGetProperty(name, out JsonElement el) || el.ValueKind != JsonValueKind.Number)
+        {
+            return 0;
+        }
+
+        if (el.TryGetInt32(out int i32))
+        {
+            return Math.Max(0, i32);
+        }
+
+        if (el.TryGetInt64(out long i64))
+        {
+            return ClampToInt(i64);
+        }
+
+        if (el.TryGetDouble(out double d) && double.IsFinite(d))
+        {
+            if (d <= 0) return 0;
+            return d >= int.MaxValue ? int.MaxValue : (int)d;
+        }
+
+        return 0;
+    }
+
+    private static int ClampToInt(long value)
+    {
+        if (value <= 0) return 0;
+        return value >= int.MaxValue ? int.MaxValue : (int)value;
+    }
+
+    private static bool TryReadNonNegativeDouble(JsonElement obj, string name, out double value)
+    {
+        if (obj.TryGetProperty(name, out JsonElement el) &&
+            el.ValueKind == JsonValueKind.Number &&
+            el.TryGetDouble(out double parsed) &&
+            double.IsFinite(parsed) &&
+            parsed >= 0)
+        {
+            value = parsed;
+            return true;
+        }
+
+        value = 0;
+        return false;
     }
 
     private static bool TryGetString(JsonElement obj, string name, out string? value)

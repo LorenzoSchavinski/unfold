@@ -98,7 +98,11 @@ public partial class DebugLogView : UserControl, IDisposable
             }
 
             if (appearanceChanged) RefreshLogList();
-            else RefreshEmptyState();
+            else
+            {
+                RefreshSessionSummary(_debugLogStore.GetSessionTotals());
+                RefreshEmptyState();
+            }
         });
     }
 
@@ -135,9 +139,13 @@ public partial class DebugLogView : UserControl, IDisposable
     {
         Guid? selectedId = (RequestsListBox.SelectedItem as LogEntryRow)?.Record.Id;
         IReadOnlyList<DebugRequestRecord> entries = _debugLogStore.GetAll();
+        SessionUsageTotals totals = _debugLogStore.GetSessionTotals();
 
+        RefreshSessionSummary(totals);
+
+        bool hasSessionActivity = totals.AiRequests > 0 || totals.CacheHits > 0 || totals.Errors > 0 || totals.Translations > 0;
         RequestCountText.Text = entries.Count == 1 ? "1 request" : $"{entries.Count} requests";
-        ClearLogsButton.IsEnabled = entries.Count > 0;
+        ClearLogsButton.IsEnabled = entries.Count > 0 || hasSessionActivity;
 
         bool isLight = IsLightSurface();
         var rows = new List<LogEntryRow>(entries.Count);
@@ -168,6 +176,18 @@ public partial class DebugLogView : UserControl, IDisposable
         UpdateInspector();
     }
 
+    private void RefreshSessionSummary(SessionUsageTotals totals)
+    {
+        SessionLookupsValue.Text = DebugUsageFormatter.FormatLookupsMain(totals);
+        SessionLookupsSub.Text = DebugUsageFormatter.FormatLookupsSub(totals);
+        SessionInputValue.Text = DebugUsageFormatter.FormatInputMain(totals);
+        SessionInputSub.Text = DebugUsageFormatter.FormatInputSub(totals);
+        SessionOutputValue.Text = DebugUsageFormatter.FormatOutputMain(totals);
+        SessionOutputSub.Text = DebugUsageFormatter.FormatOutputSub(totals);
+        SessionCostValue.Text = DebugUsageFormatter.FormatCostMain(totals);
+        SessionCostSub.Text = DebugUsageFormatter.FormatCostSub(totals);
+    }
+
     private void RefreshEmptyState()
     {
         if (EmptyStateCard.Visibility != Visibility.Visible) return;
@@ -196,7 +216,7 @@ public partial class DebugLogView : UserControl, IDisposable
         string modelSummary = FormatModelSummary(entry);
         string timingSummary =
             $"Cap {entry.CaptureMs}ms \u00B7 Wait {entry.QueueWaitMs}ms \u00B7 AI {entry.ProviderMs}ms \u00B7 Total {entry.TotalMs}ms";
-        string tokenSummary = $"~{entry.EstimatedInputTokens} in / ~{entry.EstimatedOutputTokens} out";
+        string tokenSummary = DebugUsageFormatter.FormatRowTokenSummary(entry);
 
         return new LogEntryRow(entry, localTime, badge, bg, border, fg, term, modelSummary, timingSummary, tokenSummary);
     }
@@ -206,7 +226,7 @@ public partial class DebugLogView : UserControl, IDisposable
         if (!entry.Succeeded) return "Error";
         if (entry.FromCache) return "Cache";
         if (!string.IsNullOrWhiteSpace(entry.Kind) &&
-            entry.Kind.Contains("Translate", StringComparison.OrdinalIgnoreCase)) return "Translate";
+            entry.Kind.Contains("Translat", StringComparison.OrdinalIgnoreCase)) return "Translate";
         return "AI";
     }
 
@@ -282,7 +302,7 @@ public partial class DebugLogView : UserControl, IDisposable
         DebugRequestRecord record = row.Record;
         string capture = string.IsNullOrWhiteSpace(record.CaptureSource) ? "Unknown" : record.CaptureSource.Trim();
         string app = string.IsNullOrWhiteSpace(record.SourceApp) ? "Unknown app" : record.SourceApp.Trim();
-        InspectorMetaText.Text = $"{app} \u00B7 {capture} \u00B7 {row.TokenSummary}";
+        InspectorMetaText.Text = $"{app} \u00B7 {capture} \u00B7 {DebugUsageFormatter.FormatInspectorTokenSummary(record)}";
 
         if (!record.Succeeded && !string.IsNullOrWhiteSpace(record.ErrorMessage))
         {
@@ -335,6 +355,7 @@ public partial class DebugLogView : UserControl, IDisposable
         try { _settingsStore.Update(current => (current with { DebugModeEnabled = enabled }).Sanitize()); }
         finally { _isUpdatingSettings = false; }
 
+        RefreshSessionSummary(_debugLogStore.GetSessionTotals());
         RefreshEmptyState();
     }
 
@@ -367,7 +388,7 @@ public partial class DebugLogView : UserControl, IDisposable
         sb.AppendLine($"App: {record.SourceApp} | Capture: {record.CaptureSource}");
         sb.AppendLine($"Model: {row.ModelSummary}");
         sb.AppendLine($"Timings: {row.TimingSummary}");
-        sb.AppendLine($"Tokens: {row.TokenSummary}");
+        sb.AppendLine($"Tokens: {DebugUsageFormatter.FormatInspectorTokenSummary(record)}");
         if (!record.Succeeded && !string.IsNullOrWhiteSpace(record.ErrorMessage))
             sb.AppendLine($"Error: {record.ErrorMessage}");
 

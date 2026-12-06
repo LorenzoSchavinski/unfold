@@ -72,7 +72,6 @@ public sealed class TranslationService : IDisposable
                 elapsedMs: 0,
                 requestUrl: string.Empty,
                 inputText: text,
-                outputText: cached,
                 rawResponse: cached);
             return cached;
         }
@@ -105,7 +104,6 @@ public sealed class TranslationService : IDisposable
                 elapsedMs: elapsedMs,
                 requestUrl: requestUrl,
                 inputText: text,
-                outputText: translated,
                 rawResponse: rawBody);
 
             return translated;
@@ -123,7 +121,6 @@ public sealed class TranslationService : IDisposable
                 elapsedMs: elapsedMs,
                 requestUrl: requestUrl,
                 inputText: text,
-                outputText: string.Empty,
                 rawResponse: rawBody);
             throw;
         }
@@ -260,11 +257,11 @@ public sealed class TranslationService : IDisposable
         long elapsedMs,
         string requestUrl,
         string inputText,
-        string outputText,
         string rawResponse)
     {
         if (!_debugLogStore.IsEnabled)
         {
+            _debugLogStore.RecordUsageOnly("Translation", TokenUsage.ZeroExact, fromCache: fromCache, succeeded: succeeded);
             return;
         }
 
@@ -286,8 +283,12 @@ public sealed class TranslationService : IDisposable
             QueueWaitMs: 0,
             ProviderMs: elapsedMs,
             TotalMs: elapsedMs,
-            EstimatedInputTokens: DebugLogStore.EstimateTokens(inputText),
-            EstimatedOutputTokens: DebugLogStore.EstimateTokens(outputText),
+            InputTokens: 0,
+            CacheReadTokens: 0,
+            CacheWriteTokens: 0,
+            OutputTokens: 0,
+            CostUsd: null,
+            HasExactUsage: true,
             SystemPrompt: requestUrl,
             UserPrompt: inputText,
             RawResponse: rawResponse);

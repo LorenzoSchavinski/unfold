@@ -218,12 +218,21 @@ internal static class LookupDebugRecorder
         CaptureContext context,
         AppSettings settings,
         UnfoldDefinition cached,
-        long cacheMs) =>
+        long cacheMs)
+    {
+        if (!debugLogStore.IsEnabled)
+        {
+            debugLogStore.RecordUsageOnly("AI", TokenUsage.ZeroExact, fromCache: true, succeeded: true);
+            return;
+        }
+
         debugLogStore.Record(new DebugRequestRecord(
             Guid.NewGuid(), DateTimeOffset.UtcNow, "Cache Hit", context.Term, context.SourceAppTitle,
             context.CaptureSource, cached.ProviderUsed, string.Empty, settings.EffortLevel.ToString(),
             settings.SpeedTier.ToString(), true, true, null, context.CaptureMs, 0, 0,
-            context.CaptureMs + cacheMs, 0, 0, string.Empty, string.Empty, string.Empty));
+            context.CaptureMs + cacheMs, 0, 0, 0, 0, null, true,
+            string.Empty, string.Empty, string.Empty));
+    }
 
     public static void RecordAiSuccess(
         DebugLogStore debugLogStore,
@@ -232,15 +241,27 @@ internal static class LookupDebugRecorder
         long queueWaitMs,
         long totalMs)
     {
-        int inputTokens = DebugLogStore.EstimateTokens(execution.SystemPrompt)
-            + DebugLogStore.EstimateTokens(execution.UserPrompt);
-        int outputTokens = DebugLogStore.EstimateTokens(execution.RawResponse);
+        TokenUsage usage = execution.Usage ?? new TokenUsage(
+            DebugLogStore.EstimateTokens(execution.SystemPrompt) + DebugLogStore.EstimateTokens(execution.UserPrompt),
+            0,
+            0,
+            DebugLogStore.EstimateTokens(execution.RawResponse),
+            null,
+            false);
+
+        if (!debugLogStore.IsEnabled)
+        {
+            debugLogStore.RecordUsageOnly("AI", usage, fromCache: false, succeeded: true);
+            return;
+        }
 
         debugLogStore.Record(new DebugRequestRecord(
             Guid.NewGuid(), DateTimeOffset.UtcNow, "AI Lookup", context.Term, context.SourceAppTitle,
             context.CaptureSource, execution.Definition.ProviderUsed, execution.ModelUsed,
             execution.EffortUsed, execution.SpeedTierUsed, false, true, null,
-            context.CaptureMs, queueWaitMs, execution.ProviderMs, totalMs, inputTokens, outputTokens,
+            context.CaptureMs, queueWaitMs, execution.ProviderMs, totalMs,
+            usage.InputTokens, usage.CacheReadTokens, usage.CacheWriteTokens, usage.OutputTokens,
+            usage.CostUsd, usage.IsExact,
             execution.SystemPrompt, execution.UserPrompt, execution.RawResponse));
     }
 
@@ -253,10 +274,19 @@ internal static class LookupDebugRecorder
         string errorMessage,
         long queueWaitMs,
         long providerMs,
-        long totalMs) =>
+        long totalMs)
+    {
+        if (!debugLogStore.IsEnabled)
+        {
+            debugLogStore.RecordUsageOnly("AI", TokenUsage.ZeroExact, fromCache: false, succeeded: false);
+            return;
+        }
+
         debugLogStore.Record(new DebugRequestRecord(
             Guid.NewGuid(), DateTimeOffset.UtcNow, "AI Lookup", context.Term, context.SourceAppTitle,
             context.CaptureSource, providerName, modelName, settings.EffortLevel.ToString(),
             settings.SpeedTier.ToString(), false, false, errorMessage, context.CaptureMs, queueWaitMs,
-            providerMs, totalMs, 0, 0, string.Empty, string.Empty, string.Empty));
+            providerMs, totalMs, 0, 0, 0, 0, null, true,
+            string.Empty, string.Empty, string.Empty));
+    }
 }

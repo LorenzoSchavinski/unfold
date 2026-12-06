@@ -21,8 +21,8 @@ public sealed record ProviderExecutionResult(
     string ModelUsed,
     string EffortUsed,
     string SpeedTierUsed,
-    long ProviderMs
-);
+    long ProviderMs,
+    TokenUsage? Usage = null);
 
 public interface IUnfoldProvider : IDisposable
 {

@@ -70,12 +70,13 @@
   <Grid Margin="20,4,20,18">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
 
     <!-- Top Bar -->
     <Border Grid.Row="0" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}"
-            BorderThickness="1" CornerRadius="11" Padding="14,10" Margin="0,0,0,12">
+            BorderThickness="1" CornerRadius="11" Padding="14,10" Margin="0,0,0,10">
       <Grid>
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="Auto" />
@@ -102,8 +103,67 @@
       </Grid>
     </Border>
 
+    <!-- Session Usage Summary -->
+    <Border Grid.Row="1" Background="{DynamicResource SurfaceElevatedBrush}"
+            BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1"
+            CornerRadius="11" Padding="14,9" Margin="0,0,0,10">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <StackPanel Grid.Column="0">
+          <TextBlock Text="LOOKUPS" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
+          <TextBlock x:Name="SessionLookupsValue" FontSize="15" FontWeight="SemiBold"
+                     FontFamily="Cascadia Mono, Consolas" Foreground="{DynamicResource TextPrimaryBrush}"
+                     TextTrimming="CharacterEllipsis" Margin="0,2,0,1" />
+          <TextBlock x:Name="SessionLookupsSub" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}"
+                     TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+
+        <Border Grid.Column="1" Width="1" Background="{DynamicResource BorderSubtleBrush}" Margin="12,2" />
+
+        <StackPanel Grid.Column="2">
+          <TextBlock Text="INPUT TOKENS" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
+          <TextBlock x:Name="SessionInputValue" FontSize="15" FontWeight="SemiBold"
+                     FontFamily="Cascadia Mono, Consolas" Foreground="{DynamicResource TextPrimaryBrush}"
+                     TextTrimming="CharacterEllipsis" Margin="0,2,0,1" />
+          <TextBlock x:Name="SessionInputSub" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}"
+                     TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+
+        <Border Grid.Column="3" Width="1" Background="{DynamicResource BorderSubtleBrush}" Margin="12,2" />
+
+        <StackPanel Grid.Column="4">
+          <TextBlock Text="OUTPUT TOKENS" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
+          <TextBlock x:Name="SessionOutputValue" FontSize="15" FontWeight="SemiBold"
+                     FontFamily="Cascadia Mono, Consolas" Foreground="{DynamicResource TextPrimaryBrush}"
+                     TextTrimming="CharacterEllipsis" Margin="0,2,0,1" />
+          <TextBlock x:Name="SessionOutputSub" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}"
+                     TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+
+        <Border Grid.Column="5" Width="1" Background="{DynamicResource BorderSubtleBrush}" Margin="12,2" />
+
+        <StackPanel Grid.Column="6">
+          <TextBlock Text="API EQUIV" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
+          <TextBlock x:Name="SessionCostValue" FontSize="15" FontWeight="SemiBold"
+                     FontFamily="Cascadia Mono, Consolas" Foreground="{DynamicResource AccentMintBrush}"
+                     TextTrimming="CharacterEllipsis" Margin="0,2,0,1" />
+          <TextBlock x:Name="SessionCostSub" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}"
+                     TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
     <!-- Empty / Off State -->
-    <Border x:Name="EmptyStateCard" Grid.Row="1" Background="{DynamicResource SurfaceBrush}"
+    <Border x:Name="EmptyStateCard" Grid.Row="2" Background="{DynamicResource SurfaceBrush}"
             BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12"
             Padding="24" Visibility="Collapsed">
       <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="360">
@@ -115,7 +175,7 @@
     </Border>
 
     <!-- List + Inspector -->
-    <Grid x:Name="ContentSplitGrid" Grid.Row="1">
+    <Grid x:Name="ContentSplitGrid" Grid.Row="2">
       <Grid.RowDefinitions>
         <RowDefinition Height="*" MinHeight="140" />
         <RowDefinition Height="10" />

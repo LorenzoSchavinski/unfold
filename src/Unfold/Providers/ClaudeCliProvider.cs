@@ -13,7 +13,9 @@ namespace Unfold.Providers;
 public sealed class ClaudeCliProvider : IUnfoldProvider
 {
     private const int MaxStderrLines = 40;
+    private const int MaxTurnsPerSession = 10;
     private static readonly TimeSpan ResponseTimeout = TimeSpan.FromSeconds(35);
+    private static readonly TimeSpan IdleSessionLifetime = TimeSpan.FromMinutes(10);
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _processLock = new();
@@ -24,6 +26,8 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
     private string? _activeModel;
     private string? _activeEffort;
     private SpeedTierKind _activeSpeedTier;
+    private int _turnsInSession;
+    private DateTimeOffset _lastActivityUtc;
     private string? _fastModeSettingsFilePath;
     private int _disposed;
 
@@ -69,15 +73,20 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
         ArgumentNullException.ThrowIfNull(settings);
         ThrowIfDisposed();
 
+        bool shouldPreWarmNext = false;
+        string model = string.Empty;
+        string effort = string.Empty;
+        SpeedTierKind speedTier = SpeedTierKind.Default;
+
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             ThrowIfDisposed();
 
             var sw = Stopwatch.StartNew();
-            string model = ClaudeCliProtocol.NormalizeModel(settings.ClaudeModel);
-            string effort = ClaudeCliProtocol.NormalizeEffort(settings.EffortLevel);
-            SpeedTierKind speedTier = settings.SpeedTier;
+            model = ClaudeCliProtocol.NormalizeModel(settings.ClaudeModel);
+            effort = ClaudeCliProtocol.NormalizeEffort(settings.EffortLevel);
+            speedTier = settings.SpeedTier;
 
             Process process = EnsureResidentProcess(model, effort, speedTier);
             string systemPrompt = UnfoldPromptBuilder.BuildSystemPrompt();
@@ -88,11 +97,12 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
             timeoutCts.CancelAfter(ResponseTimeout);
 
             string resultText;
+            TokenUsage? usage;
             try
             {
                 await process.StandardInput.WriteLineAsync(requestLine.AsMemory(), timeoutCts.Token).ConfigureAwait(false);
                 await process.StandardInput.FlushAsync(timeoutCts.Token).ConfigureAwait(false);
-                resultText = await ReadResultAsync(process, onPartialSummary, timeoutCts.Token).ConfigureAwait(false);
+                (resultText, usage) = await ReadResultAsync(process, onPartialSummary, timeoutCts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
@@ -106,6 +116,22 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
             }
 
             sw.Stop();
+
+            lock (_processLock)
+            {
+                if (ReferenceEquals(_process, process))
+                {
+                    _turnsInSession++;
+                    _lastActivityUtc = DateTimeOffset.UtcNow;
+                    shouldPreWarmNext = _turnsInSession >= MaxTurnsPerSession;
+                }
+            }
+
+            if (shouldPreWarmNext)
+            {
+                TearDownProcess();
+            }
+
             UnfoldDefinition definition = UnfoldResponseParser.Parse(resultText, context.Term, DisplayName);
             return new ProviderExecutionResult(
                 Definition: definition,
@@ -115,11 +141,16 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
                 ModelUsed: string.IsNullOrEmpty(model) ? "default" : model,
                 EffortUsed: effort,
                 SpeedTierUsed: speedTier.ToString(),
-                ProviderMs: sw.ElapsedMilliseconds);
+                ProviderMs: sw.ElapsedMilliseconds,
+                Usage: usage);
         }
         finally
         {
             ReleaseGateSafely();
+            if (shouldPreWarmNext && Volatile.Read(ref _disposed) == 0)
+            {
+                ScheduleBackgroundPreWarm(model, effort, speedTier);
+            }
         }
     }
 
@@ -145,11 +176,14 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
     {
         lock (_processLock)
         {
+            bool isIdleExpired = _turnsInSession > 0 && DateTimeOffset.UtcNow - _lastActivityUtc >= IdleSessionLifetime;
             if (_process is not null &&
                 !_process.HasExited &&
                 string.Equals(_activeModel, model, StringComparison.Ordinal) &&
                 string.Equals(_activeEffort, effort, StringComparison.Ordinal) &&
-                _activeSpeedTier == speedTier)
+                _activeSpeedTier == speedTier &&
+                _turnsInSession < MaxTurnsPerSession &&
+                !isIdleExpired)
             {
                 return _process;
             }
@@ -184,10 +218,42 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
             _activeModel = model;
             _activeEffort = effort;
             _activeSpeedTier = speedTier;
+            _turnsInSession = 0;
+            _lastActivityUtc = DateTimeOffset.UtcNow;
         }
 
         _ = DrainStderrAsync(process);
         return process;
+    }
+
+    private void ScheduleBackgroundPreWarm(string model, string effort, SpeedTierKind speedTier)
+    {
+        _ = Task.Run(async () =>
+        {
+            bool acquired = false;
+            try
+            {
+                await _gate.WaitAsync().ConfigureAwait(false);
+                acquired = true;
+
+                if (Volatile.Read(ref _disposed) != 0) return;
+
+                lock (_processLock)
+                {
+                    if (_process is not null) return;
+                }
+
+                EnsureResidentProcess(model, effort, speedTier);
+            }
+            catch (Exception)
+            {
+                // Best-effort pre-warm; the next request will spawn a worker if needed.
+            }
+            finally
+            {
+                if (acquired) ReleaseGateSafely();
+            }
+        });
     }
 
     private string EnsureFastModeSettingsFile()
@@ -221,7 +287,7 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    private async Task<string> ReadResultAsync(
+    private async Task<(string RawResponse, TokenUsage? Usage)> ReadResultAsync(
         Process process,
         Action<string>? onPartialSummary,
         CancellationToken cancellationToken)
@@ -243,7 +309,7 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
 
             if (string.IsNullOrWhiteSpace(line)) continue;
 
-            if (ClaudeCliProtocol.TryProcessStreamLine(line, streamBuffer, out bool deltaAppended, out string? resultText, out bool isError))
+            if (ClaudeCliProtocol.TryProcessStreamLine(line, streamBuffer, out bool deltaAppended, out string? resultText, out bool isError, out TokenUsage? usage))
             {
                 if (isError)
                 {
@@ -253,7 +319,7 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
                             : $"Claude CLI error: {resultText}");
                 }
 
-                return resultText ?? string.Empty;
+                return (resultText ?? string.Empty, usage);
             }
 
             if (deltaAppended && onPartialSummary is not null && streamBuffer is not null)
@@ -302,6 +368,8 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
             _activeModel = null;
             _activeEffort = null;
             _activeSpeedTier = SpeedTierKind.Default;
+            _turnsInSession = 0;
+            _lastActivityUtc = DateTimeOffset.MinValue;
         }
 
         if (process is not null) KillAndDisposeProcess(process);

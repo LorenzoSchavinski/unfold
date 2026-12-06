@@ -2,6 +2,35 @@ using System;
 
 namespace Unfold.Models;
 
+public sealed record TokenUsage(
+    int InputTokens,
+    int CacheReadTokens,
+    int CacheWriteTokens,
+    int OutputTokens,
+    double? CostUsd,
+    bool IsExact)
+{
+    public static TokenUsage ZeroExact { get; } = new(0, 0, 0, 0, null, true);
+
+    public int TotalTokens => InputTokens + OutputTokens;
+}
+
+public sealed record SessionUsageTotals(
+    int AiRequests,
+    int CacheHits,
+    int Errors,
+    int Translations,
+    long InputTokens,
+    long CacheReadTokens,
+    long CacheWriteTokens,
+    long OutputTokens,
+    double KnownCostUsd,
+    int CostReportedRequests,
+    bool HasEstimatedEntries)
+{
+    public long TotalTokens => InputTokens + OutputTokens;
+}
+
 public sealed record DebugRequestRecord(
     Guid Id,
     DateTimeOffset TimestampUtc,
@@ -20,9 +49,15 @@ public sealed record DebugRequestRecord(
     long QueueWaitMs,
     long ProviderMs,
     long TotalMs,
-    int EstimatedInputTokens,
-    int EstimatedOutputTokens,
+    int InputTokens,
+    int CacheReadTokens,
+    int CacheWriteTokens,
+    int OutputTokens,
+    double? CostUsd,
+    bool HasExactUsage,
     string SystemPrompt,
     string UserPrompt,
-    string RawResponse
-);
+    string RawResponse)
+{
+    public int TotalTokens => InputTokens + OutputTokens;
+}
