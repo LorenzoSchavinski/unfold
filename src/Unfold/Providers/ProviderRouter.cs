@@ -105,6 +105,15 @@ public sealed class ProviderRouter : IDisposable
         return provider!;
     }
 
+    public bool SupportsWebSearch(AppSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ThrowIfDisposed();
+
+        TryResolveActiveProvider(settings, collectErrorDetails: false, out IUnfoldProvider? provider, out _);
+        return provider is not null && provider.SupportsWebSearch;
+    }
+
     public Task WarmUpActiveAsync(AppSettings settings, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(settings);
@@ -118,14 +127,16 @@ public sealed class ProviderRouter : IDisposable
         CaptureContext context,
         AppSettings settings,
         Action<string>? onPartialSummary,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool useWebSearch = false,
+        Action<string>? onStatusChanged = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(settings);
         ThrowIfDisposed();
 
         IUnfoldProvider provider = ResolveActiveProvider(settings);
-        return provider.ExplainAsync(context, settings, onPartialSummary, cancellationToken);
+        return provider.ExplainAsync(context, settings, onPartialSummary, cancellationToken, useWebSearch, onStatusChanged);
     }
 
     public void Dispose()

@@ -50,6 +50,10 @@ internal sealed class PopupSlot : IDisposable
     public string? CachedTranslatedSummary { get; private set; }
     public string? CachedTranslatedExample { get; private set; }
     public bool CachedExampleIncluded { get; private set; }
+    public UnfoldDefinition? OriginalDefinition { get; private set; }
+    public UnfoldDefinition? WebDefinition { get; private set; }
+    public bool IsShowingWebDefinition { get; private set; }
+    public bool HasAlternateWebVersion => OriginalDefinition is not null && WebDefinition is not null;
 
     public void StartHoverLock()
     {
@@ -126,6 +130,40 @@ internal sealed class PopupSlot : IDisposable
 
         TranslationCts.Dispose();
         TranslationCts = null;
+    }
+
+    public void SetPreliminaryDefinition(UnfoldDefinition original)
+    {
+        ArgumentNullException.ThrowIfNull(original);
+        OriginalDefinition = original;
+        WebDefinition = null;
+        IsShowingWebDefinition = false;
+    }
+
+    public void SetWebUpgrade(UnfoldDefinition original, UnfoldDefinition web)
+    {
+        ArgumentNullException.ThrowIfNull(original);
+        ArgumentNullException.ThrowIfNull(web);
+        OriginalDefinition = original;
+        WebDefinition = web;
+        IsShowingWebDefinition = true;
+    }
+
+    public UnfoldDefinition? ToggleWebVersion()
+    {
+        if (!HasAlternateWebVersion) return null;
+        IsShowingWebDefinition = !IsShowingWebDefinition;
+        return IsShowingWebDefinition ? WebDefinition : OriginalDefinition;
+    }
+
+    public UnfoldDefinition? GetAlternateDefinition() =>
+        !HasAlternateWebVersion ? null : (IsShowingWebDefinition ? OriginalDefinition : WebDefinition);
+
+    public void ClearWebVersions()
+    {
+        OriginalDefinition = null;
+        WebDefinition = null;
+        IsShowingWebDefinition = false;
     }
 
     public void Dispose()

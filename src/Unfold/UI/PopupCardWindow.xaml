@@ -179,15 +179,29 @@
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
-                    <Button x:Name="GotItButton"
-                            Grid.Column="0"
-                            Style="{DynamicResource SubtleButtonStyle}"
-                            Content="Got it"
-                            FontSize="11.5"
-                            Padding="8,3"
-                            Cursor="Hand"
-                            Focusable="False"
-                            Click="GotItButton_Click" />
+                    <StackPanel Grid.Column="0"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center">
+                        <Button x:Name="GotItButton"
+                                Style="{DynamicResource SubtleButtonStyle}"
+                                Content="Got it"
+                                FontSize="11.5"
+                                Padding="8,3"
+                                Cursor="Hand"
+                                Focusable="False"
+                                Click="GotItButton_Click" />
+                        <Button x:Name="SearchWebButton"
+                                Style="{DynamicResource SubtleButtonStyle}"
+                                Content="Search web"
+                                FontSize="11.5"
+                                Padding="8,3"
+                                Margin="6,0,0,0"
+                                ToolTip="Re-check this term with a live web search"
+                                Cursor="Hand"
+                                Focusable="False"
+                                Visibility="Collapsed"
+                                Click="SearchWebButton_Click" />
+                    </StackPanel>
 
                     <TextBlock x:Name="ProviderBadgeText"
                                Grid.Column="1"

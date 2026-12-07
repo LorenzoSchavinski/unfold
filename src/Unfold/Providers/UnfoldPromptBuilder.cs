@@ -13,12 +13,26 @@ public static class UnfoldPromptBuilder
     {
         return """
             You are Unfold, a concise reading assistant.
-            Explain the term in context in 1-2 plain sentences (max 45 words) in the requested language.
-            Never invent facts. If you do not reliably recognize a niche name, product, or person from context, say briefly that it is unclear from context rather than guessing.
-            If the term was split by OCR or belongs to an obvious multi-word concept in context, recover the full phrase in "term".
-            Return ONLY raw JSON with keys in this order:
-            "summary", "term", "topic" (1-3 words), "relatedTerms" (0-4 verbatim terms from summary), "quickExample", "officialDocsLabel", "officialDocsUrl" (real https only), "followUpPrompt".
-            Leave unrequested optional fields null.
+            Explain the term in 1-2 plain sentences (max 45 words) in the requested language using your knowledge and the surrounding text/window title.
+            Never invent facts. Set "needsWebSearch" to true ONLY when neither your knowledge nor the surrounding text clearly explains what the term is (such as an unfamiliar game, streamer, product, or opaque reference). If the surrounding text already makes its role clear (like a song credit or labeled entry), explain from context and set "needsWebSearch" to false. Never tell the user to search online in "summary".
+            Fix obvious OCR splits or misreads matching nearby text or the window title in "term" (never swap a term from another section with an unrelated window title).
+            Return ONLY raw JSON in this exact key order:
+            "summary", "term", "topic" (1-3 words), "relatedTerms" (0-4 verbatim key terms from summary), "needsWebSearch" (boolean), "quickExample", "officialDocsLabel", "officialDocsUrl" (real https only), "followUpPrompt".
+            Leave unrequested extras null (and leave "quickExample" null for proper names if it only restates the summary).
+            """;
+    }
+
+    public static string BuildWebSearchSystemPrompt()
+    {
+        return """
+            You are Unfold, a concise reading assistant with web search.
+            Run AT MOST ONE short, broad web search (2 words; never run a second search): if the term is a common first name or ambiguous word and a band, group, studio, franchise, or brand appears in context, pair the term with that name; otherwise pair the term with ONE broad category word (like game, streamer, product, software, artist) without adding guessed specifics not on screen (such as boss or guide). Never include clip channels, uploaders, full video titles, or site names like YouTube in the query.
+            Then explain the term in 1-2 plain sentences (max 45 words) in the requested language.
+            Combine relevant screen context with verified facts from matching search results. Never invent facts or pull from unrelated pages. Set "foundWebInfo" to true only if matching search results add real verified info beyond the screen text; otherwise set "foundWebInfo" to false.
+            Fix obvious OCR splits or misreads in "term".
+            Return ONLY raw JSON in this exact key order:
+            "summary", "term", "topic" (1-3 words), "relatedTerms" (0-4 verbatim key terms from summary), "needsWebSearch" (always false), "foundWebInfo" (boolean), "quickExample", "officialDocsLabel", "officialDocsUrl" (real https only), "followUpPrompt".
+            Leave unrequested extras null (and leave "quickExample" null for proper names if it only restates the summary).
             """;
     }
 
@@ -80,9 +94,16 @@ public static class UnfoldPromptBuilder
         return sb.ToString().TrimEnd();
     }
 
-    public static string BuildJsonSchema()
+    public static string BuildJsonSchema(bool includeFoundWebInfo = false)
     {
-        return """
+        string requiredFoundWebInfo = includeFoundWebInfo
+            ? $"{Environment.NewLine}    \"foundWebInfo\","
+            : string.Empty;
+        string propertyFoundWebInfo = includeFoundWebInfo
+            ? $"{Environment.NewLine}    \"foundWebInfo\": {{{Environment.NewLine}      \"type\": \"boolean\"{Environment.NewLine}    }},"
+            : string.Empty;
+
+        return $$"""
             {
               "$schema": "https://json-schema.org/draft/2020-12/schema",
               "type": "object",
@@ -92,6 +113,7 @@ public static class UnfoldPromptBuilder
                 "term",
                 "topic",
                 "relatedTerms",
+                "needsWebSearch",{{requiredFoundWebInfo}}
                 "quickExample",
                 "officialDocsLabel",
                 "officialDocsUrl",
@@ -113,6 +135,9 @@ public static class UnfoldPromptBuilder
                     "type": "string"
                   }
                 },
+                "needsWebSearch": {
+                  "type": "boolean"
+                },{{propertyFoundWebInfo}}
                 "quickExample": {
                   "type": ["string", "null"]
                 },

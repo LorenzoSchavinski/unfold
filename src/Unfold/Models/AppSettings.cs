@@ -125,6 +125,7 @@ public sealed record AppSettings
     public bool ShowAskDeeperButton { get; init; } = false;
     public bool ShowOfficialDocsLink { get; init; } = false;
     public bool PreloadNestedTerms { get; init; } = false;
+    public bool AllowWebSearch { get; init; } = true;
     public int MaxPopupDepth { get; init; } = 4;
     public string SelectionShortcutDisplay { get; init; } = DefaultSelectionShortcutDisplay;
     public string LearningToggleShortcutDisplay { get; init; } = DefaultLearningToggleShortcutDisplay;

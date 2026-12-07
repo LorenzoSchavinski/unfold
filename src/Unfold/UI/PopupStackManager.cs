@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
-using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
 using Unfold.Capture;
@@ -19,13 +18,14 @@ public sealed class PopupStackManager : IDisposable
     private const int HoverLockTickIntervalMs = 25;
     private const int DismissGraceDelayMs = 280;
     private const int CursorWatchIntervalMs = 60;
-    private const long StreamDispatchThrottleMs = 45;
 
     private readonly SettingsStore _settings;
     private readonly KnownWordsStore _known;
     private readonly UnfoldLookupService _lookup;
     private readonly TranslationService _translator;
     private readonly List<PopupSlot> _slots = new();
+    private readonly Dictionary<PopupSlot, CancellationTokenSource> _lookupCts = new();
+    private readonly PopupWebSearchHelper.LookupHost _lookupHost;
     private readonly DispatcherTimer _watchTimer;
     private string _transLang;
     private string _outLang;
@@ -40,6 +40,8 @@ public sealed class PopupStackManager : IDisposable
         _known = knownWordsStore ?? throw new ArgumentNullException(nameof(knownWordsStore));
         _lookup = lookupService ?? throw new ArgumentNullException(nameof(lookupService));
         _translator = translationService ?? throw new ArgumentNullException(nameof(translationService));
+        _lookupHost = new PopupWebSearchHelper.LookupHost(
+            _settings, _known, _lookup, _lookupCts, () => _disposed, IsLive, Clamp, SyncWatch);
 
         AppSettings initial = _settings.Current;
         _transLang = initial.TranslateLanguage;
@@ -80,7 +82,7 @@ public sealed class PopupStackManager : IDisposable
         _slots.Add(s);
         PopupPositioner.ShowRoot(s.Window, context.AnchorPoint);
         SyncWatch();
-        _ = LoadAsync(s);
+        _ = PopupWebSearchHelper.LoadAsync(_lookupHost, s);
     }
 
     public void DismissTopOrAll(bool dismissAll = false)
@@ -117,47 +119,10 @@ public sealed class PopupStackManager : IDisposable
         w.MarkKnownRequested += OnMarkKnown;
         w.TranslateToggleRequested += OnToggleTranslate;
         w.AskDeeperRequested += OnAskDeeper;
+        w.SearchWebRequested += OnSearchWebRequested;
         w.PointerEnteredCard += OnEnter;
         w.PointerLeftCard += OnLeave;
         return s;
-    }
-
-    private async Task LoadAsync(PopupSlot s)
-    {
-        CancellationToken ct = s.LookupCts.Token;
-        long lastTick = 0;
-
-        void OnPartial(string partial)
-        {
-            if (_disposed || ct.IsCancellationRequested || string.IsNullOrWhiteSpace(partial)) return;
-            long now = Environment.TickCount64;
-            long prev = Volatile.Read(ref lastTick);
-            if (prev != 0 && now - prev < StreamDispatchThrottleMs) return;
-
-            Volatile.Write(ref lastTick, now);
-            s.Window.Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
-            {
-                if (!IsLive(s, ct) || s.Window.CurrentDefinition is not null) return;
-                s.Window.SetStreamingSummary(s.Context.Term, partial, _settings.Current);
-                Clamp(s);
-            }));
-        }
-
-        try
-        {
-            UnfoldDefinition def = await _lookup.LookupAsync(s.Context, ct, OnPartial);
-            if (!IsLive(s, ct)) return;
-            s.Window.SetDefinition(def, _settings.Current, _known.IsKnown);
-            Clamp(s);
-            _lookup.PreloadRelatedTerms(def, s.Context.SourceAppTitle);
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            if (!IsLive(s, ct)) return;
-            s.Window.SetError(s.Context.Term, ex.Message);
-            Clamp(s);
-        }
     }
 
     private void OnHoverTerm(PopupCardWindow w, string term, ScreenPoint pt)
@@ -190,7 +155,7 @@ public sealed class PopupStackManager : IDisposable
         _slots.Add(child);
         PopupPositioner.ShowChild(parent.Window, child.Window, pt);
         SyncWatch();
-        _ = LoadAsync(child);
+        _ = PopupWebSearchHelper.LoadAsync(_lookupHost, child);
     }
 
     private void OnToggleLock(PopupCardWindow w)
@@ -203,39 +168,25 @@ public sealed class PopupStackManager : IDisposable
 
     private void OnMarkKnown(PopupCardWindow w)
     {
-        if (_disposed || w.CurrentDefinition is not UnfoldDefinition def) return;
-        int idx = IndexOf(w);
+        if (w.CurrentDefinition is not UnfoldDefinition def || !TrySlot(w, out int idx, out PopupSlot s)) return;
         _known.MarkKnown(def.Term, def.Topic);
-        if (idx >= 0) CloseFrom(idx);
+        _lookup.SavePreferredDefinition(def, s.Context.TopicHint, s.GetAlternateDefinition());
+        CloseFrom(idx);
 
         AppSettings cfg = _settings.Current;
         for (int i = 0; i < _slots.Count; i++)
         {
-            PopupSlot s = _slots[i];
-            if (s.Window.CurrentDefinition is null) continue;
-            s.Window.RefreshForSettings(cfg, _known.IsKnown);
-            Clamp(s);
+            PopupSlot open = _slots[i];
+            if (open.Window.CurrentDefinition is null) continue;
+            open.Window.RefreshForSettings(cfg, _known.IsKnown);
+            Clamp(open);
         }
     }
 
     private void OnToggleTranslate(PopupCardWindow w)
     {
         if (w.CurrentDefinition is not UnfoldDefinition def || !TrySlot(w, out _, out PopupSlot s)) return;
-        if (w.IsShowingTranslation) { w.ShowOriginalContent(); Clamp(s); return; }
-
-        AppSettings cfg = _settings.Current;
-        string lang = cfg.TranslateLanguage;
-        string code = ProviderModelCatalog.GetLanguageShortCode(lang);
-        bool needEx = cfg.ShowQuickExample && !string.IsNullOrWhiteSpace(def.QuickExample);
-
-        if (s.HasCachedTranslation(lang, needEx))
-        {
-            w.SetTranslatedContent(s.CachedTranslatedSummary!, s.CachedTranslatedExample, code);
-            Clamp(s);
-            return;
-        }
-
-        _ = TranslateAsync(s, def, cfg, code, needEx);
+        PopupTranslationHelper.ToggleTranslate(s, def, _translator, _settings.Current, IsLive, Clamp);
     }
 
     private void OnAskDeeper(PopupCardWindow w)
@@ -249,25 +200,10 @@ public sealed class PopupStackManager : IDisposable
         AskDeeperRequested?.Invoke(chat);
     }
 
-    private async Task TranslateAsync(PopupSlot s, UnfoldDefinition def, AppSettings cfg, string code, bool withExample)
+    private void OnSearchWebRequested(PopupCardWindow w)
     {
-        CancellationToken ct = s.BeginTranslation().Token;
-        s.Window.SetTranslationLoading();
-
-        try
-        {
-            string summary = await _translator.TranslateAsync(def.Summary, cfg.OutputLanguage, cfg.TranslateLanguage, def.Term, ct);
-            string? ex = withExample && !string.IsNullOrWhiteSpace(def.QuickExample)
-                ? await _translator.TranslateAsync(def.QuickExample, cfg.OutputLanguage, cfg.TranslateLanguage, def.Term, ct)
-                : null;
-            if (!IsLive(s, ct)) return;
-
-            s.CacheTranslation(cfg.TranslateLanguage, summary, ex, withExample);
-            s.Window.SetTranslatedContent(summary, ex, code);
-            Clamp(s);
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex) { if (IsLive(s, ct)) s.Window.SetTranslationError(ex.Message); }
+        if (!TrySlot(w, out _, out PopupSlot s)) return;
+        PopupWebSearchHelper.HandleSearchWebOrToggle(_lookupHost, s);
     }
 
     private void OnSettings(AppSettings cfg)
@@ -434,8 +370,10 @@ public sealed class PopupStackManager : IDisposable
         w.MarkKnownRequested -= OnMarkKnown;
         w.TranslateToggleRequested -= OnToggleTranslate;
         w.AskDeeperRequested -= OnAskDeeper;
+        w.SearchWebRequested -= OnSearchWebRequested;
         w.PointerEnteredCard -= OnEnter;
         w.PointerLeftCard -= OnLeave;
+        PopupWebSearchHelper.CancelLookupCts(_lookupCts, s);
         s.Dispose();
     }
 }

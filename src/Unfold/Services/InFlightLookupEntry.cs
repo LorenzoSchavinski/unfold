@@ -12,13 +12,19 @@ internal sealed class InFlightLookupEntry
 {
     private readonly object _gate = new();
     private List<PartialListener>? _partialListeners;
+    private List<Action<UnfoldDefinition>>? _preliminaryListeners;
     private int _activeWaiters;
     private bool _isPreloadOnly;
     private bool _isCanceled;
     private bool _isDisposed;
     private string? _latestPartialSummary;
+    private UnfoldDefinition? _preliminaryDefinition;
 
-    public InFlightLookupEntry(CancellationToken serviceToken, bool isPreloadOnly, Action<string>? initialListener)
+    public InFlightLookupEntry(
+        CancellationToken serviceToken,
+        bool isPreloadOnly,
+        Action<string>? initialListener,
+        Action<UnfoldDefinition>? initialPreliminaryListener = null)
     {
         Tcs = new TaskCompletionSource<UnfoldDefinition>(TaskCreationOptions.RunContinuationsAsynchronously);
         EntryCts = CancellationTokenSource.CreateLinkedTokenSource(serviceToken);
@@ -28,19 +34,28 @@ internal sealed class InFlightLookupEntry
         {
             _partialListeners = new List<PartialListener>(1) { new PartialListener(initialListener) };
         }
+
+        if (initialPreliminaryListener is not null)
+        {
+            _preliminaryListeners = new List<Action<UnfoldDefinition>>(1) { initialPreliminaryListener };
+        }
     }
 
     public TaskCompletionSource<UnfoldDefinition> Tcs { get; }
     public CancellationTokenSource EntryCts { get; }
+    public bool IsPreloadOnly { get { lock (_gate) return _isPreloadOnly; } }
 
     public bool TryAttachWaiter(
         bool isPreload,
         Action<string>? onPartialSummary,
+        Action<UnfoldDefinition>? onPreliminaryDefinition,
         out PartialListener? attachedListener,
-        out string? replayPartial)
+        out string? replayPartial,
+        out UnfoldDefinition? replayPreliminary)
     {
         attachedListener = null;
         replayPartial = null;
+        replayPreliminary = null;
 
         lock (_gate)
         {
@@ -58,12 +73,25 @@ internal sealed class InFlightLookupEntry
                 replayPartial = _latestPartialSummary;
             }
 
+            if (onPreliminaryDefinition is not null)
+            {
+                if (_preliminaryDefinition is not null)
+                {
+                    replayPreliminary = _preliminaryDefinition;
+                }
+                else
+                {
+                    (_preliminaryListeners ??= new List<Action<UnfoldDefinition>>(1)).Add(onPreliminaryDefinition);
+                }
+            }
+
             return true;
         }
     }
 
     public async Task<UnfoldDefinition> WaitAsync(
         Action<string>? onPartialSummary,
+        Action<UnfoldDefinition>? onPreliminaryDefinition,
         CancellationToken callerCancellationToken)
     {
         try
@@ -72,7 +100,7 @@ internal sealed class InFlightLookupEntry
         }
         finally
         {
-            DetachWaiter(onPartialSummary);
+            DetachWaiter(onPartialSummary, onPreliminaryDefinition);
         }
     }
 
@@ -81,8 +109,40 @@ internal sealed class InFlightLookupEntry
         lock (_gate)
         {
             _partialListeners?.Clear();
+            _preliminaryListeners?.Clear();
             _isDisposed = true;
             EntryCts.Dispose();
+        }
+    }
+
+    public void NotifyPreliminaryDefinition(UnfoldDefinition definition)
+    {
+        Action<UnfoldDefinition>? singleListener = null;
+        Action<UnfoldDefinition>[]? snapshot = null;
+
+        lock (_gate)
+        {
+            if (_isDisposed || _isCanceled) return;
+            _preliminaryDefinition = definition;
+            if (_preliminaryListeners is null || _preliminaryListeners.Count == 0) return;
+
+            if (_preliminaryListeners.Count == 1) singleListener = _preliminaryListeners[0];
+            else snapshot = _preliminaryListeners.ToArray();
+
+            _preliminaryListeners.Clear();
+        }
+
+        if (singleListener is not null)
+        {
+            try { singleListener(definition); }
+            catch (Exception) { }
+            return;
+        }
+
+        foreach (Action<UnfoldDefinition> listener in snapshot!)
+        {
+            try { listener(definition); }
+            catch (Exception) { }
         }
     }
 
@@ -124,12 +184,13 @@ internal sealed class InFlightLookupEntry
         }
     }
 
-    private void DetachWaiter(Action<string>? onPartialSummary)
+    private void DetachWaiter(Action<string>? onPartialSummary, Action<UnfoldDefinition>? onPreliminaryDefinition)
     {
         bool shouldCancel = false;
         lock (_gate)
         {
             if (onPartialSummary is not null) RemoveListenerLocked(onPartialSummary);
+            if (onPreliminaryDefinition is not null) RemovePreliminaryListenerLocked(onPreliminaryDefinition);
             _activeWaiters--;
             if (_activeWaiters == 0 && !Tcs.Task.IsCompleted && !_isCanceled && !_isDisposed)
             {
@@ -153,6 +214,19 @@ internal sealed class InFlightLookupEntry
             if (Equals(_partialListeners[i].Callback, callback))
             {
                 _partialListeners.RemoveAt(i);
+                return;
+            }
+        }
+    }
+
+    private void RemovePreliminaryListenerLocked(Action<UnfoldDefinition> callback)
+    {
+        if (_preliminaryListeners is null) return;
+        for (int i = _preliminaryListeners.Count - 1; i >= 0; i--)
+        {
+            if (Equals(_preliminaryListeners[i], callback))
+            {
+                _preliminaryListeners.RemoveAt(i);
                 return;
             }
         }

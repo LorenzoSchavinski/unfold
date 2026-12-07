@@ -55,6 +55,7 @@ public sealed class DeepChatSession : IDisposable
     private string? _claudeSys;
     private string? _fastPath;
     private SpeedTierKind _claudeSpeed;
+    private bool _claudeAllowWebSearch;
     private int _disposed;
 
     internal DeepChatSession(DeepChatContext ctx, SettingsStore settings, ProviderRouter router, DebugLogStore debug)
@@ -91,8 +92,7 @@ public sealed class DeepChatSession : IDisposable
             ThrowDisposed();
             long queueMs = ElapsedMs(startTs);
             AppSettings settings = _settings.Current;
-            string sys = DeepChatCodexRunner.BuildSystemPrompt(_ctx, settings);
-            string provName = string.Empty, model = string.Empty, effort = string.Empty;
+            string sys = string.Empty, provName = string.Empty, model = string.Empty, effort = string.Empty;
             string tier = settings.SpeedTier.ToString(), logPrompt = trimmed;
             long provTs = 0;
 
@@ -110,6 +110,8 @@ public sealed class DeepChatSession : IDisposable
             {
                 IUnfoldProvider prov = _router.ResolveActiveProvider(settings);
                 provName = prov.DisplayName;
+                bool allowWebSearch = settings.AllowWebSearch && prov.SupportsWebSearch;
+                sys = DeepChatCodexRunner.BuildSystemPrompt(_ctx, settings, allowWebSearch);
                 provTs = Stopwatch.GetTimestamp();
 
                 string reply;
@@ -120,7 +122,7 @@ public sealed class DeepChatSession : IDisposable
                     effort = ClaudeCliProtocol.NormalizeEffort(settings.EffortLevel);
                     model = normalizedModel.Length == 0 ? "default" : normalizedModel;
                     (reply, rawUsage, logPrompt) = await RunClaudeAsync(
-                        trimmed, sys, normalizedModel, effort, settings.SpeedTier, onDelta, turnCt).ConfigureAwait(false);
+                        trimmed, sys, normalizedModel, effort, settings.SpeedTier, allowWebSearch, onDelta, turnCt).ConfigureAwait(false);
                 }
                 else if (prov.Kind == AiProviderKind.LocalMiniAi)
                 {
@@ -137,7 +139,7 @@ public sealed class DeepChatSession : IDisposable
                     effort = DeepChatCodexRunner.NormalizeEffort(settings.EffortLevel);
                     model = normalizedModel.Length == 0 ? "default" : normalizedModel;
                     var request = new CodexTurnRequest(
-                        trimmed, History, sys, normalizedModel, effort, settings.SpeedTier,
+                        trimmed, History, sys, normalizedModel, effort, settings.SpeedTier, allowWebSearch,
                         TurnTimeout, onDelta, RegisterCodexProcess, UnregisterCodexProcess);
                     (reply, rawUsage, logPrompt) = await DeepChatCodexRunner.SendCodexTurnAsync(request, turnCt).ConfigureAwait(false);
                 }
@@ -208,13 +210,13 @@ public sealed class DeepChatSession : IDisposable
     }
 
     private async Task<(string Reply, TokenUsage? Usage, string LogPrompt)> RunClaudeAsync(
-        string msg, string sys, string model, string effort, SpeedTierKind tier, Action<string>? onDelta, CancellationToken ct)
+        string msg, string sys, string model, string effort, SpeedTierKind tier, bool allowWebSearch, Action<string>? onDelta, CancellationToken ct)
     {
         Process proc;
         string prompt;
         try
         {
-            proc = EnsureClaude(model, effort, tier, sys, out bool fresh);
+            proc = EnsureClaude(model, effort, tier, allowWebSearch, sys, out bool fresh);
             prompt = fresh ? DeepChatCodexRunner.BuildTranscript(History, msg) : msg;
         }
         catch (ObjectDisposedException ex) when (IsSessionCancelled())
@@ -231,6 +233,8 @@ public sealed class DeepChatSession : IDisposable
             await proc.StandardInput.FlushAsync(cts.Token).ConfigureAwait(false);
 
             var buf = new StringBuilder();
+            bool emittedDelta = false;
+            bool separateNextDelta = false;
             while (true)
             {
                 string? line = await proc.StandardOutput.ReadLineAsync(cts.Token).ConfigureAwait(false);
@@ -251,18 +255,36 @@ public sealed class DeepChatSession : IDisposable
                 if (!HasText(line)) continue;
 
                 int prevLen = buf.Length;
-                if (ClaudeCliProtocol.TryProcessStreamLine(line, buf, out bool appended, out string? res, out bool isErr, out TokenUsage? usage))
+                if (ClaudeCliProtocol.TryProcessStreamLine(line, buf, out bool appended, out bool toolUseStarted, out string? res, out bool isErr, out TokenUsage? usage))
                 {
                     if (isErr) throw new InvalidOperationException(HasText(res) ? $"Claude CLI error: {res}" : "Claude CLI error.");
 
                     string final = HasText(res) ? res! : buf.ToString();
-                    if (buf.Length == 0 && final.Length > 0) onDelta?.Invoke(final);
+                    if (buf.Length == 0 && final.Length > 0)
+                    {
+                        onDelta?.Invoke(emittedDelta ? "\n\n" + final : final);
+                    }
+
                     return (final, usage, prompt);
+                }
+
+                // DeepChatWindow.OnStreamDelta is append-only; separate post-tool text if pre-tool chatter was emitted.
+                if (toolUseStarted && emittedDelta)
+                {
+                    separateNextDelta = true;
                 }
 
                 if (appended && onDelta is not null && buf.Length > prevLen)
                 {
-                    onDelta(buf.ToString(prevLen, buf.Length - prevLen));
+                    string delta = buf.ToString(prevLen, buf.Length - prevLen);
+                    if (separateNextDelta)
+                    {
+                        delta = "\n\n" + delta;
+                        separateNextDelta = false;
+                    }
+
+                    emittedDelta = true;
+                    onDelta(delta);
                 }
             }
         }
@@ -283,12 +305,13 @@ public sealed class DeepChatSession : IDisposable
         }
     }
 
-    private Process EnsureClaude(string model, string effort, SpeedTierKind tier, string sys, out bool fresh)
+    private Process EnsureClaude(string model, string effort, SpeedTierKind tier, bool allowWebSearch, string sys, out bool fresh)
     {
         lock (_lock)
         {
             if (_claudeProc is not null && !_claudeProc.HasExited &&
-                _claudeModel == model && _claudeEffort == effort && _claudeSpeed == tier && _claudeSys == sys)
+                _claudeModel == model && _claudeEffort == effort && _claudeSpeed == tier &&
+                _claudeAllowWebSearch == allowWebSearch && _claudeSys == sys)
             {
                 fresh = false;
                 return _claudeProc;
@@ -301,7 +324,7 @@ public sealed class DeepChatSession : IDisposable
 
         lock (_lock) { _stderr.Clear(); }
 
-        ProcessStartInfo si = ClaudeCliProtocol.BuildStartInfo(exe, model, effort, tier, EnsureFastFile);
+        ProcessStartInfo si = ClaudeCliProtocol.BuildStartInfo(exe, model, effort, tier, EnsureFastFile, allowWebSearch: allowWebSearch);
         DeepChatCodexRunner.ApplySystemPrompt(si, sys);
 
         var proc = new Process { StartInfo = si };
@@ -325,6 +348,7 @@ public sealed class DeepChatSession : IDisposable
             _claudeModel = model;
             _claudeEffort = effort;
             _claudeSpeed = tier;
+            _claudeAllowWebSearch = allowWebSearch;
             _claudeSys = sys;
         }
 
@@ -402,6 +426,7 @@ public sealed class DeepChatSession : IDisposable
             _claudeEffort = null;
             _claudeSys = null;
             _claudeSpeed = SpeedTierKind.Default;
+            _claudeAllowWebSearch = false;
         }
 
         DeepChatCodexRunner.KillProcess(proc, dispose: true);

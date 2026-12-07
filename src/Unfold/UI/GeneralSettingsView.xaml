@@ -135,6 +135,10 @@
               <TextBlock Text="Enables fast/priority tier where supported" Style="{StaticResource HintStyle}" Margin="0,2,0,0" />
             </StackPanel>
           </DockPanel>
+          <StackPanel x:Name="WebSearchOptionPanel" Margin="0,12,0,0">
+            <CheckBox x:Name="AllowWebSearchCheckBox" Content="Auto web search for unknown terms" AutomationProperties.Name="Auto web search for unknown terms" Style="{DynamicResource ToggleCheckBoxStyle}" Checked="ToggleCheckBox_Changed" Unchecked="ToggleCheckBox_Changed" />
+            <TextBlock x:Name="AllowWebSearchHintText" Style="{StaticResource HintStyle}" TextWrapping="Wrap" Margin="0,5,0,0" Text="Runs a quick web search only when Claude or Codex does not recognize a specific name, game, or product (also enables web search in Ask Deeper)." />
+          </StackPanel>
         </StackPanel>
       </Border>
 

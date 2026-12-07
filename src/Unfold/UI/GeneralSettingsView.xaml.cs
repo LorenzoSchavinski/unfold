@@ -165,6 +165,7 @@ public partial class GeneralSettingsView : UserControl, IDisposable
             SetEditableComboText(CodexModelComboBox, s.CodexModel);
             SelectStringItem(EffortComboBox, s.EffortLevel);
             SpeedModeComboBox.SelectedIndex = IndexOf(SpeedTiers, s.SpeedTier);
+            AllowWebSearchCheckBox.IsChecked = s.AllowWebSearch;
 
             SelectReadingLanguage(ReadingLanguageComboBox, s.ReadingLanguage);
             SelectStringItem(OutputLanguageComboBox, s.OutputLanguage);
@@ -247,6 +248,9 @@ public partial class GeneralSettingsView : UserControl, IDisposable
         LocalAiPanelHost.Visibility = provider == AiProviderKind.LocalMiniAi
             ? Visibility.Visible
             : Visibility.Collapsed;
+        WebSearchOptionPanel.Visibility = provider == AiProviderKind.LocalMiniAi
+            ? Visibility.Collapsed
+            : Visibility.Visible;
     }
 
     private void StringComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -373,7 +377,8 @@ public partial class GeneralSettingsView : UserControl, IDisposable
         if (sender is not CheckBox cb) return;
 
         bool on = cb.IsChecked == true;
-        if (ReferenceEquals(cb, ShowTranslateToggleCheckBox)) UpdateSettings(s => s with { ShowTranslateToggle = on });
+        if (ReferenceEquals(cb, AllowWebSearchCheckBox)) UpdateSettings(s => s with { AllowWebSearch = on });
+        else if (ReferenceEquals(cb, ShowTranslateToggleCheckBox)) UpdateSettings(s => s with { ShowTranslateToggle = on });
         else if (ReferenceEquals(cb, PreloadNestedTermsCheckBox)) UpdateSettings(s => s with { PreloadNestedTerms = on });
         else if (ReferenceEquals(cb, DebugModeCheckBox)) UpdateSettings(s => s with { DebugModeEnabled = on });
         else if (ReferenceEquals(cb, ShowQuickExampleCheckBox)) UpdateSettings(s => s with { ShowQuickExample = on });

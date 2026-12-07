@@ -27,11 +27,14 @@ public interface IUnfoldProvider : IDisposable
 {
     AiProviderKind Kind { get; }
     string DisplayName { get; }
+    bool SupportsWebSearch { get; }
     ProviderAvailability CheckAvailability();
     Task WarmUpAsync(AppSettings settings, CancellationToken cancellationToken);
     Task<ProviderExecutionResult> ExplainAsync(
         CaptureContext context,
         AppSettings settings,
         Action<string>? onPartialSummary,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        bool useWebSearch = false,
+        Action<string>? onStatusChanged = null);
 }

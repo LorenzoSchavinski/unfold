@@ -29,6 +29,7 @@ public sealed class LocalMiniAiProvider : IUnfoldProvider
 
     public AiProviderKind Kind => AiProviderKind.LocalMiniAi;
     public string DisplayName => "Local Mini AI";
+    public bool SupportsWebSearch => false;
     internal bool IsWarm => _serverClient.IsRunning;
 
     public ProviderAvailability CheckAvailability()
@@ -56,7 +57,9 @@ public sealed class LocalMiniAiProvider : IUnfoldProvider
         CaptureContext context,
         AppSettings settings,
         Action<string>? onPartialSummary,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool useWebSearch = false,
+        Action<string>? onStatusChanged = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(settings);

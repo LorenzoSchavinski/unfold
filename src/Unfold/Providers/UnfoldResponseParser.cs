@@ -41,6 +41,8 @@ public static class UnfoldResponseParser
         string? officialDocsLabel = GetOptionalString(root, "officialDocsLabel");
         string? officialDocsUrl = GetOptionalString(root, "officialDocsUrl");
         string? followUpPrompt = GetOptionalString(root, "followUpPrompt");
+        bool needsWebSearch = GetOptionalBool(root, "needsWebSearch");
+        bool foundWebInfo = GetOptionalBool(root, "foundWebInfo");
 
         if (!IsValidHttpsUrl(officialDocsUrl))
         {
@@ -57,7 +59,9 @@ public static class UnfoldResponseParser
             OfficialDocsLabel: officialDocsLabel,
             OfficialDocsUrl: officialDocsUrl,
             FollowUpPrompt: followUpPrompt,
-            ProviderUsed: providerName
+            ProviderUsed: providerName,
+            NeedsWebSearch: needsWebSearch,
+            FoundWebInfo: foundWebInfo
         );
     }
 
@@ -274,6 +278,12 @@ public static class UnfoldResponseParser
 
         string? value = element.GetString()?.Trim();
         return string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+
+    private static bool GetOptionalBool(JsonElement obj, string propertyName)
+    {
+        return TryGetPropertyIgnoreCase(obj, propertyName, out JsonElement element) &&
+               element.ValueKind == JsonValueKind.True;
     }
 
     private static IReadOnlyList<string> ExtractRelatedTerms(

@@ -6,7 +6,6 @@ using System.Windows;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
-using System.Windows.Media;
 using System.Windows.Threading;
 using Unfold.Capture;
 using Unfold.Models;
@@ -54,40 +53,35 @@ public partial class PopupCardWindow : Window
     public event Action<PopupCardWindow>? MarkKnownRequested;
     public event Action<PopupCardWindow>? TranslateToggleRequested;
     public event Action<PopupCardWindow>? AskDeeperRequested;
+    public event Action<PopupCardWindow>? SearchWebRequested;
     public event Action<PopupCardWindow>? PointerEnteredCard;
     public event Action<PopupCardWindow>? PointerLeftCard;
 
-    public void ApplyAppearance(AppearanceSettings appearance)
+    public void ApplyAppearance(AppearanceSettings appearance) =>
+        PopupCardLayoutHelper.ApplyAppearance(
+            this, appearance, SummaryTextBlock, TermText, TopicText, ProviderBadgeText);
+
+    public void SetLoading(string term, bool isWarming = false)
     {
-        ArgumentNullException.ThrowIfNull(appearance);
-
-        AppearanceSettings clean = appearance.Sanitize();
-        Width = clean.PopupWidth;
-        MaxWidth = clean.PopupWidth + 24;
-
-        FontFamily family = ThemeApplicator.CreateFontFamily(clean.FontFamily);
-        SummaryTextBlock.FontFamily = family;
-        SummaryTextBlock.FontSize = clean.PopupFontSize;
-        SummaryTextBlock.LineHeight = Math.Round(clean.PopupFontSize * 1.48);
-        SummaryTextBlock.FontWeight = ThemeApplicator.ParseFontWeight(clean.PopupFontWeight);
-
-        TermText.FontFamily = family;
-        TermText.FontSize = clean.PopupFontSize + 1.5;
-        TopicText.FontFamily = family;
-        ProviderBadgeText.FontFamily = family;
-    }
-
-    public void SetLoading(string term, bool isWarming = false) =>
         ResetToStatus(
             term,
             string.Empty,
             isWarming ? "Warming up AI (first lookup takes longer)..." : "Looking up...",
             "TextMutedBrush");
+        PopupCardLayoutHelper.StartPulse(SummaryTextBlock);
+    }
+
+    public void SetStatus(string term, string message)
+    {
+        ResetToStatus(term, string.Empty, message, "TextMutedBrush");
+        PopupCardLayoutHelper.StartPulse(SummaryTextBlock);
+    }
 
     public void SetStreamingSummary(string term, string partialSummary, AppSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
 
+        PopupCardLayoutHelper.StopPulse(SummaryTextBlock);
         ApplyAppearance(settings.Appearance);
         _lastSettings = settings;
         CurrentTerm = term ?? string.Empty;
@@ -98,12 +92,18 @@ public partial class PopupCardWindow : Window
             RenderSummary(partialSummary, Array.Empty<string>(), settings, static _ => false);
     }
 
-    public void SetDefinition(UnfoldDefinition definition, AppSettings settings, Func<string, bool> isKnown)
+    public void SetDefinition(
+        UnfoldDefinition definition,
+        AppSettings settings,
+        Func<string, bool> isKnown,
+        bool canSearchWeb = false,
+        bool hasAlternateVersion = false)
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(isKnown);
 
+        PopupCardLayoutHelper.StopPulse(SummaryTextBlock);
         StopPendingHover();
         ResetTranslationState();
 
@@ -125,15 +125,22 @@ public partial class PopupCardWindow : Window
         UpdateTranslateButtonVisibility(settings);
         UpdateKnownButtonState(isKnown(definition.Term));
 
-        ProviderBadgeText.Text = definition.FromCache ? $"{definition.ProviderUsed} · saved" : definition.ProviderUsed;
+        PopupCardLayoutHelper.ApplySearchWebButtonForDefinition(
+            SearchWebButton, definition, canSearchWeb, hasAlternateVersion);
+
+        ProviderBadgeText.Text = PopupCardLayoutHelper.FormatProviderBadge(definition);
         FooterContainer.Visibility = Visibility.Visible;
     }
+
+    public void SetWebSearchState(bool searching, bool noExtraMatch = false) =>
+        PopupCardLayoutHelper.ApplySearchWebButtonState(SearchWebButton, FooterContainer, searching, noExtraMatch);
 
     public void SetTranslationLoading()
     {
         TranslateToggleButton.IsEnabled = false;
         TranslateToggleButton.Content = "...";
-        TranslateToggleButton.SetResourceReference(ForegroundProperty, "TextMutedBrush");
+        TranslateToggleButton.SetResourceReference(ForegroundProperty, "TextPrimaryBrush");
+        PopupCardLayoutHelper.StartPulse(TranslateToggleButton);
     }
 
     public void SetTranslatedContent(string translatedSummary, string? translatedExample, string targetShortCode)
@@ -149,7 +156,8 @@ public partial class PopupCardWindow : Window
         AppSettings settings = _lastSettings ?? new AppSettings();
         RenderSummary(translatedSummary, Array.Empty<string>(), settings, static _ => false);
         if (CurrentDefinition is UnfoldDefinition def) ApplyExtras(def, settings, translatedExample ?? def.QuickExample);
-        SetTranslateButtonStyle(_originalShortCode, "AccentTermBrush", "Show original");
+        PopupCardLayoutHelper.SetTranslateButtonStyle(
+            TranslateToggleButton, _originalShortCode, "TextPrimaryBrush", "Show original");
     }
 
     public void ShowOriginalContent()
@@ -164,13 +172,15 @@ public partial class PopupCardWindow : Window
             ApplyExtras(def, settings, def.QuickExample);
         }
 
-        SetTranslateButtonStyle(_targetTranslateShortCode, "TextSecondaryBrush", $"Translate to {settings.TranslateLanguage}");
+        PopupCardLayoutHelper.SetTranslateButtonStyle(
+            TranslateToggleButton, _targetTranslateShortCode, "TextPrimaryBrush", $"Translate to {settings.TranslateLanguage}");
     }
 
     public void SetTranslationError(string message)
     {
         IsShowingTranslation = false;
-        SetTranslateButtonStyle(
+        PopupCardLayoutHelper.SetTranslateButtonStyle(
+            TranslateToggleButton,
             _targetTranslateShortCode,
             "DangerBrush",
             string.IsNullOrWhiteSpace(message) ? "Translation failed" : message.Trim());
@@ -197,7 +207,8 @@ public partial class PopupCardWindow : Window
         {
             RenderSummary(_translatedSummary, Array.Empty<string>(), settings, static _ => false);
             ApplyExtras(def, settings, _translatedExample ?? def.QuickExample);
-            SetTranslateButtonStyle(_originalShortCode, "AccentTermBrush", "Show original");
+            PopupCardLayoutHelper.SetTranslateButtonStyle(
+                TranslateToggleButton, _originalShortCode, "TextPrimaryBrush", "Show original");
         }
         else
         {
@@ -208,11 +219,14 @@ public partial class PopupCardWindow : Window
         UpdateKnownButtonState(isKnown(def.Term));
     }
 
-    public void SetError(string term, string message) =>
+    public void SetError(string term, string message)
+    {
+        PopupCardLayoutHelper.StopPulse(SummaryTextBlock);
         ResetToStatus(
             term, "Lookup error",
             string.IsNullOrWhiteSpace(message) ? "Could not load definition." : message.Trim(),
             "DangerBrush");
+    }
 
     public void SetLocked(bool locked)
     {
@@ -222,7 +236,7 @@ public partial class PopupCardWindow : Window
             System.Windows.Controls.Border.BorderBrushProperty,
             locked ? "BorderLockedBrush" : "BorderSubtleBrush");
         LockButton.Content = locked ? "Pinned" : "Pin";
-        LockButton.SetResourceReference(ForegroundProperty, locked ? "AccentMintBrush" : "TextSecondaryBrush");
+        LockButton.SetResourceReference(ForegroundProperty, locked ? "AccentMintBrush" : "TextPrimaryBrush");
         if (locked)
         {
             PopupMotionHelper.SetLockProgressVisual(LockProgressTrack, LockProgressScale, 0.0);
@@ -233,35 +247,11 @@ public partial class PopupCardWindow : Window
     public void SetLockProgress(double progress01) =>
         PopupMotionHelper.SetLockProgressVisual(LockProgressTrack, LockProgressScale, IsLocked ? 0.0 : progress01);
 
-    internal bool TryGetPhysicalBounds(out Rect bounds, out double dpiScale)
-    {
-        if (!IsVisible || !IsLoaded || ActualWidth <= 0 || ActualHeight <= 0 || PresentationSource.FromVisual(this) is null)
-        {
-            bounds = Rect.Empty;
-            dpiScale = 1.0;
-            return false;
-        }
-
-        Point topLeft = PointToScreen(new Point(0, 0));
-        Point bottomRight = PointToScreen(new Point(ActualWidth, ActualHeight));
-        double width = bottomRight.X - topLeft.X;
-        double height = bottomRight.Y - topLeft.Y;
-        if (width <= 0 || height <= 0)
-        {
-            bounds = Rect.Empty;
-            dpiScale = 1.0;
-            return false;
-        }
-
-        bounds = new Rect(topLeft, bottomRight);
-        dpiScale = Math.Max(1.0, width / ActualWidth);
-        return true;
-    }
+    internal bool TryGetPhysicalBounds(out Rect bounds, out double dpiScale) =>
+        PopupCardLayoutHelper.TryGetPhysicalBounds(this, out bounds, out dpiScale);
 
     public bool ContainsPhysicalPoint(ScreenPoint point) =>
-        TryGetPhysicalBounds(out Rect bounds, out _) &&
-        point.PhysicalX >= bounds.Left && point.PhysicalX <= bounds.Right &&
-        point.PhysicalY >= bounds.Top && point.PhysicalY <= bounds.Bottom;
+        PopupCardLayoutHelper.ContainsPhysicalPoint(this, point);
 
     protected override void OnSourceInitialized(EventArgs e)
     {
@@ -274,6 +264,9 @@ public partial class PopupCardWindow : Window
         Loaded -= OnWindowLoaded;
         _nestedHoverTimer.Stop();
         _nestedHoverTimer.Tick -= NestedHoverTimer_Tick;
+        PopupCardLayoutHelper.StopPulse(SearchWebButton);
+        PopupCardLayoutHelper.StopPulse(TranslateToggleButton);
+        PopupCardLayoutHelper.StopPulse(SummaryTextBlock);
         base.OnClosed(e);
     }
 
@@ -286,6 +279,9 @@ public partial class PopupCardWindow : Window
 
     private void ResetToStatus(string term, string fallbackTerm, string message, string brushKey)
     {
+        PopupCardLayoutHelper.StopPulse(SummaryTextBlock);
+        PopupCardLayoutHelper.StopPulse(SearchWebButton);
+        PopupCardLayoutHelper.StopPulse(TranslateToggleButton);
         StopPendingHover();
         ResetTranslationState();
 
@@ -348,6 +344,7 @@ public partial class PopupCardWindow : Window
 
     private void UpdateTranslateButtonVisibility(AppSettings settings)
     {
+        PopupCardLayoutHelper.StopPulse(TranslateToggleButton);
         bool showTranslate = settings.ShowTranslateToggle &&
             !string.Equals(settings.OutputLanguage, settings.TranslateLanguage, StringComparison.OrdinalIgnoreCase);
 
@@ -359,15 +356,8 @@ public partial class PopupCardWindow : Window
 
         TranslateToggleButton.Visibility = showTranslate ? Visibility.Visible : Visibility.Collapsed;
         if (showTranslate && !IsShowingTranslation)
-            SetTranslateButtonStyle(_targetTranslateShortCode, "TextSecondaryBrush", $"Translate to {settings.TranslateLanguage}");
-    }
-
-    private void SetTranslateButtonStyle(string content, string foregroundKey, string tooltip)
-    {
-        TranslateToggleButton.IsEnabled = true;
-        TranslateToggleButton.Content = content;
-        TranslateToggleButton.SetResourceReference(ForegroundProperty, foregroundKey);
-        TranslateToggleButton.ToolTip = tooltip;
+            PopupCardLayoutHelper.SetTranslateButtonStyle(
+                TranslateToggleButton, _targetTranslateShortCode, "TextPrimaryBrush", $"Translate to {settings.TranslateLanguage}");
     }
 
     private void UpdateKnownButtonState(bool alreadyKnown)
@@ -378,12 +368,13 @@ public partial class PopupCardWindow : Window
 
     private void ResetTranslationState()
     {
+        PopupCardLayoutHelper.StopPulse(TranslateToggleButton);
         IsShowingTranslation = false;
         _translatedSummary = null;
         _translatedExample = null;
         TranslateToggleButton.Visibility = Visibility.Collapsed;
         TranslateToggleButton.IsEnabled = true;
-        TranslateToggleButton.SetResourceReference(ForegroundProperty, "TextSecondaryBrush");
+        TranslateToggleButton.SetResourceReference(ForegroundProperty, "TextPrimaryBrush");
     }
 
     private void OnNestedTermHoverStart(string canonicalTerm)
@@ -426,6 +417,8 @@ public partial class PopupCardWindow : Window
         UpdateKnownButtonState(alreadyKnown: true);
         MarkKnownRequested?.Invoke(this);
     }
+
+    private void SearchWebButton_Click(object sender, RoutedEventArgs e) => SearchWebRequested?.Invoke(this);
 
     private void DocsLinkButton_Click(object sender, RoutedEventArgs e)
     {

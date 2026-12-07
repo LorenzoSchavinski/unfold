@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
@@ -56,14 +57,51 @@ internal static class ClaudeCliProtocol
         };
     }
 
+    private readonly record struct CliLaunchOptions(string SystemPrompt, bool UseStreamJsonInput, bool AllowWebSearch);
+
     internal static ProcessStartInfo BuildStartInfo(
         string executablePath,
         string model,
         string effort,
         SpeedTierKind speedTier,
-        Func<string> ensureFastModeSettingsFile)
+        Func<string> ensureFastModeSettingsFile,
+        bool allowWebSearch = false) =>
+        BuildStartInfoCore(
+            executablePath,
+            model,
+            effort,
+            speedTier,
+            ensureFastModeSettingsFile,
+            new CliLaunchOptions(
+                UnfoldPromptBuilder.BuildSystemPrompt(),
+                UseStreamJsonInput: true,
+                AllowWebSearch: allowWebSearch));
+
+    internal static ProcessStartInfo BuildOneShotWebSearchStartInfo(
+        string executablePath,
+        string model,
+        string effort,
+        SpeedTierKind speedTier,
+        Func<string> ensureFastModeSettingsFile) =>
+        BuildStartInfoCore(
+            executablePath,
+            model,
+            effort,
+            speedTier,
+            ensureFastModeSettingsFile,
+            new CliLaunchOptions(
+                UnfoldPromptBuilder.BuildWebSearchSystemPrompt(),
+                UseStreamJsonInput: false,
+                AllowWebSearch: true));
+
+    private static ProcessStartInfo BuildStartInfoCore(
+        string executablePath,
+        string model,
+        string effort,
+        SpeedTierKind speedTier,
+        Func<string> ensureFastModeSettingsFile,
+        CliLaunchOptions options)
     {
-        string systemPrompt = UnfoldPromptBuilder.BuildSystemPrompt();
         bool fastMode = speedTier != SpeedTierKind.Default;
         var startInfo = new ProcessStartInfo
         {
@@ -86,19 +124,22 @@ internal static class ClaudeCliProtocol
 
         startInfo.Environment["CLAUDE_CODE_ENTRYPOINT"] = "unfold";
 
+        List<string> baseArgs = BuildBaseArguments(options, effort);
+
         if (IsBatchScript(executablePath))
         {
             ValidateCmdPath(executablePath, "executable path");
 
-            string singleLinePrompt = systemPrompt.Replace("\r\n", " ").Replace('\n', ' ');
+            string singleLinePrompt = options.SystemPrompt.Replace("\r\n", " ").Replace('\n', ' ');
             startInfo.FileName = Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe";
             var sb = new StringBuilder();
-            sb.Append("/d /s /c \"\"")
-                .Append(executablePath)
-                .Append("\" -p --input-format stream-json --output-format stream-json --include-partial-messages --verbose --tools \"\" --strict-mcp-config --no-session-persistence --effort ")
-                .Append(effort)
-                .Append(" --system-prompt ")
-                .Append(QuoteCmdArgument(singleLinePrompt));
+            sb.Append("/d /s /c \"\"").Append(executablePath).Append('"');
+            foreach (string arg in baseArgs)
+            {
+                sb.Append(' ').Append(arg.Length == 0 ? "\"\"" : arg);
+            }
+
+            sb.Append(" --system-prompt ").Append(QuoteCmdArgument(singleLinePrompt));
             if (fastMode)
             {
                 string fastModeSettingsPath = ensureFastModeSettingsFile();
@@ -113,14 +154,9 @@ internal static class ClaudeCliProtocol
 
         startInfo.FileName = executablePath;
         // Never pass --bare: it disables OAuth subscription authentication.
-        string[] baseArgs =
-        [
-            "-p", "--input-format", "stream-json", "--output-format", "stream-json",
-            "--include-partial-messages", "--verbose", "--tools", string.Empty,
-            "--strict-mcp-config", "--no-session-persistence", "--effort", effort,
-            "--system-prompt", systemPrompt,
-        ];
         foreach (string arg in baseArgs) startInfo.ArgumentList.Add(arg);
+        startInfo.ArgumentList.Add("--system-prompt");
+        startInfo.ArgumentList.Add(options.SystemPrompt);
 
         if (fastMode)
         {
@@ -137,6 +173,35 @@ internal static class ClaudeCliProtocol
         return startInfo;
     }
 
+    private static List<string> BuildBaseArguments(CliLaunchOptions options, string effort)
+    {
+        var args = new List<string>(20) { "-p" };
+        if (options.UseStreamJsonInput)
+        {
+            args.Add("--input-format");
+            args.Add("stream-json");
+        }
+
+        // Passing --agent "" blocks a user's default agent in ~/.claude/settings.json from injecting disallowedTools.
+        args.AddRange([
+            "--output-format", "stream-json",
+            "--include-partial-messages", "--verbose",
+            "--agent", string.Empty,
+        ]);
+
+        if (options.AllowWebSearch)
+        {
+            args.AddRange(["--tools", "WebSearch", "--allowedTools", "WebSearch", "--permission-mode", "dontAsk"]);
+        }
+        else
+        {
+            args.AddRange(["--tools", string.Empty]);
+        }
+
+        args.AddRange(["--strict-mcp-config", "--no-session-persistence", "--effort", effort]);
+        return args;
+    }
+
     internal static string SerializeUserTurn(string userPrompt) =>
         JsonSerializer.Serialize(new { type = "user", message = new { role = "user", content = userPrompt } });
 
@@ -144,11 +209,13 @@ internal static class ClaudeCliProtocol
         string line,
         StringBuilder? streamBuffer,
         out bool deltaAppended,
+        out bool toolUseStarted,
         out string? resultText,
         out bool isError,
         out TokenUsage? usage)
     {
         deltaAppended = false;
+        toolUseStarted = false;
         resultText = null;
         isError = false;
         usage = null;
@@ -174,16 +241,41 @@ internal static class ClaudeCliProtocol
                 return true;
             }
 
-            if (streamBuffer is not null &&
-                string.Equals(type, "stream_event", StringComparison.Ordinal) &&
+            if (string.Equals(type, "stream_event", StringComparison.Ordinal) &&
                 root.TryGetProperty("event", out JsonElement ev) && ev.ValueKind == JsonValueKind.Object &&
-                TryGetString(ev, "type", out string? evType) && string.Equals(evType, "content_block_delta", StringComparison.Ordinal) &&
-                ev.TryGetProperty("delta", out JsonElement delta) && delta.ValueKind == JsonValueKind.Object &&
-                TryGetString(delta, "type", out string? deltaType) && string.Equals(deltaType, "text_delta", StringComparison.Ordinal) &&
-                TryGetString(delta, "text", out string? chunk) && !string.IsNullOrEmpty(chunk))
+                TryGetString(ev, "type", out string? evType))
             {
-                streamBuffer.Append(chunk);
-                deltaAppended = true;
+                switch (evType)
+                {
+                    case "message_start":
+                        streamBuffer?.Clear();
+                        break;
+
+                    case "content_block_start":
+                        if (ev.TryGetProperty("content_block", out JsonElement block) &&
+                            block.ValueKind == JsonValueKind.Object &&
+                            TryGetString(block, "type", out string? blockType) &&
+                            string.Equals(blockType, "tool_use", StringComparison.Ordinal))
+                        {
+                            streamBuffer?.Clear();
+                            toolUseStarted = true;
+                        }
+                        break;
+
+                    case "content_block_delta":
+                        if (streamBuffer is not null &&
+                            ev.TryGetProperty("delta", out JsonElement delta) &&
+                            delta.ValueKind == JsonValueKind.Object &&
+                            TryGetString(delta, "type", out string? deltaType) &&
+                            string.Equals(deltaType, "text_delta", StringComparison.Ordinal) &&
+                            TryGetString(delta, "text", out string? chunk) &&
+                            !string.IsNullOrEmpty(chunk))
+                        {
+                            streamBuffer.Append(chunk);
+                            deltaAppended = true;
+                        }
+                        break;
+                }
             }
 
             return false;

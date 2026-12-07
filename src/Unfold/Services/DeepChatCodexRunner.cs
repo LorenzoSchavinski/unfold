@@ -18,6 +18,7 @@ internal readonly record struct CodexTurnRequest(
     string Model,
     string Effort,
     SpeedTierKind SpeedTier,
+    bool AllowWebSearch,
     TimeSpan Timeout,
     Action<string>? OnDelta,
     Action<Process> OnProcessStarted,
@@ -85,7 +86,7 @@ internal static class DeepChatCodexRunner
         return sb.ToString().TrimEnd();
     }
 
-    internal static string BuildSystemPrompt(DeepChatContext context, AppSettings settings)
+    internal static string BuildSystemPrompt(DeepChatContext context, AppSettings settings, bool allowWebSearch)
     {
         string rawLang = (HasText(context.OutputLanguage) ? context.OutputLanguage : settings.OutputLanguage ?? string.Empty).Trim();
         string lang = rawLang.Length == 0 ||
@@ -98,8 +99,14 @@ internal static class DeepChatCodexRunner
             .AppendLine("Explain clearly and stay concise unless asked for depth. Use plain text only: no markdown syntax like **, #, or backticks, and never JSON.")
             .AppendLine("If the user corrects the initial summary or topic, accept their correction immediately and drop the earlier assumption.")
             .AppendLine("Answer the user's latest message directly without repeating previous replies.")
-            .AppendLine("Never invent facts or names; if you do not reliably know a specific person, product, or detail, say so plainly in one sentence.")
-            .Append("Answer in: ").AppendLine(lang);
+            .AppendLine("Never invent facts or names; if you do not reliably know a specific person, product, or detail, say so plainly in one sentence.");
+
+        if (allowWebSearch)
+        {
+            sb.AppendLine("If you do not reliably know a specific person, game, product, or recent detail, run one short web search (2-3 words: term plus category or group, omitting clip channels, full video titles, and site names) to verify it before answering; base facts only on matching results.");
+        }
+
+        sb.Append("Answer in: ").AppendLine(lang);
 
         AppendLineIfPresent(sb, "Term", context.Term);
         AppendLineIfPresent(sb, "Initial lookup topic (may be wrong)", context.Topic);
@@ -175,7 +182,7 @@ internal static class DeepChatCodexRunner
         string outFile = Path.Combine(Path.GetTempPath(), $"unfold-codex-chat-{Guid.NewGuid():N}.txt");
         string transcript = BuildTranscript(request.History, request.UserMessage);
 
-        using var proc = new Process { StartInfo = BuildStartInfo(exe, outFile, request.Model, request.Effort, request.SpeedTier) };
+        using var proc = new Process { StartInfo = BuildStartInfo(exe, outFile, request.Model, request.Effort, request.SpeedTier, request.AllowWebSearch) };
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(request.Timeout);
 
@@ -321,7 +328,8 @@ internal static class DeepChatCodexRunner
         string outputFile,
         string model,
         string effort,
-        SpeedTierKind speedTier)
+        SpeedTierKind speedTier,
+        bool allowWebSearch)
     {
         string? tier = speedTier switch
         {
@@ -355,10 +363,13 @@ internal static class DeepChatCodexRunner
             si.FileName = Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe";
             var sb = new StringBuilder("/d /s /c \"")
                 .Append(QuoteCmdArgument(executable))
+                .Append(allowWebSearch ? " --search" : string.Empty)
                 .Append(" exec --ephemeral --skip-git-repo-check --sandbox read-only --json -o ")
                 .Append(QuoteCmdArgument(outputFile))
                 .Append(" -c ")
-                .Append(QuoteCmdArgument($"model_reasoning_effort='{effort}'"));
+                .Append(QuoteCmdArgument($"model_reasoning_effort='{effort}'"))
+                .Append(" -c ")
+                .Append(QuoteCmdArgument("approval_policy='never'"));
 
             if (tier is not null)
             {
@@ -375,10 +386,16 @@ internal static class DeepChatCodexRunner
         }
 
         si.FileName = executable;
+        if (allowWebSearch)
+        {
+            si.ArgumentList.Add("--search");
+        }
+
         foreach (string arg in new[]
         {
             "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
-            "--json", "-o", outputFile, "-c", $"model_reasoning_effort=\"{effort}\""
+            "--json", "-o", outputFile, "-c", $"model_reasoning_effort=\"{effort}\"",
+            "-c", "approval_policy=\"never\""
         })
         {
             si.ArgumentList.Add(arg);

@@ -90,8 +90,7 @@
                     Visibility="Collapsed">
               <TextBlock x:Name="TopicPillText"
                          FontSize="11"
-                         FontWeight="Medium"
-                         Foreground="{DynamicResource AccentTermBrush}"
+                         Foreground="{DynamicResource TextMutedBrush}"
                          TextTrimming="CharacterEllipsis"
                          MaxWidth="110" />
             </Border>
@@ -147,13 +146,15 @@
                  VerticalContentAlignment="Center"
                  Padding="10,7"
                  TextChanged="InputTextBox_TextChanged"
+                 GotKeyboardFocus="InputTextBox_FocusChanged"
+                 LostKeyboardFocus="InputTextBox_FocusChanged"
                  PreviewKeyDown="InputTextBox_PreviewKeyDown" />
 
         <TextBlock x:Name="PlaceholderText"
                    Text="Ask a follow-up question..."
                    FontSize="13"
                    Foreground="{DynamicResource TextMutedBrush}"
-                   Margin="12,0,12,0"
+                   Margin="14,0,12,0"
                    VerticalAlignment="Center"
                    IsHitTestVisible="False" />
       </Grid>

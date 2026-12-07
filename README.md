@@ -12,6 +12,7 @@
 - **Ask Deeper**: Built-in mini follow-up chat window isolated from quick hovers, with live streaming and a copy button.
 - **Built-in Local AI (offline)**: One-click download (`Fast ~1.1 GB`, `Balanced ~2.4 GB`, `Quality ~4.5 GB`, or custom `.gguf`), Vulkan GPU + CPU fallback, and automatic GPU/RAM unload after 30 minutes idle.
 - **Or use Claude / Codex CLI**: Reuse your already signed-in local `claude` or `codex` CLI with no extra API keys or separate billing.
+- **Selective web search (Claude & Codex)**: Optional web search for unknown terms (automatic when unsure or one-click from the card footer) with a **Web** / **Original** toggle, plus web search inside **Ask Deeper**; Local Mini AI stays offline.
 - **Reading & customization**: **Bionic Reading**, quick inline translation (anonymous per-IP MyMemory API with local cache), **Words** history with hover-to-preview, dark/light themes with custom colors, and live session token tracking in the Debug tab.
 
 ## Quick Start

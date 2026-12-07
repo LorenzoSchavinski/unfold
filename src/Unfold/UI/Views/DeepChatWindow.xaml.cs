@@ -175,8 +175,18 @@ public sealed partial class DeepChatWindow : Window
 
     private void InputTextBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        PlaceholderText.Visibility = string.IsNullOrEmpty(InputTextBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+        UpdatePlaceholderVisibility();
         if (!_isStreaming) SendButton.IsEnabled = !string.IsNullOrWhiteSpace(InputTextBox.Text);
+    }
+
+    private void InputTextBox_FocusChanged(object sender, KeyboardFocusChangedEventArgs e) =>
+        UpdatePlaceholderVisibility();
+
+    private void UpdatePlaceholderVisibility()
+    {
+        PlaceholderText.Visibility = string.IsNullOrEmpty(InputTextBox.Text) && !InputTextBox.IsKeyboardFocused
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     private void InputTextBox_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -220,6 +230,7 @@ public sealed partial class DeepChatWindow : Window
         if (text.Length == 0 || _isStreaming || _isClosed) return;
 
         InputTextBox.Clear();
+        UpdatePlaceholderVisibility();
         _ = RunTurnAsync(text, addUserBubble: true);
     }
 

@@ -12,8 +12,8 @@ namespace Unfold.Providers;
 
 public sealed class ClaudeCliProvider : IUnfoldProvider
 {
-    private const int MaxStderrLines = 40;
-    private const int MaxTurnsPerSession = 10;
+    internal const int MaxStderrLines = 40;
+    private const int MaxTurnsPerSession = 5;
     private static readonly TimeSpan ResponseTimeout = TimeSpan.FromSeconds(35);
     private static readonly TimeSpan IdleSessionLifetime = TimeSpan.FromMinutes(10);
 
@@ -33,6 +33,7 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
 
     public AiProviderKind Kind => AiProviderKind.ClaudeCli;
     public string DisplayName => "Claude";
+    public bool SupportsWebSearch => true;
 
     internal bool IsWarmFor(AppSettings settings)
     {
@@ -89,11 +90,25 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
         CaptureContext context,
         AppSettings settings,
         Action<string>? onPartialSummary,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool useWebSearch = false,
+        Action<string>? onStatusChanged = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(settings);
         ThrowIfDisposed();
+
+        if (useWebSearch)
+        {
+            return await ClaudeWebSearchRunner.RunAsync(
+                context,
+                settings,
+                onPartialSummary,
+                onStatusChanged,
+                EnsureFastModeSettingsFile,
+                DisplayName,
+                cancellationToken).ConfigureAwait(false);
+        }
 
         bool shouldPreWarmNext = false;
         string model = string.Empty;
@@ -149,12 +164,23 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
                 }
             }
 
-            if (shouldPreWarmNext)
+            UnfoldDefinition definition;
+            try
             {
-                TearDownProcess();
+                definition = UnfoldResponseParser.Parse(resultText, context.Term, DisplayName);
+                if (definition.NeedsWebSearch)
+                {
+                    shouldPreWarmNext = true;
+                }
+            }
+            finally
+            {
+                if (shouldPreWarmNext)
+                {
+                    TearDownProcess();
+                }
             }
 
-            UnfoldDefinition definition = UnfoldResponseParser.Parse(resultText, context.Term, DisplayName);
             return new ProviderExecutionResult(
                 Definition: definition,
                 SystemPrompt: systemPrompt,
@@ -191,7 +217,7 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
         finally { _gate.Dispose(); }
     }
 
-    private static string? ResolveExecutable() =>
+    internal static string? ResolveExecutable() =>
         CliExecutableResolver.Resolve("claude", @"%USERPROFILE%\.local\bin\claude.exe");
 
     private Process EnsureResidentProcess(string model, string effort, SpeedTierKind speedTier)
@@ -239,7 +265,7 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
             _lastActivityUtc = DateTimeOffset.UtcNow;
         }
 
-        _ = DrainStderrAsync(process);
+        _ = DrainStderrAsync(process, _stderrLines, _stderrLock);
         return process;
     }
 
@@ -326,7 +352,7 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
 
             if (string.IsNullOrWhiteSpace(line)) continue;
 
-            if (ClaudeCliProtocol.TryProcessStreamLine(line, streamBuffer, out bool deltaAppended, out string? resultText, out bool isError, out TokenUsage? usage))
+            if (ClaudeCliProtocol.TryProcessStreamLine(line, streamBuffer, out bool deltaAppended, out _, out string? resultText, out bool isError, out TokenUsage? usage))
             {
                 if (isError)
                 {
@@ -351,17 +377,17 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
         }
     }
 
-    private async Task DrainStderrAsync(Process process)
+    internal static async Task DrainStderrAsync(Process process, Queue<string> buffer, object syncRoot)
     {
         try
         {
             while (await process.StandardError.ReadLineAsync().ConfigureAwait(false) is { } line)
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
-                lock (_stderrLock)
+                lock (syncRoot)
                 {
-                    if (_stderrLines.Count >= MaxStderrLines) _stderrLines.Dequeue();
-                    _stderrLines.Enqueue(line.Trim());
+                    if (buffer.Count >= MaxStderrLines) buffer.Dequeue();
+                    buffer.Enqueue(line.Trim());
                 }
             }
         }
@@ -370,9 +396,11 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
 
     private void ClearStderr() { lock (_stderrLock) _stderrLines.Clear(); }
 
-    private string GetRecentStderr()
+    private string GetRecentStderr() => FormatStderr(_stderrLines, _stderrLock);
+
+    internal static string FormatStderr(Queue<string> buffer, object syncRoot)
     {
-        lock (_stderrLock) return _stderrLines.Count == 0 ? string.Empty : string.Join(Environment.NewLine, _stderrLines);
+        lock (syncRoot) return buffer.Count == 0 ? string.Empty : string.Join(Environment.NewLine, buffer);
     }
 
     private bool IsResidentProcessValidLocked(string model, string effort, SpeedTierKind speedTier)
@@ -412,7 +440,7 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
         if (process is not null) KillAndDisposeProcess(process);
     }
 
-    private static void KillAndDisposeProcess(Process process)
+    internal static void KillProcessSafely(Process process)
     {
         try
         {
@@ -423,6 +451,14 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
         }
         catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or Win32Exception or AggregateException or ObjectDisposedException)
         {
+        }
+    }
+
+    internal static void KillAndDisposeProcess(Process process)
+    {
+        try
+        {
+            KillProcessSafely(process);
         }
         finally
         {

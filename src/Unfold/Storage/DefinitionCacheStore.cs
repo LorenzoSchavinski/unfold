@@ -221,6 +221,40 @@ public sealed class DefinitionCacheStore
         }
     }
 
+    public void Remove(
+        string term,
+        string topic,
+        bool includeExample,
+        bool includeDocs,
+        bool includeFollowUp,
+        string outputLanguage = "English")
+    {
+        string key = BuildKey(term, topic, includeExample, includeDocs, includeFollowUp, outputLanguage);
+        bool removed = false;
+
+        lock (_gate)
+        {
+            if (_entries.ContainsKey(key))
+            {
+                List<CachedDefinitionEntry> snapshot = _entries
+                    .Where(kvp => !string.Equals(kvp.Key, key, StringComparison.Ordinal))
+                    .OrderByDescending(static kvp => kvp.Value.Entry.SavedAtUtc)
+                    .ThenByDescending(static kvp => kvp.Value.Sequence)
+                    .Select(static kvp => kvp.Value.Entry)
+                    .ToList();
+
+                JsonFileStore.SaveAtomic(_filePath, snapshot);
+                _entries.Remove(key);
+                removed = true;
+            }
+        }
+
+        if (removed)
+        {
+            Changed?.Invoke();
+        }
+    }
+
     public void ClearAll()
     {
         lock (_gate)
@@ -243,17 +277,5 @@ public sealed class DefinitionCacheStore
     }
 
     private static UnfoldDefinition WithFromCache(UnfoldDefinition definition, bool fromCache)
-    {
-        return new UnfoldDefinition(
-            definition.Term,
-            definition.Topic,
-            definition.Summary,
-            definition.RelatedTerms,
-            definition.QuickExample,
-            definition.OfficialDocsLabel,
-            definition.OfficialDocsUrl,
-            definition.FollowUpPrompt,
-            definition.ProviderUsed,
-            fromCache);
-    }
+        => definition with { FromCache = fromCache };
 }
