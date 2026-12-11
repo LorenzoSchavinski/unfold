@@ -1,47 +1,82 @@
-# Unfold
+<p align="center">
+  <img src="assets/unfold-icon.png" alt="" width="86">
+</p>
 
-*Crusader Kings–style nested hover explanations for any Windows app — powered by a built-in offline Local AI or your existing Claude / Codex subscription.*
+<h1 align="center">Unfold</h1>
 
-![Unfold nested popups demo](assets/demo-nested-popups.gif)
+<p align="center">
+  <strong>Understand a word without leaving the page.</strong><br>
+  Hold Alt and hover over text in a PDF, chat, browser or code editor on Windows.
+</p>
 
-## Highlights
+<p align="center">
+  <a href="https://github.com/LorenzoSchavinski/unfold/releases/latest"><img src="https://img.shields.io/github/v/release/LorenzoSchavinski/unfold" alt="Latest release"></a>
+  <a href="https://github.com/LorenzoSchavinski/unfold/releases"><img src="https://img.shields.io/github/downloads/LorenzoSchavinski/unfold/total?color=2ea77a" alt="Total release asset downloads"></a>
+  <a href="https://github.com/LorenzoSchavinski/unfold/stargazers"><img src="https://img.shields.io/github/stars/LorenzoSchavinski/unfold?style=social" alt="GitHub stars"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/LorenzoSchavinski/unfold" alt="MIT license"></a>
+  <a href="#get-started"><img src="https://img.shields.io/badge/platform-Windows-0078D4" alt="Windows"></a>
+</p>
 
-- **Hover any word anywhere**: Hold `Alt` + hover in browsers, PDFs, terminals, IDEs, or chats via Windows UI Automation with automatic 2x upscaled Windows OCR fallback.
-- **Explain selected phrases**: Highlight any phrase and press `Ctrl+Shift+U` to explain it in context.
-- **Lockable nested popups**: Crusader Kings–style stacked cards with a top-edge lock progress bar — pin a card and hover underlined words inside it to unfold deeper cards.
-- **Ask Deeper**: Built-in mini follow-up chat window isolated from quick hovers, with live streaming and a copy button.
-- **Built-in Local AI (offline)**: One-click download (`Fast ~1.1 GB`, `Balanced ~2.4 GB`, `Quality ~4.5 GB`, or custom `.gguf`), Vulkan GPU + CPU fallback, and automatic GPU/RAM unload after 30 minutes idle.
-- **Or use Claude / Codex CLI**: Reuse your already signed-in local `claude` or `codex` CLI with no extra API keys or separate billing.
-- **Selective web search (Claude & Codex)**: Optional web search for unknown terms (automatic when unsure or one-click from the card footer) with a **Web** / **Original** toggle, plus web search inside **Ask Deeper**; Local Mini AI stays offline.
-- **Reading & customization**: **Bionic Reading**, quick inline translation (anonymous per-IP MyMemory API with local cache), **Words** history with hover-to-preview, dark/light themes with custom colors, and live session token tracking in the Debug tab.
+<p align="center">
+  <a href="#get-started">Get started</a> ·
+  <a href="#privacy">Privacy</a> ·
+  <a href="https://github.com/LorenzoSchavinski/unfold/releases/latest">Release notes and checksum</a>
+</p>
 
-## Quick Start
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/unfold-still.png">
+  <img src="assets/demo-nested-popups.gif" width="100%" alt="Unfold explains fork in a Git guide, opens a second card for repository, then explains fork in a Discord chess conversation.">
+</picture>
 
-### Portable Release
+*The same word in Git and chess. The demo uses sample answers and condensed timing.* [Still image](assets/unfold-still.png)
 
-1. Download `Unfold-win-x64.zip` from GitHub Releases and unzip it.
-2. Run `Unfold.exe` (self-contained — no .NET install required).
-3. Click the tray icon anytime to open **Settings**.
+## Get started
 
-Portable releases are unsigned, so Windows SmartScreen may prompt on first launch (click **More info** then **Run anyway**, or verify the SHA256 checksum or build from source).
+1. [Download the portable ZIP](https://github.com/LorenzoSchavinski/unfold/releases/latest/download/Unfold-win-x64.zip), extract it and run **Unfold.exe** on Windows 10 or 11. The app includes the .NET runtime.
+2. Open **General → AI Engine**. Choose **Local Mini AI** and download a model for offline explanations, or choose **Claude** or **Codex** if you already use their signed-in command line tools.
+3. Hold <kbd>Alt</kbd> and point at “fork” in the sentence below. The first lookup can take a few seconds while the model loads.
 
-### Build from Source
+> A fork lets you experiment before opening a pull request.
 
-Requires the **.NET 9 SDK** on **Windows 10/11**.
+Keep the pointer on the card to pin it. In the demo, hovering over “repository” inside the answer opens a second card beside it. Click outside the cards to return to the page.
+
+The portable build is unsigned. If Windows shows a warning, compare the ZIP’s SHA256 hash with the [release checksum](https://github.com/LorenzoSchavinski/unfold/releases/latest/download/Unfold-win-x64.sha256.txt) before running it.
+
+## While you read
+
+| To do this | Use |
+| --- | --- |
+| Explain a word | Hold <kbd>Alt</kbd> and hover over the word. |
+| Translate an answer | Click the language button on the card. Click again to return to the original. |
+| Ask another question | Enable **Ask deeper in chat** under **General → Popup Extras**. |
+| Check an unfamiliar name | With Claude or Codex, use **Search web**. When a match adds information, switch between **Web** and **Original**. |
+| Keep the answer you prefer | Click **Got it** on the version you want. Revisit it in **Words**. |
+
+To explain a whole phrase, select it and press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>U</kbd>.
+
+Click the tray icon to change the hover key, languages or card appearance. You can enable Bionic Reading in **Appearance**.
+
+## Privacy
+
+Unfold reads text through Windows accessibility features or uses Windows text recognition when needed. Settings, word history and downloaded models stay in `%LOCALAPPDATA%\Unfold`.
+
+* **Local Mini AI** runs explanations on your device after the model download.
+* **Claude and Codex** can send the term, surrounding text and window title to your provider. Automatic web search for unfamiliar terms is on by default and can be disabled in General.
+* **Quick translation** uses MyMemory. Text sent for translation can leave your device even when you use Local Mini AI.
+
+<details>
+<summary>Build from source</summary>
+
+On Windows with the .NET 9 SDK, run this from the repository root.
 
 ```powershell
-# Run directly
 dotnet run --project src/Unfold
+```
 
-# Publish a self-contained single-file executable
+To build a portable Windows executable, run this command.
+
+```powershell
 dotnet publish src/Unfold/Unfold.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
 ```
 
-## Privacy & CLI Safety
-
-- **100% local storage**: Settings, known words, cached definitions, and downloaded local AI models stay in `%LOCALAPPDATA%\Unfold`.
-- **Conservative CLI reuse**: Runs your official signed-in `claude` / `codex` CLIs without token scraping or retry storms, using a paced queue and auto-recycled warm Claude sessions.
-
-## License
-
-[MIT](LICENSE)
+</details>
