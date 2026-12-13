@@ -19,6 +19,8 @@ public sealed class SelectionCapture
 
     private static readonly SemaphoreSlim ClipboardGate = new(1, 1);
 
+    private int _uiaReadsInFlight;
+
     public async Task<CaptureContext?> CaptureCurrentSelectionAsync(CancellationToken cancellationToken)
     {
         CaptureAttemptResult result = await CaptureSelectionWithFeedbackAsync(cancellationToken)
@@ -52,13 +54,30 @@ public sealed class SelectionCapture
             cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task<CaptureContext?> TryCaptureViaUiAutomationAsync(
+    private async Task<CaptureContext?> TryCaptureViaUiAutomationAsync(
         string sourceAppTitle,
         ScreenPoint anchorPoint,
         Stopwatch sw,
         CancellationToken cancellationToken)
     {
-        Task<(string Term, string Paragraph)?> worker = Task.Run(ReadUiaSelection);
+        // A UIA read into a hung provider cannot be aborted, so at most one may be outstanding. The slot is
+        // released only when the read really returns; until then the clipboard path answers.
+        if (Interlocked.CompareExchange(ref _uiaReadsInFlight, 1, 0) != 0)
+        {
+            return null;
+        }
+
+        Task<(string Term, string Paragraph)?> worker = Task.Run(() =>
+        {
+            try
+            {
+                return ReadUiaSelection();
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _uiaReadsInFlight, 0);
+            }
+        });
         Task completed = await Task.WhenAny(worker, Task.Delay(UiaTimeoutMs, cancellationToken)).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
 

@@ -9,6 +9,7 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using Unfold.Models;
 
 namespace Unfold.UI;
 
@@ -114,21 +115,51 @@ internal static class SummaryInlineRenderer
         // so walk across inline boundaries to reconstruct the full word under the pointer.
         string prefix = CollectWordChars(position, LogicalDirection.Backward);
         string suffix = CollectWordChars(position, LogicalDirection.Forward);
-        string cleaned = CleanExtractedWord(string.Concat(prefix, suffix));
-        if (cleaned.Length < 2)
+
+        // A hit on a glyph's trailing half yields the position after it with backward gravity; that glyph is the cursor.
+        int cursorOffset = position.LogicalDirection == LogicalDirection.Backward && prefix.Length > 0
+            ? prefix.Length - 1
+            : prefix.Length;
+        string? token = TrimToCursorToken(string.Concat(prefix, suffix), cursorOffset);
+        if (token is null)
         {
             return null;
         }
 
-        for (int i = 0; i < cleaned.Length; i++)
+        string cleaned = CleanExtractedWord(token);
+        return cleaned.Length >= 2 || IsSingleCjkJapaneseRune(cleaned) ? cleaned : null;
+    }
+
+    // A lone kanji or kana is a whole word (愛 in 愛love), while a lone Latin letter or symbol is noise.
+    // Rune checks cover both BMP ideographs (Length 1) and surrogate-pair ideographs (Length 2).
+    private static bool IsSingleCjkJapaneseRune(string word) =>
+        word.Length > 0
+        && Rune.TryGetRuneAt(word, 0, out Rune rune)
+        && rune.Utf16SequenceLength == word.Length
+        && ScriptTokenHelper.GetScript(rune) == ScriptTokenHelper.TokenScript.CjkJapanese;
+
+    // Letters of another script end the word (愛love), while identifier symbols around the cursor token stay (C++, C#).
+    private static string? TrimToCursorToken(string word, int cursorOffset)
+    {
+        if (ScriptTokenHelper.ExtractScriptTokenRange(
+                word, cursorOffset, allowInternalHyphenApostrophe: true, allowIdentifierSymbols: true) is not { } token)
         {
-            if (char.IsLetterOrDigit(cleaned[i]))
-            {
-                return cleaned;
-            }
+            return null;
         }
 
-        return null;
+        int start = token.Start;
+        int end = token.Start + token.Length;
+        while (start > 0 && IsSymbolChar(word[start - 1]))
+        {
+            start--;
+        }
+
+        while (end < word.Length && IsSymbolChar(word[end]))
+        {
+            end++;
+        }
+
+        return word[start..end];
     }
 
     private static string CollectWordChars(TextPointer start, LogicalDirection direction)
@@ -136,6 +167,7 @@ internal static class SummaryInlineRenderer
         StringBuilder sb = new StringBuilder();
         TextPointer? cursor = start;
         bool isBackward = direction == LogicalDirection.Backward;
+        char? pendingSurrogate = null;
 
         while (cursor is not null)
         {
@@ -143,12 +175,59 @@ internal static class SummaryInlineRenderer
             if (context == TextPointerContext.Text)
             {
                 string runText = cursor.GetTextInRun(direction);
+                if (runText.Length == 0)
+                {
+                    cursor = cursor.GetNextContextPosition(direction);
+                    continue;
+                }
+
                 bool stopped = false;
                 if (isBackward)
                 {
-                    for (int i = runText.Length - 1; i >= 0; i--)
+                    int i = runText.Length - 1;
+                    if (pendingSurrogate.HasValue)
+                    {
+                        char low = pendingSurrogate.Value;
+                        pendingSurrogate = null;
+                        if (char.IsHighSurrogate(runText[i]) &&
+                            Rune.TryCreate(runText[i], low, out Rune rune) &&
+                            IsWordRune(rune))
+                        {
+                            sb.Append(low);
+                            sb.Append(runText[i]);
+                            i--;
+                        }
+                        else
+                        {
+                            break;
+                        }
+                    }
+
+                    for (; i >= 0; i--)
                     {
                         char ch = runText[i];
+                        if (char.IsLowSurrogate(ch))
+                        {
+                            if (i == 0)
+                            {
+                                pendingSurrogate = ch;
+                                break;
+                            }
+
+                            if (char.IsHighSurrogate(runText[i - 1]) &&
+                                Rune.TryCreate(runText[i - 1], ch, out Rune rune) &&
+                                IsWordRune(rune))
+                            {
+                                sb.Append(ch);
+                                sb.Append(runText[i - 1]);
+                                i--;
+                                continue;
+                            }
+
+                            stopped = true;
+                            break;
+                        }
+
                         if (!IsWordChar(ch))
                         {
                             stopped = true;
@@ -160,9 +239,50 @@ internal static class SummaryInlineRenderer
                 }
                 else
                 {
-                    for (int i = 0; i < runText.Length; i++)
+                    int i = 0;
+                    if (pendingSurrogate.HasValue)
+                    {
+                        char high = pendingSurrogate.Value;
+                        pendingSurrogate = null;
+                        if (char.IsLowSurrogate(runText[i]) &&
+                            Rune.TryCreate(high, runText[i], out Rune rune) &&
+                            IsWordRune(rune))
+                        {
+                            sb.Append(high);
+                            sb.Append(runText[i]);
+                            i++;
+                        }
+                        else
+                        {
+                            break;
+                        }
+                    }
+
+                    for (; i < runText.Length; i++)
                     {
                         char ch = runText[i];
+                        if (char.IsHighSurrogate(ch))
+                        {
+                            if (i == runText.Length - 1)
+                            {
+                                pendingSurrogate = ch;
+                                break;
+                            }
+
+                            if (char.IsLowSurrogate(runText[i + 1]) &&
+                                Rune.TryCreate(ch, runText[i + 1], out Rune rune) &&
+                                IsWordRune(rune))
+                            {
+                                sb.Append(ch);
+                                sb.Append(runText[i + 1]);
+                                i++;
+                                continue;
+                            }
+
+                            stopped = true;
+                            break;
+                        }
+
                         if (!IsWordChar(ch))
                         {
                             stopped = true;
@@ -231,8 +351,15 @@ internal static class SummaryInlineRenderer
 
     private static bool IsWordChar(char ch) =>
         char.IsLetterOrDigit(ch) ||
-        ch is '_' or '#' or '+' or '\'' or '\u2019' or '-' or '.' ||
+        IsSymbolChar(ch) ||
+        ch is '\u200C' or '\u200D' ||
         CharUnicodeInfo.GetUnicodeCategory(ch) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark;
+
+    private static bool IsWordRune(Rune rune) =>
+        Rune.IsLetterOrDigit(rune) ||
+        Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark;
+
+    private static bool IsSymbolChar(char ch) => ch is '_' or '#' or '+' or '\'' or '\u2019' or '-' or '.';
 
     private static Dictionary<string, string> BuildTermLookup(
         IReadOnlyList<string>? relatedTerms,

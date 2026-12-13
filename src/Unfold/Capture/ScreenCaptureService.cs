@@ -36,16 +36,20 @@ public sealed class ScreenCaptureService : IDisposable
         return new ScreenCaptureService(sources, new SelectionCapture());
     }
 
-    public async Task<CaptureContext?> CaptureHoverAsync(ScreenPoint physicalPoint, CancellationToken cancellationToken)
+    public async Task<CaptureContext?> CaptureHoverAsync(
+        ScreenPoint physicalPoint,
+        CancellationToken cancellationToken,
+        CaptureOptions options = default)
     {
-        CaptureAttemptResult result = await CaptureHoverWithFeedbackAsync(physicalPoint, cancellationToken)
+        CaptureAttemptResult result = await CaptureHoverWithFeedbackAsync(physicalPoint, cancellationToken, options)
             .ConfigureAwait(false);
         return result.Context;
     }
 
     public async Task<CaptureAttemptResult> CaptureHoverWithFeedbackAsync(
         ScreenPoint physicalPoint,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CaptureOptions options = default)
     {
         ArgumentNullException.ThrowIfNull(physicalPoint);
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -65,20 +69,26 @@ public sealed class ScreenCaptureService : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
 
             ITextCaptureSource source = _hoverSources[i];
+            if (source is ICaptureBusyAware { IsBusy: true })
+            {
+                // A wedged provider still holds its only slot; go straight to the next source instead of waiting out a timeout.
+                continue;
+            }
+
             CaptureContext? context;
             try
             {
                 if (source is WinRtOcrCapture ocrSource)
                 {
                     (context, CaptureFailureReason reason) = await ocrSource
-                        .TryCaptureAtPointWithReasonAsync(physicalPoint, sourceAppTitle, cancellationToken)
+                        .TryCaptureAtPointWithReasonAsync(physicalPoint, sourceAppTitle, cancellationToken, options)
                         .ConfigureAwait(false);
                     ocrReason = reason;
                 }
                 else
                 {
                     context = await source
-                        .TryCaptureAtPointAsync(physicalPoint, sourceAppTitle, cancellationToken)
+                        .TryCaptureAtPointAsync(physicalPoint, sourceAppTitle, cancellationToken, options)
                         .ConfigureAwait(false);
                 }
             }

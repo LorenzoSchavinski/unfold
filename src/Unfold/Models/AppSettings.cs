@@ -6,6 +6,7 @@ public enum AiProviderKind { Auto, ClaudeCli, CodexCli, LocalMiniAi }
 public enum LockMode { HoverHold, ClickOrKey, Both }
 public enum HoverModifierKey { Alt, Ctrl, Shift }
 public enum SpeedTierKind { Default, Fast, Priority }
+public enum UnfoldMode { Explain, Dictionary }
 
 public sealed record AppearanceSettings
 {
@@ -106,6 +107,7 @@ public sealed record AppSettings
     private const string DefaultLearningToggleShortcutDisplay = "Ctrl+Shift+L";
 
     public bool LearningModeEnabled { get; init; } = true;
+    public UnfoldMode ActiveMode { get; init; } = UnfoldMode.Explain;
     public AiProviderKind Provider { get; init; } = AiProviderKind.Auto;
     public string ClaudeModel { get; init; } = DefaultClaudeModel;
     public string CodexModel { get; init; } = DefaultCodexModel;
@@ -139,6 +141,7 @@ public sealed record AppSettings
 
     public AppSettings Sanitize() => this with
     {
+        ActiveMode = Enum.IsDefined(ActiveMode) ? ActiveMode : UnfoldMode.Explain,
         Provider = Enum.IsDefined(Provider) ? Provider : AiProviderKind.Auto,
         ClaudeModel = string.IsNullOrWhiteSpace(ClaudeModel) ? DefaultClaudeModel : ClaudeModel.Trim(),
         CodexModel = string.IsNullOrWhiteSpace(CodexModel) ? DefaultCodexModel : CodexModel.Trim(),
