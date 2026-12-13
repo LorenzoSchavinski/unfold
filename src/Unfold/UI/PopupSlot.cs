@@ -11,6 +11,8 @@ internal sealed class PopupSlot : IDisposable
 {
     private readonly EventHandler _hoverLockHandler;
     private readonly EventHandler _dismissGraceHandler;
+    private DispatcherTimer? _autoDismissTimer;
+    private EventHandler? _autoDismissHandler;
 
     public PopupSlot(
         PopupCardWindow window,
@@ -24,6 +26,8 @@ internal sealed class PopupSlot : IDisposable
         Window = window ?? throw new ArgumentNullException(nameof(window));
         Context = context ?? throw new ArgumentNullException(nameof(context));
         AnchorPoint = anchorPoint;
+        ClampAnchorPoint = context.AnchorPoint;
+        Depth = window.Depth;
         LookupCts = new CancellationTokenSource();
         HoverLockTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(hoverLockTickIntervalMs) };
         DismissGraceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(dismissGraceDelayMs) };
@@ -39,12 +43,21 @@ internal sealed class PopupSlot : IDisposable
     public CancellationTokenSource LookupCts { get; }
     public CaptureContext Context { get; }
     public ScreenPoint AnchorPoint { get; }
+    public ScreenPoint ClampAnchorPoint { get; set; }
+    public PopupSlot? Parent { get; set; }
+    public int Depth { get; set; }
+    public bool IsTransientNotice { get; init; }
+    public bool IsDragging { get; set; }
+    public bool IsLocked => Window.IsLocked;
+    public long AutoLockedAtMs { get; set; }
     public DispatcherTimer HoverLockTimer { get; }
     public DispatcherTimer DismissGraceTimer { get; }
     public Stopwatch HoverLockStopwatch { get; }
     public bool IsPointerInside { get; set; }
     public bool HasPointerEntered { get; set; }
     public bool IsDismissGraceRunning => DismissGraceTimer.IsEnabled;
+    internal Action? DragStartedHandler { get; set; }
+    internal Action<ScreenPoint>? DragEndedHandler { get; set; }
     public CancellationTokenSource? TranslationCts { get; private set; }
     public string? CachedTargetLanguage { get; private set; }
     public string? CachedTranslatedSummary { get; private set; }
@@ -77,6 +90,38 @@ internal sealed class PopupSlot : IDisposable
         DismissGraceTimer.Stop();
     }
 
+    public void DetachFromParent()
+    {
+        Parent = null;
+        Depth = 0;
+    }
+
+    public void StartAutoDismiss(TimeSpan delay, Action onElapsed)
+    {
+        ArgumentNullException.ThrowIfNull(onElapsed);
+        StopAutoDismiss();
+
+        var timer = new DispatcherTimer { Interval = delay };
+        EventHandler handler = (_, _) =>
+        {
+            StopAutoDismiss();
+            onElapsed();
+        };
+        timer.Tick += handler;
+        _autoDismissTimer = timer;
+        _autoDismissHandler = handler;
+        timer.Start();
+    }
+
+    public void StopAutoDismiss()
+    {
+        if (_autoDismissTimer is null) return;
+        _autoDismissTimer.Stop();
+        if (_autoDismissHandler is not null) _autoDismissTimer.Tick -= _autoDismissHandler;
+        _autoDismissTimer = null;
+        _autoDismissHandler = null;
+    }
+
     public void SetLocked(bool locked)
     {
         StopAllTimers();
@@ -88,7 +133,7 @@ internal sealed class PopupSlot : IDisposable
     {
         Window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
         {
-            if (isActive()) PopupPositioner.ClampToMonitor(Window, Context.AnchorPoint);
+            if (isActive()) PopupPositioner.ClampToMonitor(Window, ClampAnchorPoint);
         }));
     }
 
@@ -169,6 +214,7 @@ internal sealed class PopupSlot : IDisposable
     public void Dispose()
     {
         StopAllTimers();
+        StopAutoDismiss();
         HoverLockTimer.Tick -= _hoverLockHandler;
         DismissGraceTimer.Tick -= _dismissGraceHandler;
 

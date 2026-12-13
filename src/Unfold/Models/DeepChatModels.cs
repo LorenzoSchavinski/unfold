@@ -1,3 +1,6 @@
+using System;
+using System.Collections.Generic;
+
 namespace Unfold.Models;
 
 public sealed record DeepChatContext(
@@ -21,3 +24,9 @@ public sealed record DeepChatReplyResult(
     string SpeedTierUsed,
     long ProviderMs,
     TokenUsage? Usage);
+
+public sealed record SavedChatThread(
+    string ChatKey,
+    DeepChatContext Context,
+    IReadOnlyList<DeepChatTurn> Turns,
+    DateTimeOffset UpdatedAtUtc);

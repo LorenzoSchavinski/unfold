@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -15,23 +18,23 @@ internal static class SummaryInlineRenderer
         @"[\p{L}\p{N}]+",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-    internal static void Render(
-        InlineCollection inlines,
+    public static void Render(
+        TextBlock target,
         string summary,
         IReadOnlyList<string> relatedTerms,
         Func<string, bool> isKnown,
-        bool bionicEnabled,
-        FontWeight baseWeight,
+        bool bionicReading,
         Action<string> onTermHoverStart,
         Action onTermHoverEnd,
         Action<string> onTermClick)
     {
-        ArgumentNullException.ThrowIfNull(inlines);
+        ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(isKnown);
         ArgumentNullException.ThrowIfNull(onTermHoverStart);
         ArgumentNullException.ThrowIfNull(onTermHoverEnd);
         ArgumentNullException.ThrowIfNull(onTermClick);
 
+        InlineCollection inlines = target.Inlines;
         inlines.Clear();
 
         if (string.IsNullOrEmpty(summary))
@@ -39,10 +42,11 @@ internal static class SummaryInlineRenderer
             return;
         }
 
+        FontWeight baseWeight = target.FontWeight;
         Dictionary<string, string> termLookup = BuildTermLookup(relatedTerms, isKnown);
         if (termLookup.Count == 0)
         {
-            AppendTextSegment(inlines, summary, bionicEnabled, baseWeight);
+            AppendPlainText(inlines, summary, bionicReading, baseWeight);
             return;
         }
 
@@ -64,15 +68,19 @@ internal static class SummaryInlineRenderer
         {
             if (match.Index > cursor)
             {
-                AppendTextSegment(inlines, summary.Substring(cursor, match.Index - cursor), bionicEnabled, baseWeight);
+                AppendPlainText(
+                    inlines,
+                    summary.Substring(cursor, match.Index - cursor),
+                    bionicReading,
+                    baseWeight);
             }
 
             string matchedText = match.Value;
             string canonicalTerm = termLookup.TryGetValue(matchedText, out string? mapped) ? mapped : matchedText;
-            inlines.Add(CreateNestedTermSpan(
+            inlines.Add(CreateInteractiveSpan(
                 matchedText,
                 canonicalTerm,
-                bionicEnabled,
+                bionicReading,
                 baseWeight,
                 underline,
                 onTermHoverStart,
@@ -84,9 +92,147 @@ internal static class SummaryInlineRenderer
 
         if (cursor < summary.Length)
         {
-            AppendTextSegment(inlines, summary.Substring(cursor), bionicEnabled, baseWeight);
+            AppendPlainText(
+                inlines,
+                summary.Substring(cursor),
+                bionicReading,
+                baseWeight);
         }
     }
+
+    public static string? TryExtractWordAtPoint(TextBlock textBlock, Point localPoint)
+    {
+        ArgumentNullException.ThrowIfNull(textBlock);
+
+        TextPointer? position = textBlock.GetPositionFromPoint(localPoint, snapToText: false);
+        if (position is null)
+        {
+            return null;
+        }
+
+        // Bionic Reading splits words across adjacent Runs and related terms live inside Spans,
+        // so walk across inline boundaries to reconstruct the full word under the pointer.
+        string prefix = CollectWordChars(position, LogicalDirection.Backward);
+        string suffix = CollectWordChars(position, LogicalDirection.Forward);
+        string cleaned = CleanExtractedWord(string.Concat(prefix, suffix));
+        if (cleaned.Length < 2)
+        {
+            return null;
+        }
+
+        for (int i = 0; i < cleaned.Length; i++)
+        {
+            if (char.IsLetterOrDigit(cleaned[i]))
+            {
+                return cleaned;
+            }
+        }
+
+        return null;
+    }
+
+    private static string CollectWordChars(TextPointer start, LogicalDirection direction)
+    {
+        StringBuilder sb = new StringBuilder();
+        TextPointer? cursor = start;
+        bool isBackward = direction == LogicalDirection.Backward;
+
+        while (cursor is not null)
+        {
+            TextPointerContext context = cursor.GetPointerContext(direction);
+            if (context == TextPointerContext.Text)
+            {
+                string runText = cursor.GetTextInRun(direction);
+                bool stopped = false;
+                if (isBackward)
+                {
+                    for (int i = runText.Length - 1; i >= 0; i--)
+                    {
+                        char ch = runText[i];
+                        if (!IsWordChar(ch))
+                        {
+                            stopped = true;
+                            break;
+                        }
+
+                        sb.Append(ch);
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < runText.Length; i++)
+                    {
+                        char ch = runText[i];
+                        if (!IsWordChar(ch))
+                        {
+                            stopped = true;
+                            break;
+                        }
+
+                        sb.Append(ch);
+                    }
+                }
+
+                if (stopped)
+                {
+                    break;
+                }
+            }
+            else if (context is TextPointerContext.ElementStart or TextPointerContext.ElementEnd)
+            {
+                DependencyObject? element = cursor.GetAdjacentElement(direction);
+                if (element is LineBreak or TextBlock)
+                {
+                    break;
+                }
+            }
+            else
+            {
+                break;
+            }
+
+            cursor = cursor.GetNextContextPosition(direction);
+        }
+
+        if (isBackward && sb.Length > 1)
+        {
+            for (int left = 0, right = sb.Length - 1; left < right; left++, right--)
+            {
+                (sb[left], sb[right]) = (sb[right], sb[left]);
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    private static string CleanExtractedWord(string raw)
+    {
+        int start = 0;
+        int end = raw.Length;
+
+        while (end > start && raw[end - 1] is '\'' or '\u2019' or '-' or '.')
+        {
+            end--;
+        }
+
+        while (start < end && raw[start] is '\'' or '\u2019' or '-' or '.')
+        {
+            if (raw[start] == '.' && start + 1 < end && char.IsLetter(raw[start + 1]) &&
+                (start == 0 || raw[start - 1] != '.'))
+            {
+                break;
+            }
+
+            start++;
+        }
+
+        return raw.Substring(start, end - start);
+    }
+
+    private static bool IsWordChar(char ch) =>
+        char.IsLetterOrDigit(ch) ||
+        ch is '_' or '#' or '+' or '\'' or '\u2019' or '-' or '.' ||
+        CharUnicodeInfo.GetUnicodeCategory(ch) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark;
 
     private static Dictionary<string, string> BuildTermLookup(
         IReadOnlyList<string>? relatedTerms,
@@ -118,10 +264,10 @@ internal static class SummaryInlineRenderer
         return lookup;
     }
 
-    private static Span CreateNestedTermSpan(
+    private static Span CreateInteractiveSpan(
         string displayText,
-        string canonicalTerm,
-        bool bionicEnabled,
+        string lookupTerm,
+        bool bionicReading,
         FontWeight baseWeight,
         TextDecorationCollection underline,
         Action<string> onTermHoverStart,
@@ -134,12 +280,13 @@ internal static class SummaryInlineRenderer
             TextDecorations = underline,
         };
         span.SetResourceReference(TextElement.ForegroundProperty, "AccentTermBrush");
-        AppendTextSegment(span.Inlines, displayText, bionicEnabled, baseWeight);
+
+        AppendPlainText(span.Inlines, displayText, bionicReading, baseWeight);
 
         span.MouseEnter += (_, _) =>
         {
             span.SetResourceReference(TextElement.BackgroundProperty, "AccentTermHoverBgBrush");
-            onTermHoverStart(canonicalTerm);
+            onTermHoverStart(lookupTerm);
         };
 
         span.MouseLeave += (_, _) =>
@@ -151,16 +298,16 @@ internal static class SummaryInlineRenderer
         span.MouseLeftButtonDown += (_, args) =>
         {
             args.Handled = true;
-            onTermClick(canonicalTerm);
+            onTermClick(lookupTerm);
         };
 
         return span;
     }
 
-    private static void AppendTextSegment(
+    private static void AppendPlainText(
         InlineCollection target,
         string text,
-        bool bionicEnabled,
+        bool bionicReading,
         FontWeight baseWeight)
     {
         if (string.IsNullOrEmpty(text))
@@ -168,7 +315,7 @@ internal static class SummaryInlineRenderer
             return;
         }
 
-        if (!bionicEnabled)
+        if (!bionicReading)
         {
             target.Add(new Run(text) { FontWeight = baseWeight });
             return;

@@ -1,8 +1,10 @@
 using System;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Media3D;
 using Unfold.Capture;
 using Unfold.Models;
 
@@ -83,6 +85,43 @@ internal static class PopupCardLayoutHelper
         TryGetPhysicalBounds(window, out Rect bounds, out _) &&
         point.PhysicalX >= bounds.Left && point.PhysicalX <= bounds.Right &&
         point.PhysicalY >= bounds.Top && point.PhysicalY <= bounds.Bottom;
+
+    internal static bool TryGetWordAtPhysicalPoint(
+        PopupCardWindow window,
+        TextBlock summaryText,
+        TextBlock exampleText,
+        bool isNoticeMode,
+        ScreenPoint physicalPoint,
+        out string word)
+    {
+        word = string.Empty;
+        if (!window.IsLoaded || isNoticeMode || window.CurrentDefinition is null) return false;
+
+        Point screenPoint = new Point(physicalPoint.PhysicalX, physicalPoint.PhysicalY);
+        if (TryExtractWordFromTextBlock(summaryText, screenPoint, out word)) return true;
+        return exampleText.IsVisible && TryExtractWordFromTextBlock(exampleText, screenPoint, out word);
+    }
+
+    private static bool TryExtractWordFromTextBlock(TextBlock textBlock, Point screenPoint, out string word)
+    {
+        word = string.Empty;
+        if (!textBlock.IsVisible || textBlock.ActualWidth <= 0 || textBlock.ActualHeight <= 0 ||
+            PresentationSource.FromVisual(textBlock) is null)
+            return false;
+
+        Point localPoint = textBlock.PointFromScreen(screenPoint);
+        if (localPoint.X < 0 || localPoint.Y < 0 ||
+            localPoint.X > textBlock.ActualWidth || localPoint.Y > textBlock.ActualHeight)
+            return false;
+
+        if (SummaryInlineRenderer.TryExtractWordAtPoint(textBlock, localPoint) is { } extracted)
+        {
+            word = extracted;
+            return true;
+        }
+
+        return false;
+    }
 
     internal static void StartPulse(UIElement element)
     {
@@ -171,6 +210,111 @@ internal static class PopupCardLayoutHelper
         ArgumentNullException.ThrowIfNull(button);
         StopPulse(button);
         ApplyButtonStyle(button, content, true, foregroundKey, tooltip, visibility: null);
+    }
+
+    internal static void ApplyKnownButtonState(Button button, bool alreadyKnown)
+    {
+        ArgumentNullException.ThrowIfNull(button);
+        button.IsEnabled = true;
+        button.Content = alreadyKnown ? "Close" : "Got it";
+        button.ToolTip = alreadyKnown
+            ? "Already marked known. Click to close"
+            : "Mark as known and close";
+    }
+
+    internal static void ApplyNoticeChrome(
+        Button lockButton,
+        UIElement lockProgressTrack,
+        ScaleTransform lockProgressScale)
+    {
+        ArgumentNullException.ThrowIfNull(lockButton);
+        ArgumentNullException.ThrowIfNull(lockProgressTrack);
+        ArgumentNullException.ThrowIfNull(lockProgressScale);
+
+        lockButton.Visibility = Visibility.Collapsed;
+        PopupMotionHelper.SetLockProgressVisual(lockProgressTrack, lockProgressScale, 0.0);
+    }
+
+    internal static void ApplyLockedChrome(
+        Border cardBorder,
+        Button lockButton,
+        UIElement lockProgressTrack,
+        ScaleTransform lockProgressScale,
+        bool locked,
+        bool wasLocked)
+    {
+        cardBorder.SetResourceReference(
+            Border.BorderBrushProperty,
+            locked ? "BorderLockedBrush" : "BorderSubtleBrush");
+        lockButton.Content = locked ? "Pinned" : "Pin";
+        lockButton.ToolTip = locked ? "Unpin and close" : "Pin card";
+        lockButton.SetResourceReference(Control.ForegroundProperty, locked ? "AccentMintBrush" : "TextPrimaryBrush");
+        if (locked)
+        {
+            PopupMotionHelper.SetLockProgressVisual(lockProgressTrack, lockProgressScale, 0.0);
+            if (!wasLocked) PopupMotionHelper.PlayLockPulse(cardBorder, lockButton);
+        }
+    }
+
+    internal static bool IsInsideButton(DependencyObject? source)
+    {
+        DependencyObject? current = source;
+        while (current is not null)
+        {
+            if (current is ButtonBase)
+            {
+                return true;
+            }
+
+            current = current is Visual || current is Visual3D
+                ? VisualTreeHelper.GetParent(current) ?? LogicalTreeHelper.GetParent(current)
+                : LogicalTreeHelper.GetParent(current);
+        }
+
+        return false;
+    }
+
+    internal static (string? DocsUrl, string FollowUpPrompt) ApplyExtras(
+        UnfoldDefinition def,
+        AppSettings settings,
+        string? exampleContent,
+        TextBlock exampleText,
+        Border exampleBorder,
+        Button docsLinkButton,
+        Button askDeeperButton,
+        Panel extrasActionsPanel,
+        Panel extrasPanel,
+        bool hasSavedChat = false)
+    {
+        bool showExample = settings.ShowQuickExample && !string.IsNullOrWhiteSpace(exampleContent);
+        exampleText.Text = showExample ? exampleContent!.Trim() : string.Empty;
+        exampleBorder.Visibility = showExample ? Visibility.Visible : Visibility.Collapsed;
+
+        string? docsUrl;
+        Uri? docsUri = null;
+        bool showDocs = settings.ShowOfficialDocsLink && PopupSlot.TryGetHttpsUri(def.OfficialDocsUrl, out docsUri);
+        if (showDocs && docsUri is not null)
+        {
+            docsUrl = docsUri.AbsoluteUri;
+            docsLinkButton.Content = string.IsNullOrWhiteSpace(def.OfficialDocsLabel)
+                ? "Official docs" : def.OfficialDocsLabel.Trim();
+            docsLinkButton.ToolTip = docsUri.AbsoluteUri;
+            docsLinkButton.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            docsUrl = null;
+            docsLinkButton.ToolTip = null;
+            docsLinkButton.Visibility = Visibility.Collapsed;
+        }
+
+        bool showAskDeeper = settings.ShowAskDeeperButton || hasSavedChat;
+        string followUpPrompt = showAskDeeper ? PopupSlot.BuildFollowUpPrompt(def) : string.Empty;
+        askDeeperButton.Content = hasSavedChat ? "Continue chat" : "Ask deeper in chat";
+        askDeeperButton.Visibility = showAskDeeper ? Visibility.Visible : Visibility.Collapsed;
+        extrasActionsPanel.Visibility = (showDocs || showAskDeeper) ? Visibility.Visible : Visibility.Collapsed;
+        extrasPanel.Visibility = (showExample || showDocs || showAskDeeper) ? Visibility.Visible : Visibility.Collapsed;
+        return (docsUrl, followUpPrompt);
     }
 
     private static void ApplyButtonStyle(

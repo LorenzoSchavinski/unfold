@@ -24,11 +24,8 @@ public sealed class DeepChatService
         _debug = debugLogStore ?? throw new ArgumentNullException(nameof(debugLogStore));
     }
 
-    public DeepChatSession CreateSession(DeepChatContext context) =>
-        new(context ?? throw new ArgumentNullException(nameof(context)), _settings, _router, _debug);
-
-    public static string BuildInitialQuestion(DeepChatContext context) =>
-        DeepChatCodexRunner.BuildInitialQuestion(context);
+    public DeepChatSession CreateSession(DeepChatContext context, IReadOnlyList<DeepChatTurn>? initialHistory = null) =>
+        new(context ?? throw new ArgumentNullException(nameof(context)), _settings, _router, _debug, initialHistory);
 
     public static string BuildClipboardPrompt(DeepChatContext context, IReadOnlyList<DeepChatTurn> turns) =>
         DeepChatCodexRunner.BuildClipboardPrompt(context, turns);
@@ -56,14 +53,22 @@ public sealed class DeepChatSession : IDisposable
     private string? _fastPath;
     private SpeedTierKind _claudeSpeed;
     private bool _claudeAllowWebSearch;
+    private bool _claudeNeedsHistoryReplay;
     private int _disposed;
 
-    internal DeepChatSession(DeepChatContext ctx, SettingsStore settings, ProviderRouter router, DebugLogStore debug)
+    internal DeepChatSession(DeepChatContext ctx, SettingsStore settings, ProviderRouter router, DebugLogStore debug, IReadOnlyList<DeepChatTurn>? initialHistory = null)
     {
         _ctx = ctx;
         _settings = settings;
         _router = router;
         _debug = debug;
+        if (initialHistory is { Count: > 0 })
+        {
+            foreach (DeepChatTurn turn in initialHistory)
+            {
+                if (turn is not null && HasText(turn.Text)) _history.Add(new DeepChatTurn(turn.IsUser, turn.Text.Trim()));
+            }
+        }
     }
 
     public DeepChatContext Context => _ctx;
@@ -99,7 +104,7 @@ public sealed class DeepChatSession : IDisposable
             void LogTurn(bool ok, string? err, long provMs, TokenUsage? usage, string raw)
             {
                 if (!_debug.IsEnabled) { _debug.RecordUsageOnly("Chat", usage, false, ok); return; }
-                TokenUsage u = usage ?? TokenUsage.ZeroExact;
+                TokenUsage u = usage ?? TokenUsage.Unknown;
                 _debug.Record(new DebugRequestRecord(
                     Guid.NewGuid(), DateTimeOffset.UtcNow, "Chat", _ctx.Term, _ctx.SourceAppTitle, "DeepChat",
                     provName, model, effort, tier, false, ok, err, 0, queueMs, provMs, ElapsedMs(startTs),
@@ -164,9 +169,7 @@ public sealed class DeepChatSession : IDisposable
                     _history.Add(new DeepChatTurn(false, clean));
                 }
 
-                TokenUsage usage = rawUsage ?? new(
-                    DebugLogStore.EstimateTokens(sys) + DebugLogStore.EstimateTokens(logPrompt),
-                    0, 0, DebugLogStore.EstimateTokens(clean), null, false);
+                TokenUsage usage = rawUsage ?? TokenUsage.Unknown;
 
                 LogTurn(true, null, provMs, usage, clean);
                 return new DeepChatReplyResult(clean, provName, model, effort, tier, provMs, usage);
@@ -216,8 +219,8 @@ public sealed class DeepChatSession : IDisposable
         string prompt;
         try
         {
-            proc = EnsureClaude(model, effort, tier, allowWebSearch, sys, out bool fresh);
-            prompt = fresh ? DeepChatCodexRunner.BuildTranscript(History, msg) : msg;
+            proc = EnsureClaude(model, effort, tier, allowWebSearch, sys, out bool needsReplay);
+            prompt = needsReplay ? DeepChatCodexRunner.BuildTranscript(History, msg) : msg;
         }
         catch (ObjectDisposedException ex) when (IsSessionCancelled())
         {
@@ -265,6 +268,7 @@ public sealed class DeepChatSession : IDisposable
                         onDelta?.Invoke(emittedDelta ? "\n\n" + final : final);
                     }
 
+                    lock (_lock) { _claudeNeedsHistoryReplay = false; }
                     return (final, usage, prompt);
                 }
 
@@ -305,7 +309,7 @@ public sealed class DeepChatSession : IDisposable
         }
     }
 
-    private Process EnsureClaude(string model, string effort, SpeedTierKind tier, bool allowWebSearch, string sys, out bool fresh)
+    private Process EnsureClaude(string model, string effort, SpeedTierKind tier, bool allowWebSearch, string sys, out bool needsReplay)
     {
         lock (_lock)
         {
@@ -313,7 +317,7 @@ public sealed class DeepChatSession : IDisposable
                 _claudeModel == model && _claudeEffort == effort && _claudeSpeed == tier &&
                 _claudeAllowWebSearch == allowWebSearch && _claudeSys == sys)
             {
-                fresh = false;
+                needsReplay = _claudeNeedsHistoryReplay;
                 return _claudeProc;
             }
         }
@@ -324,7 +328,7 @@ public sealed class DeepChatSession : IDisposable
 
         lock (_lock) { _stderr.Clear(); }
 
-        ProcessStartInfo si = ClaudeCliProtocol.BuildStartInfo(exe, model, effort, tier, EnsureFastFile, allowWebSearch: allowWebSearch);
+        ProcessStartInfo si = ClaudeCliProtocol.BuildStartInfo(exe, model, effort, tier, EnsureFastFile, allowWebSearch: allowWebSearch, allowWebFetch: allowWebSearch);
         DeepChatCodexRunner.ApplySystemPrompt(si, sys);
 
         var proc = new Process { StartInfo = si };
@@ -350,6 +354,8 @@ public sealed class DeepChatSession : IDisposable
             _claudeSpeed = tier;
             _claudeAllowWebSearch = allowWebSearch;
             _claudeSys = sys;
+            _claudeNeedsHistoryReplay = _history.Count > 0;
+            needsReplay = _claudeNeedsHistoryReplay;
         }
 
         _ = Task.Run(async () =>
@@ -369,7 +375,6 @@ public sealed class DeepChatSession : IDisposable
             catch { }
         });
 
-        fresh = true;
         return proc;
     }
 
@@ -427,6 +432,7 @@ public sealed class DeepChatSession : IDisposable
             _claudeSys = null;
             _claudeSpeed = SpeedTierKind.Default;
             _claudeAllowWebSearch = false;
+            _claudeNeedsHistoryReplay = false;
         }
 
         DeepChatCodexRunner.KillProcess(proc, dispose: true);

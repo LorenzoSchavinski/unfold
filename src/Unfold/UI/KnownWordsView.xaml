@@ -87,7 +87,8 @@
 
       <Grid Grid.Column="1">
         <TextBox x:Name="KnownWordsSearchTextBox" Style="{DynamicResource DarkTextBoxStyle}"
-                 TextChanged="KnownWordsSearchTextBox_TextChanged" />
+                 TextChanged="KnownWordsSearchTextBox_TextChanged"
+                 PreviewKeyDown="SearchTextBox_PreviewKeyDown" />
         <TextBlock x:Name="SearchPlaceholderText" Text="Search recent words..." FontSize="12.5"
                    Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"
                    Margin="10,0,10,0" IsHitTestVisible="False" />
@@ -103,8 +104,12 @@
           <ItemsControl.ItemTemplate>
             <DataTemplate>
               <Border Style="{StaticResource WordRowBorderStyle}"
+                      Cursor="Hand"
+                      Focusable="True"
                       MouseEnter="WordRow_MouseEnter"
-                      MouseLeave="WordRow_MouseLeave">
+                      MouseLeave="WordRow_MouseLeave"
+                      MouseLeftButtonUp="WordRow_MouseLeftButtonUp"
+                      KeyDown="WordRow_KeyDown">
                 <Grid>
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -129,10 +134,15 @@
                                TextTrimming="CharacterEllipsis" />
                   </StackPanel>
 
-                  <Button Grid.Column="1" Content="{Binding ActionLabel}" ToolTip="{Binding ActionToolTip}"
-                          Tag="{Binding}" Style="{DynamicResource SubtleButtonStyle}"
-                          Padding="10,5" FontSize="12" VerticalAlignment="Center"
-                          Click="RowActionButton_Click" />
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Chat" Style="{DynamicResource SubtleButtonStyle}" Padding="8,4"
+                            Margin="0,0,6,0" Visibility="{Binding ChatButtonVisibility}" Tag="{Binding}"
+                            Click="RowChatButton_Click" ToolTip="Reopen saved Ask Deeper chat" />
+                    <Button Content="{Binding ActionLabel}" ToolTip="{Binding ActionToolTip}"
+                            Tag="{Binding}" Style="{DynamicResource SubtleButtonStyle}"
+                            Padding="10,5" FontSize="12" VerticalAlignment="Center"
+                            Click="RowActionButton_Click" />
+                  </StackPanel>
                 </Grid>
               </Border>
             </DataTemplate>

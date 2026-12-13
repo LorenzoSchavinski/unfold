@@ -55,7 +55,12 @@
 
             <StackPanel Margin="14,12,14,12">
             <!-- Header row -->
-            <Grid>
+            <Border x:Name="HeaderDragArea"
+                    Margin="-14,-12,-14,-4"
+                    Padding="14,12,14,4"
+                    Background="Transparent"
+                    PreviewMouseLeftButtonDown="HeaderDragArea_PreviewMouseLeftButtonDown">
+                <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -103,6 +108,7 @@
                     <Button x:Name="LockButton"
                             Style="{DynamicResource SubtleButtonStyle}"
                             Content="Pin"
+                            ToolTip="Pin card"
                             FontSize="11"
                             Padding="8,3"
                             VerticalAlignment="Top"
@@ -111,7 +117,8 @@
                             Focusable="False"
                             Click="LockButton_Click" />
                 </StackPanel>
-            </Grid>
+                </Grid>
+            </Border>
 
             <!-- Body definition / status -->
             <TextBlock x:Name="SummaryTextBlock"

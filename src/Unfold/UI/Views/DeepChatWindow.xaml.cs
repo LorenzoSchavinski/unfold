@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,7 +18,6 @@ namespace Unfold.UI.Views;
 public sealed partial class DeepChatWindow : Window
 {
     private const int StreamRenderIntervalMs = 50;
-    private const int CopyFeedbackDurationMs = 1500;
     private const double AutoScrollThresholdPx = 36.0;
 
     private static readonly Func<string, bool> NeverKnown = static _ => false;
@@ -28,22 +26,24 @@ public sealed partial class DeepChatWindow : Window
 
     private readonly DeepChatContext _context;
     private readonly SettingsStore _settingsStore;
+    private readonly ChatHistoryStore? _chatHistoryStore;
     private readonly DeepChatSession _session;
     private readonly List<DeepChatTurn> _turns = new();
     private readonly List<AssistantBubbleEntry> _assistantBubbles = new();
     private readonly object _streamGate = new();
     private readonly StringBuilder _streamBuffer = new();
     private readonly DispatcherTimer _streamRenderTimer;
-    private readonly DispatcherTimer _copyFeedbackTimer;
 
     private CancellationTokenSource? _activeTurnCts;
     private AssistantBubbleEntry? _streamingBubble;
     private bool _streamDirty;
     private bool _isStreaming;
-    private bool _hasStartedInitialTurn;
     private bool _isClosed;
 
-    public DeepChatWindow(DeepChatContext context, DeepChatService chatService, SettingsStore settingsStore)
+    public string ChatKey => ChatHistoryStore.BuildKey(_context.Term, _context.Topic);
+
+    public DeepChatWindow(DeepChatContext context, DeepChatService chatService, SettingsStore settingsStore,
+        ChatHistoryStore? chatHistoryStore = null, IReadOnlyList<DeepChatTurn>? savedTurns = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(chatService);
@@ -51,18 +51,15 @@ public sealed partial class DeepChatWindow : Window
 
         _context = context;
         _settingsStore = settingsStore;
-        _session = chatService.CreateSession(_context);
+        _chatHistoryStore = chatHistoryStore;
+        _session = chatService.CreateSession(_context, savedTurns);
 
         InitializeComponent();
-
         _streamRenderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(StreamRenderIntervalMs) };
         _streamRenderTimer.Tick += StreamRenderTimer_Tick;
 
-        _copyFeedbackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(CopyFeedbackDurationMs) };
-        _copyFeedbackTimer.Tick += CopyFeedbackTimer_Tick;
-
         PopulateHeader();
-
+        RestoreSavedTurns(savedTurns);
         _settingsStore.SettingsChanged += OnSettingsChanged;
         Loaded += OnWindowLoaded;
     }
@@ -79,7 +76,6 @@ public sealed partial class DeepChatWindow : Window
         Loaded -= OnWindowLoaded;
         _settingsStore.SettingsChanged -= OnSettingsChanged;
         _streamRenderTimer.Stop();
-        _copyFeedbackTimer.Stop();
         CancelActiveTurn();
         _session.Dispose();
         base.OnClosed(e);
@@ -87,7 +83,11 @@ public sealed partial class DeepChatWindow : Window
 
     private void PopulateHeader()
     {
-        TermTitleText.Text = string.IsNullOrWhiteSpace(_context.Term) ? "Ask Deeper" : _context.Term.Trim();
+        string term = string.IsNullOrWhiteSpace(_context.Term) ? string.Empty : _context.Term.Trim();
+        TermTitleText.Text = term.Length == 0 ? "Ask Deeper" : term;
+        EmptyStateHint.Text = term.Length == 0
+            ? "Ask anything about this card. Its context is already loaded."
+            : $"Ask anything about \"{term}\". The card above is already included as context.";
 
         if (!string.IsNullOrWhiteSpace(_context.Topic))
         {
@@ -108,16 +108,42 @@ public sealed partial class DeepChatWindow : Window
         if (contextLine.Length > 0)
         {
             ContextSummaryText.Text = contextLine;
-            ContextSummaryText.ToolTip = contextLine;
+            var tipText = new TextBlock
+            {
+                Text = contextLine,
+                MaxWidth = 360,
+                TextWrapping = TextWrapping.Wrap,
+            };
+            tipText.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+            var tip = new ToolTip { Content = tipText, Padding = new Thickness(10, 8, 10, 8) };
+            tip.SetResourceReference(Control.BackgroundProperty, "SurfaceElevatedBrush");
+            tip.SetResourceReference(Control.BorderBrushProperty, "BorderSubtleBrush");
+            ContextSummaryText.ToolTip = tip;
             ContextSummaryText.Visibility = Visibility.Visible;
         }
     }
 
     private void OnWindowLoaded(object sender, RoutedEventArgs e)
     {
-        if (_hasStartedInitialTurn || _isClosed) return;
-        _hasStartedInitialTurn = true;
-        _ = RunTurnAsync(DeepChatService.BuildInitialQuestion(_context), addUserBubble: false);
+        if (_isClosed) return;
+        if (_turns.Count > 0) MessagesScrollViewer.ScrollToEnd();
+        InputTextBox.Focus();
+        Keyboard.Focus(InputTextBox);
+    }
+
+    private void RestoreSavedTurns(IReadOnlyList<DeepChatTurn>? savedTurns)
+    {
+        if (savedTurns is not { Count: > 0 }) return;
+        foreach (DeepChatTurn turn in savedTurns)
+        {
+            if (turn is null || string.IsNullOrWhiteSpace(turn.Text)) continue;
+            string text = turn.Text.Trim();
+            _turns.Add(new DeepChatTurn(turn.IsUser, text));
+            if (turn.IsUser) AddUserBubble(text);
+            else RenderAssistantText(CreateAssistantBubble(), text);
+        }
+
+        if (_turns.Count > 0) EmptyStateHint.Visibility = Visibility.Collapsed;
     }
 
     private void OnSettingsChanged(AppSettings updated)
@@ -136,41 +162,8 @@ public sealed partial class DeepChatWindow : Window
     {
         if (_isClosed) return;
         WindowChromeHelper.ApplyThemeTitleBar(this, _settingsStore.Current.Appearance);
-
         foreach (AssistantBubbleEntry entry in _assistantBubbles)
-        {
-            if (!entry.IsThinking && !entry.IsError && entry.RawText.Length > 0)
-            {
-                RenderAssistantText(entry, entry.RawText);
-            }
-        }
-    }
-
-    private void CopyButton_Click(object sender, RoutedEventArgs e)
-    {
-        string prompt = DeepChatService.BuildClipboardPrompt(_context, _turns);
-        try
-        {
-            Clipboard.SetText(prompt);
-            ShowCopyFeedback("Copied");
-        }
-        catch (ExternalException)
-        {
-            ShowCopyFeedback("Busy");
-        }
-    }
-
-    private void ShowCopyFeedback(string label)
-    {
-        CopyButton.Content = label;
-        _copyFeedbackTimer.Stop();
-        _copyFeedbackTimer.Start();
-    }
-
-    private void CopyFeedbackTimer_Tick(object? sender, EventArgs e)
-    {
-        _copyFeedbackTimer.Stop();
-        CopyButton.Content = "Copy";
+            if (!entry.IsThinking && !entry.IsError && entry.RawText.Length > 0) RenderAssistantText(entry, entry.RawText);
     }
 
     private void InputTextBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -182,25 +175,15 @@ public sealed partial class DeepChatWindow : Window
     private void InputTextBox_FocusChanged(object sender, KeyboardFocusChangedEventArgs e) =>
         UpdatePlaceholderVisibility();
 
-    private void UpdatePlaceholderVisibility()
-    {
+    private void UpdatePlaceholderVisibility() =>
         PlaceholderText.Visibility = string.IsNullOrEmpty(InputTextBox.Text) && !InputTextBox.IsKeyboardFocused
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-    }
+            ? Visibility.Visible : Visibility.Collapsed;
 
     private void InputTextBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape && _isStreaming)
-        {
-            e.Handled = true;
-            CancelActiveTurn();
-            return;
-        }
-
+        if (e.Key == Key.Escape && _isStreaming) { e.Handled = true; CancelActiveTurn(); return; }
         if (e.Key != Key.Enter) return;
         e.Handled = true;
-
         if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0)
         {
             int start = InputTextBox.SelectionStart;
@@ -209,19 +192,13 @@ public sealed partial class DeepChatWindow : Window
             InputTextBox.CaretIndex = start + nl.Length;
             return;
         }
-
         if (!_isStreaming) TrySendInput();
     }
 
     private void SendButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_isStreaming)
-        {
-            CancelActiveTurn();
-            return;
-        }
-
-        TrySendInput();
+        if (_isStreaming) CancelActiveTurn();
+        else TrySendInput();
     }
 
     private void TrySendInput()
@@ -231,18 +208,15 @@ public sealed partial class DeepChatWindow : Window
 
         InputTextBox.Clear();
         UpdatePlaceholderVisibility();
-        _ = RunTurnAsync(text, addUserBubble: true);
+        EmptyStateHint.Visibility = Visibility.Collapsed;
+        _turns.Add(new DeepChatTurn(true, text));
+        AddUserBubble(text);
+        _ = RunTurnAsync(text);
     }
 
-    private async Task RunTurnAsync(string question, bool addUserBubble)
+    private async Task RunTurnAsync(string question)
     {
         if (_isClosed || _isStreaming) return;
-
-        if (addUserBubble)
-        {
-            _turns.Add(new DeepChatTurn(true, question));
-            AddUserBubble(question);
-        }
 
         AssistantBubbleEntry bubble = AddAssistantBubble();
         ScrollToBottom(force: true);
@@ -263,6 +237,7 @@ public sealed partial class DeepChatWindow : Window
         try
         {
             DeepChatReplyResult result = await _session.SendTurnAsync(question, OnStreamDelta, cts.Token);
+            _chatHistoryStore?.Save(_context, _session.History);
             if (_isClosed) return;
 
             string finalText = !string.IsNullOrWhiteSpace(result.ReplyText)
@@ -322,7 +297,6 @@ public sealed partial class DeepChatWindow : Window
         if (partial.Length > 0)
         {
             RenderAssistantText(bubble, partial);
-            _turns.Add(new DeepChatTurn(false, partial));
             bubble.BadgeText.Text = "Stopped";
             bubble.BadgeText.Visibility = Visibility.Visible;
             return;
@@ -336,30 +310,15 @@ public sealed partial class DeepChatWindow : Window
     private void OnStreamDelta(string delta)
     {
         if (string.IsNullOrEmpty(delta)) return;
-
-        lock (_streamGate)
-        {
-            _streamBuffer.Append(delta);
-            _streamDirty = true;
-        }
+        lock (_streamGate) { _streamBuffer.Append(delta); _streamDirty = true; }
     }
 
     private void StreamRenderTimer_Tick(object? sender, EventArgs e)
     {
         if (_isClosed || _streamingBubble is null) return;
-
         string? snapshot = null;
-        lock (_streamGate)
-        {
-            if (_streamDirty)
-            {
-                snapshot = _streamBuffer.ToString();
-                _streamDirty = false;
-            }
-        }
-
+        lock (_streamGate) { if (_streamDirty) { snapshot = _streamBuffer.ToString(); _streamDirty = false; } }
         if (snapshot is null) return;
-
         bool stickToBottom = IsNearBottom();
         FinishThinking(_streamingBubble);
         RenderAssistantText(_streamingBubble, snapshot);
@@ -368,11 +327,7 @@ public sealed partial class DeepChatWindow : Window
 
     private string DrainStreamBuffer()
     {
-        lock (_streamGate)
-        {
-            _streamDirty = false;
-            return _streamBuffer.ToString();
-        }
+        lock (_streamGate) { _streamDirty = false; return _streamBuffer.ToString(); }
     }
 
     private void SetStreamingState(bool streaming)
@@ -399,36 +354,33 @@ public sealed partial class DeepChatWindow : Window
         MessagesPanel.Children.Add(card);
     }
 
+    private AssistantBubbleEntry CreateAssistantBubble()
+    {
+        TextBlock body = new() { Style = (Style)FindResource("BubbleBodyTextStyle") };
+        StackPanel cardContent = new();
+        cardContent.Children.Add(body);
+        Border card = new() { Style = (Style)FindResource("AssistantBubbleBorderStyle"), Child = cardContent };
+        TextBlock badge = new() { Style = (Style)FindResource("AssistantBadgeTextStyle") };
+        StackPanel container = new() { HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 18, 10) };
+        container.Children.Add(card);
+        container.Children.Add(badge);
+        MessagesPanel.Children.Add(container);
+        AssistantBubbleEntry entry = new(container, card, cardContent, body, badge);
+        _assistantBubbles.Add(entry);
+        return entry;
+    }
+
     private AssistantBubbleEntry AddAssistantBubble()
     {
-        TextBlock body = new() { Text = "Thinking...", Style = (Style)FindResource("BubbleBodyTextStyle") };
-        body.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
-
-        DoubleAnimation pulse = new(1.0, 0.42, new Duration(TimeSpan.FromMilliseconds(750)))
+        AssistantBubbleEntry entry = CreateAssistantBubble();
+        entry.IsThinking = true;
+        entry.BodyText.Text = "Thinking...";
+        entry.BodyText.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
+        entry.BodyText.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, 0.42, new Duration(TimeSpan.FromMilliseconds(750)))
         {
             AutoReverse = true,
             RepeatBehavior = RepeatBehavior.Forever,
-        };
-        body.BeginAnimation(OpacityProperty, pulse);
-
-        StackPanel cardContent = new();
-        cardContent.Children.Add(body);
-
-        Border card = new() { Style = (Style)FindResource("AssistantBubbleBorderStyle"), Child = cardContent };
-        TextBlock badge = new() { Style = (Style)FindResource("AssistantBadgeTextStyle") };
-
-        StackPanel container = new()
-        {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            Margin = new Thickness(0, 0, 18, 10),
-        };
-        container.Children.Add(card);
-        container.Children.Add(badge);
-
-        MessagesPanel.Children.Add(container);
-
-        AssistantBubbleEntry entry = new(container, card, cardContent, body, badge);
-        _assistantBubbles.Add(entry);
+        });
         return entry;
     }
 
@@ -445,27 +397,16 @@ public sealed partial class DeepChatWindow : Window
     {
         entry.RawText = text;
         entry.IsError = false;
-
         AppSettings settings = _settingsStore.Current;
-        FontWeight baseWeight = ThemeApplicator.ParseFontWeight(settings.Appearance.PopupFontWeight);
-
+        entry.BodyText.FontWeight = ThemeApplicator.ParseFontWeight(settings.Appearance.PopupFontWeight);
         SummaryInlineRenderer.Render(
-            entry.BodyText.Inlines,
-            text,
-            Array.Empty<string>(),
-            NeverKnown,
-            settings.BionicReadingEnabled,
-            baseWeight,
-            NoOpTerm,
-            NoOp,
-            NoOpTerm);
+            entry.BodyText, text, Array.Empty<string>(), NeverKnown, settings.BionicReadingEnabled, NoOpTerm, NoOp, NoOpTerm);
     }
 
     private void ShowBubbleError(AssistantBubbleEntry entry, string message, string retryQuestion)
     {
         entry.IsError = true;
         entry.RawText = string.Empty;
-
         entry.Card.SetResourceReference(Border.BorderBrushProperty, "DangerBrush");
         entry.BodyText.Inlines.Clear();
         entry.BodyText.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
@@ -473,21 +414,17 @@ public sealed partial class DeepChatWindow : Window
 
         Button retryButton = new()
         {
-            Content = "Retry",
-            Style = (Style)FindResource("SubtleButtonStyle"),
-            Padding = new Thickness(10, 4, 10, 4),
-            FontSize = 11.5,
-            Margin = new Thickness(0, 8, 0, 0),
-            HorizontalAlignment = HorizontalAlignment.Left,
+            Content = "Retry", Style = (Style)FindResource("SubtleButtonStyle"),
+            Padding = new Thickness(10, 4, 10, 4), FontSize = 11.5,
+            Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left,
         };
         retryButton.Click += (_, _) =>
         {
             if (_isStreaming || _isClosed) return;
             MessagesPanel.Children.Remove(entry.Container);
             _assistantBubbles.Remove(entry);
-            _ = RunTurnAsync(retryQuestion, addUserBubble: false);
+            _ = RunTurnAsync(retryQuestion);
         };
-
         entry.CardContent.Children.Add(retryButton);
     }
 
@@ -517,19 +454,14 @@ public sealed partial class DeepChatWindow : Window
             ? string.Empty
             : value.Replace("\r\n", " ", StringComparison.Ordinal).Replace('\n', ' ').Replace('\r', ' ').Trim();
 
-    private sealed class AssistantBubbleEntry(
-        StackPanel container,
-        Border card,
-        StackPanel cardContent,
-        TextBlock bodyText,
-        TextBlock badgeText)
+    private sealed class AssistantBubbleEntry(StackPanel container, Border card, StackPanel cardContent, TextBlock bodyText, TextBlock badgeText)
     {
         internal StackPanel Container { get; } = container;
         internal Border Card { get; } = card;
         internal StackPanel CardContent { get; } = cardContent;
         internal TextBlock BodyText { get; } = bodyText;
         internal TextBlock BadgeText { get; } = badgeText;
-        internal bool IsThinking { get; set; } = true;
+        internal bool IsThinking { get; set; }
         internal bool IsError { get; set; }
         internal string RawText { get; set; } = string.Empty;
     }

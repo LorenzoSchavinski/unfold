@@ -10,16 +10,16 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <ApplicationIcon>Assets\Unfold.ico</ApplicationIcon>
+    <ApplicationIcon>..\..\assets\unfold.ico</ApplicationIcon>
     <AssemblyName>Unfold</AssemblyName>
     <RootNamespace>Unfold</RootNamespace>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <Product>Unfold</Product>
     <Description>Nested hover explanations for Windows</Description>
   </PropertyGroup>
 
   <ItemGroup>
-    <Resource Include="Assets\Unfold.ico" />
+    <Resource Include="$(ApplicationIcon)" Link="Assets\Unfold.ico" />
   </ItemGroup>
 
 </Project>

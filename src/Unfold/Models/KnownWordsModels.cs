@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace Unfold.Models;
 
@@ -12,5 +13,6 @@ public sealed record KnownWordEntry(
 public sealed record CachedDefinitionEntry(
     string CacheKey,
     UnfoldDefinition Definition,
-    DateTimeOffset SavedAtUtc
+    DateTimeOffset SavedAtUtc,
+    IReadOnlyList<string>? ContextKeys = null
 );

@@ -1,11 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
+using Unfold.Capture;
 using Unfold.Models;
 using Unfold.Storage;
 
@@ -22,6 +22,7 @@ public partial class KnownWordsView : UserControl, IDisposable
     private readonly KnownWordsStore _knownWordsStore;
     private readonly DefinitionCacheStore _cacheStore;
     private readonly SettingsStore? _settingsStore;
+    private readonly ChatHistoryStore? _chatHistoryStore;
     private readonly DispatcherTimer _hoverPreviewTimer;
 
     private LibraryTab _activeTab = LibraryTab.Recent;
@@ -31,11 +32,19 @@ public partial class KnownWordsView : UserControl, IDisposable
     private bool _isInitialized;
     private bool _isDisposed;
 
-    public KnownWordsView(KnownWordsStore knownWordsStore, DefinitionCacheStore cacheStore, SettingsStore? settingsStore = null)
+    public event Action<UnfoldDefinition, string?, ScreenPoint>? OpenSavedCardRequested;
+    public event Action<SavedChatThread>? OpenSavedChatRequested;
+
+    public KnownWordsView(
+        KnownWordsStore knownWordsStore,
+        DefinitionCacheStore cacheStore,
+        SettingsStore? settingsStore = null,
+        ChatHistoryStore? chatHistoryStore = null)
     {
         _knownWordsStore = knownWordsStore ?? throw new ArgumentNullException(nameof(knownWordsStore));
         _cacheStore = cacheStore ?? throw new ArgumentNullException(nameof(cacheStore));
         _settingsStore = settingsStore;
+        _chatHistoryStore = chatHistoryStore;
 
         _hoverPreviewTimer = new DispatcherTimer
         {
@@ -48,16 +57,13 @@ public partial class KnownWordsView : UserControl, IDisposable
 
         _knownWordsStore.Changed += OnStoreChanged;
         _cacheStore.Changed += OnStoreChanged;
+        if (_chatHistoryStore is not null) _chatHistoryStore.Changed += OnStoreChanged;
         RefreshList();
     }
 
     public void OnActivated()
     {
-        if (_isDisposed)
-        {
-            return;
-        }
-
+        if (_isDisposed) return;
         KnownWordsFeedbackText.Visibility = Visibility.Collapsed;
         HidePreview();
         RefreshList();
@@ -65,46 +71,29 @@ public partial class KnownWordsView : UserControl, IDisposable
 
     public void Dispose()
     {
-        if (_isDisposed)
-        {
-            return;
-        }
-
+        if (_isDisposed) return;
         _isDisposed = true;
         DetachHostWindow();
         HidePreview();
         _hoverPreviewTimer.Tick -= HoverPreviewTimer_Tick;
         _knownWordsStore.Changed -= OnStoreChanged;
         _cacheStore.Changed -= OnStoreChanged;
+        if (_chatHistoryStore is not null) _chatHistoryStore.Changed -= OnStoreChanged;
     }
 
     private void OnStoreChanged()
     {
-        if (_isDisposed)
-        {
-            return;
-        }
-
+        if (_isDisposed) return;
         if (!Dispatcher.CheckAccess())
         {
-            if (!Dispatcher.HasShutdownStarted)
-            {
-                Dispatcher.BeginInvoke(new Action(RefreshIfAlive));
-            }
-
+            if (!Dispatcher.HasShutdownStarted) Dispatcher.BeginInvoke(new Action(RefreshIfAlive));
             return;
         }
 
         RefreshList();
     }
 
-    private void RefreshIfAlive()
-    {
-        if (!_isDisposed)
-        {
-            RefreshList();
-        }
-    }
+    private void RefreshIfAlive() { if (!_isDisposed) RefreshList(); }
 
     private void RefreshList()
     {
@@ -188,17 +177,21 @@ public partial class KnownWordsView : UserControl, IDisposable
 
             string normalizedTerm = KnownWordsStore.NormalizeTerm(def.Term);
             bool isKnown = knownTerms.Contains(normalizedTerm);
+            SavedChatThread? savedChat = null;
+            bool hasSavedChat = _chatHistoryStore?.TryGet(def.Term, topic, out savedChat) == true;
 
             rows.Add(new WordRow(
                 normalizedTerm,
                 def.Term,
                 topic,
                 string.IsNullOrWhiteSpace(topic) ? Visibility.Collapsed : Visibility.Visible,
-                FormatRelativeTime(entry.SavedAtUtc),
+                KnownWordsPreviewHelper.FormatRelativeTime(entry.SavedAtUtc),
                 isKnown ? "Known ✓" : "Mark known",
                 isKnown ? "Remove from known words" : "Mark this word as known",
                 isKnown,
-                entry));
+                entry,
+                savedChat,
+                hasSavedChat ? Visibility.Visible : Visibility.Collapsed));
         }
 
         return rows;
@@ -223,16 +216,21 @@ public partial class KnownWordsView : UserControl, IDisposable
                 continue;
             }
 
+            SavedChatThread? savedChat = null;
+            bool hasSavedChat = _chatHistoryStore?.TryGet(entry.DisplayTerm, topic, out savedChat) == true;
+
             rows.Add(new WordRow(
                 entry.NormalizedTerm,
                 entry.DisplayTerm,
                 topic,
                 string.IsNullOrWhiteSpace(topic) ? Visibility.Collapsed : Visibility.Visible,
-                $"Added {FormatRelativeTime(entry.MarkedKnownAtUtc)}",
+                $"Added {KnownWordsPreviewHelper.FormatRelativeTime(entry.MarkedKnownAtUtc)}",
                 "Restore",
                 "Remove from known words",
                 true,
-                cached));
+                cached,
+                savedChat,
+                hasSavedChat ? Visibility.Visible : Visibility.Collapsed));
         }
 
         return rows;
@@ -240,71 +238,45 @@ public partial class KnownWordsView : UserControl, IDisposable
 
     private void TabButton_Checked(object sender, RoutedEventArgs e)
     {
-        if (!_isInitialized || _isDisposed)
-        {
-            return;
-        }
-
-        _activeTab = ReferenceEquals(sender, KnownTabButton)
-            ? LibraryTab.Known
-            : LibraryTab.Recent;
-
+        if (!_isInitialized || _isDisposed) return;
+        _activeTab = ReferenceEquals(sender, KnownTabButton) ? LibraryTab.Known : LibraryTab.Recent;
         HidePreview();
         RefreshList();
     }
 
     private void KnownWordsSearchTextBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        if (_isDisposed)
-        {
-            return;
-        }
-
+        if (_isDisposed) return;
         SearchPlaceholderText.Visibility = string.IsNullOrEmpty(KnownWordsSearchTextBox.Text)
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+            ? Visibility.Visible : Visibility.Collapsed;
         RefreshList();
+    }
+
+    private void SearchTextBox_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (_isDisposed || e.IsRepeat || e.Key != Key.Enter) return;
+        if (KnownWordsItemsControl.ItemsSource is IReadOnlyList<WordRow> { Count: > 0 } rows)
+        {
+            TryOpenSavedCard(rows[0], null);
+            e.Handled = true;
+        }
     }
 
     private void KnownWordsScrollViewer_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
-        if (e.VerticalChange != 0 || e.HorizontalChange != 0)
-        {
-            HidePreview();
-        }
+        if (e.VerticalChange != 0 || e.HorizontalChange != 0) HidePreview();
     }
 
-    private void KnownWordsView_Loaded(object sender, RoutedEventArgs e)
-    {
-        if (_isDisposed)
-        {
-            return;
-        }
+    private void KnownWordsView_Loaded(object sender, RoutedEventArgs e) { if (!_isDisposed) AttachHostWindow(); }
 
-        AttachHostWindow();
-    }
-
-    private void KnownWordsView_Unloaded(object sender, RoutedEventArgs e)
-    {
-        DetachHostWindow();
-        HidePreview();
-    }
+    private void KnownWordsView_Unloaded(object sender, RoutedEventArgs e) { DetachHostWindow(); HidePreview(); }
 
     private void AttachHostWindow()
     {
         Window? hostWindow = Window.GetWindow(this);
-        if (ReferenceEquals(_hostWindow, hostWindow))
-        {
-            return;
-        }
-
+        if (ReferenceEquals(_hostWindow, hostWindow)) return;
         DetachHostWindow();
-
-        if (hostWindow is null)
-        {
-            return;
-        }
-
+        if (hostWindow is null) return;
         _hostWindow = hostWindow;
         _hostWindow.Deactivated += HostWindow_DeactivatedOrMoved;
         _hostWindow.LocationChanged += HostWindow_DeactivatedOrMoved;
@@ -312,45 +284,61 @@ public partial class KnownWordsView : UserControl, IDisposable
 
     private void DetachHostWindow()
     {
-        if (_hostWindow is null)
-        {
-            return;
-        }
-
+        if (_hostWindow is null) return;
         _hostWindow.Deactivated -= HostWindow_DeactivatedOrMoved;
         _hostWindow.LocationChanged -= HostWindow_DeactivatedOrMoved;
         _hostWindow = null;
     }
 
-    private void HostWindow_DeactivatedOrMoved(object? sender, EventArgs e)
-    {
-        HidePreview();
-    }
+    private void HostWindow_DeactivatedOrMoved(object? sender, EventArgs e) => HidePreview();
 
-    private void KnownWordsView_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
-    {
-        if (!IsVisible)
-        {
-            HidePreview();
-        }
-    }
+    private void KnownWordsView_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e) { if (!IsVisible) HidePreview(); }
 
     private void WordRow_MouseEnter(object sender, MouseEventArgs e)
     {
-        if (_isDisposed || sender is not Border { DataContext: WordRow row } rowBorder)
-        {
-            return;
-        }
-
+        if (_isDisposed || sender is not Border { DataContext: WordRow row } rowBorder) return;
         _pendingPreviewRow = row;
         _pendingPreviewTarget = rowBorder;
         _hoverPreviewTimer.Stop();
         _hoverPreviewTimer.Start();
     }
 
-    private void WordRow_MouseLeave(object sender, MouseEventArgs e)
+    private void WordRow_MouseLeave(object sender, MouseEventArgs e) => HidePreview();
+
+    private void WordRow_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
+        if (_isDisposed || sender is not Border { DataContext: WordRow row } rowBorder) return;
+        if (KnownWordsPreviewHelper.IsInsideButton(e.OriginalSource as DependencyObject, rowBorder)) return;
+
+        rowBorder.Focus();
+        TryOpenSavedCard(row, rowBorder);
+        e.Handled = true;
+    }
+
+    private void WordRow_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (_isDisposed || e.IsRepeat || e.Key != Key.Enter || sender is not Border { DataContext: WordRow row } rowBorder) return;
+        TryOpenSavedCard(row, rowBorder);
+        e.Handled = true;
+    }
+
+    private void TryOpenSavedCard(WordRow row, FrameworkElement? sourceElement)
+    {
+        ScreenPoint anchor = KnownWordsPreviewHelper.ComputeCardAnchor(
+            DefinitionPreviewPopup,
+            sourceElement,
+            KnownWordsItemsControl);
         HidePreview();
+        CachedDefinitionEntry? cached = row.CachedEntry ?? _cacheStore.TryFindLatestForTerm(row.DisplayTerm);
+        if (cached?.Definition is null)
+        {
+            KnownWordsFeedbackText.Text = "Summary no longer in cache";
+            KnownWordsFeedbackText.Visibility = Visibility.Visible;
+            return;
+        }
+
+        KnownWordsFeedbackText.Visibility = Visibility.Collapsed;
+        OpenSavedCardRequested?.Invoke(cached.Definition, "Words", anchor);
     }
 
     private void HoverPreviewTimer_Tick(object? sender, EventArgs e)
@@ -370,79 +358,23 @@ public partial class KnownWordsView : UserControl, IDisposable
         CachedDefinitionEntry? entry = _pendingPreviewRow.CachedEntry
             ?? _cacheStore.TryFindLatestForTerm(_pendingPreviewRow.DisplayTerm);
 
+        PreviewElements elements = new(
+            PreviewTermText,
+            PreviewTopicText,
+            PreviewTopicPill,
+            PreviewSummaryText,
+            PreviewExampleText,
+            PreviewExampleBorder,
+            PreviewMetaText);
+
+        bool hasSavedChat = _pendingPreviewRow.SavedChat is not null;
         if (entry is not null)
         {
-            UnfoldDefinition def = entry.Definition;
-            PreviewTermText.Text = def.Term;
-
-            if (!string.IsNullOrWhiteSpace(def.Topic))
-            {
-                PreviewTopicText.Text = def.Topic;
-                PreviewTopicPill.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                PreviewTopicPill.Visibility = Visibility.Collapsed;
-            }
-
-            bool bionicEnabled = _settingsStore?.Current.BionicReadingEnabled == true;
-            FontWeight baseWeight = _settingsStore is not null
-                ? ThemeApplicator.ParseFontWeight(_settingsStore.Current.Appearance.PopupFontWeight)
-                : (TryFindResource("PopupBodyFontWeight") is FontWeight weight ? weight : FontWeights.Normal);
-
-            PreviewSummaryText.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
-            PreviewSummaryText.FontStyle = FontStyles.Normal;
-            PreviewSummaryText.LineHeight = double.IsFinite(PreviewSummaryText.FontSize)
-                ? Math.Round(PreviewSummaryText.FontSize * 1.48)
-                : 19;
-            PreviewSummaryText.Inlines.Clear();
-            SummaryInlineRenderer.Render(
-                PreviewSummaryText.Inlines,
-                def.Summary,
-                Array.Empty<string>(),
-                static _ => false,
-                bionicEnabled,
-                baseWeight,
-                static _ => { },
-                static () => { },
-                static _ => { });
-
-            if (!string.IsNullOrWhiteSpace(def.QuickExample))
-            {
-                PreviewExampleText.Text = def.QuickExample;
-                PreviewExampleBorder.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                PreviewExampleBorder.Visibility = Visibility.Collapsed;
-            }
-
-            PreviewMetaText.Text = $"{FormatRelativeTime(entry.SavedAtUtc)} · hover preview · from cache";
-            PreviewMetaText.Visibility = Visibility.Visible;
+            KnownWordsPreviewHelper.PopulateCachedPreview(in elements, entry, _settingsStore, this, hasSavedChat);
         }
         else
         {
-            PreviewTermText.Text = _pendingPreviewRow.DisplayTerm;
-
-            if (!string.IsNullOrWhiteSpace(_pendingPreviewRow.Topic))
-            {
-                PreviewTopicText.Text = _pendingPreviewRow.Topic;
-                PreviewTopicPill.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                PreviewTopicPill.Visibility = Visibility.Collapsed;
-            }
-
-            PreviewSummaryText.Inlines.Clear();
-            PreviewSummaryText.Text = "Summary no longer in cache";
-            PreviewSummaryText.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
-            PreviewSummaryText.FontStyle = FontStyles.Italic;
-            PreviewSummaryText.LineHeight = double.IsFinite(PreviewSummaryText.FontSize)
-                ? Math.Round(PreviewSummaryText.FontSize * 1.48)
-                : 19;
-            PreviewExampleBorder.Visibility = Visibility.Collapsed;
-            PreviewMetaText.Visibility = Visibility.Collapsed;
+            KnownWordsPreviewHelper.PopulateMissingPreview(in elements, _pendingPreviewRow.DisplayTerm, _pendingPreviewRow.Topic, hasSavedChat);
         }
 
         DefinitionPreviewPopup.PlacementTarget = _pendingPreviewTarget;
@@ -459,6 +391,19 @@ public partial class KnownWordsView : UserControl, IDisposable
         {
             DefinitionPreviewPopup.IsOpen = false;
         }
+    }
+
+    private void RowChatButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isDisposed || sender is not Button { Tag: WordRow row }) return;
+
+        SavedChatThread? thread = _chatHistoryStore?.TryGet(row.DisplayTerm, row.Topic, out SavedChatThread? fresh) == true
+            ? fresh
+            : row.SavedChat;
+
+        HidePreview();
+        e.Handled = true;
+        if (thread is not null) OpenSavedChatRequested?.Invoke(thread);
     }
 
     private void RowActionButton_Click(object sender, RoutedEventArgs e)
@@ -496,36 +441,6 @@ public partial class KnownWordsView : UserControl, IDisposable
         KnownWordsFeedbackText.Visibility = Visibility.Visible;
     }
 
-    private static string FormatRelativeTime(DateTimeOffset timestampUtc)
-    {
-        DateTimeOffset nowUtc = DateTimeOffset.UtcNow;
-        TimeSpan elapsed = nowUtc - timestampUtc;
-
-        if (elapsed.TotalSeconds < 60)
-        {
-            return "just now";
-        }
-
-        if (elapsed.TotalMinutes < 60)
-        {
-            return $"{(int)elapsed.TotalMinutes}m ago";
-        }
-
-        if (elapsed.TotalHours < 24)
-        {
-            return $"{(int)elapsed.TotalHours}h ago";
-        }
-
-        if (elapsed.TotalDays < 7)
-        {
-            return $"{(int)elapsed.TotalDays}d ago";
-        }
-
-        DateTimeOffset local = timestampUtc.ToLocalTime();
-        string format = local.Year == nowUtc.ToLocalTime().Year ? "MMM d" : "MMM d, yyyy";
-        return local.ToString(format, CultureInfo.CurrentCulture);
-    }
-
     private sealed record WordRow(
         string NormalizedTerm,
         string DisplayTerm,
@@ -535,6 +450,8 @@ public partial class KnownWordsView : UserControl, IDisposable
         string ActionLabel,
         string ActionToolTip,
         bool IsKnown,
-        CachedDefinitionEntry? CachedEntry
+        CachedDefinitionEntry? CachedEntry,
+        SavedChatThread? SavedChat,
+        Visibility ChatButtonVisibility
     );
 }

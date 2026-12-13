@@ -33,6 +33,7 @@ internal sealed class CliRateLimiter
 
     public async Task<T> ExecuteAsync<T>(
         Func<bool> tryAbortIfPreloadOnly,
+        Func<bool> tryAbortBeforeStart,
         Func<long, CancellationToken, Task<T>> operation,
         CancellationToken cancellationToken)
     {
@@ -44,14 +45,24 @@ internal sealed class CliRateLimiter
             await _cliGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             gateAcquired = true;
 
+            if (tryAbortBeforeStart())
+            {
+                throw new OperationCanceledException(cancellationToken);
+            }
+
             int delayMs = PrepareCliCallSlot();
             while (delayMs > 0)
             {
                 await Task.Delay(delayMs, cancellationToken).ConfigureAwait(false);
+                if (tryAbortBeforeStart())
+                {
+                    throw new OperationCanceledException(cancellationToken);
+                }
+
                 delayMs = GetRemainingSpacingMs();
             }
 
-            RecordCliCallStart(tryAbortIfPreloadOnly);
+            RecordCliCallStart(tryAbortIfPreloadOnly, tryAbortBeforeStart);
             callStarted = true;
 
             long queueWaitMs = (long)Stopwatch.GetElapsedTime(queueStart).TotalMilliseconds;
@@ -109,7 +120,7 @@ internal sealed class CliRateLimiter
         return elapsed >= MinCliSpacingMs ? 0 : (int)(MinCliSpacingMs - elapsed);
     }
 
-    private void RecordCliCallStart(Func<bool> tryAbortIfPreloadOnly)
+    private void RecordCliCallStart(Func<bool> tryAbortIfPreloadOnly, Func<bool> tryAbortBeforeStart)
     {
         int remaining;
         lock (_rateLock)
@@ -120,7 +131,7 @@ internal sealed class CliRateLimiter
 
         // Invoke outside _rateLock to avoid nesting entry.Gate inside _rateLock;
         // _cliGate already serializes all callers that enqueue timestamps.
-        if (remaining < MinRemainingSlotsForPreload && tryAbortIfPreloadOnly())
+        if (tryAbortBeforeStart() || (remaining < MinRemainingSlotsForPreload && tryAbortIfPreloadOnly()))
         {
             throw new OperationCanceledException();
         }

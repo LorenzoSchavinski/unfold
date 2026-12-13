@@ -38,6 +38,15 @@ public sealed class ScreenCaptureService : IDisposable
 
     public async Task<CaptureContext?> CaptureHoverAsync(ScreenPoint physicalPoint, CancellationToken cancellationToken)
     {
+        CaptureAttemptResult result = await CaptureHoverWithFeedbackAsync(physicalPoint, cancellationToken)
+            .ConfigureAwait(false);
+        return result.Context;
+    }
+
+    public async Task<CaptureAttemptResult> CaptureHoverWithFeedbackAsync(
+        ScreenPoint physicalPoint,
+        CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(physicalPoint);
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
@@ -48,16 +57,30 @@ public sealed class ScreenCaptureService : IDisposable
             physicalPoint.PhysicalX,
             physicalPoint.PhysicalY);
 
+        bool hadUnexpectedException = false;
+        CaptureFailureReason? ocrReason = null;
+
         for (int i = 0; i < _hoverSources.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            ITextCaptureSource source = _hoverSources[i];
             CaptureContext? context;
             try
             {
-                context = await _hoverSources[i]
-                    .TryCaptureAtPointAsync(physicalPoint, sourceAppTitle, cancellationToken)
-                    .ConfigureAwait(false);
+                if (source is WinRtOcrCapture ocrSource)
+                {
+                    (context, CaptureFailureReason reason) = await ocrSource
+                        .TryCaptureAtPointWithReasonAsync(physicalPoint, sourceAppTitle, cancellationToken)
+                        .ConfigureAwait(false);
+                    ocrReason = reason;
+                }
+                else
+                {
+                    context = await source
+                        .TryCaptureAtPointAsync(physicalPoint, sourceAppTitle, cancellationToken)
+                        .ConfigureAwait(false);
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -65,22 +88,41 @@ public sealed class ScreenCaptureService : IDisposable
             }
             catch (Exception)
             {
+                hadUnexpectedException = true;
                 continue;
             }
 
             if (context is not null && !string.IsNullOrWhiteSpace(context.Term))
             {
-                return context with { CaptureMs = stopwatch.ElapsedMilliseconds };
+                return new CaptureAttemptResult(
+                    context with { CaptureMs = stopwatch.ElapsedMilliseconds },
+                    CaptureFailureReason.None,
+                    physicalPoint);
             }
         }
 
-        return null;
+        CaptureFailureReason finalReason = ocrReason switch
+        {
+            CaptureFailureReason.OcrUnavailable => CaptureFailureReason.OcrUnavailable,
+            CaptureFailureReason.NoTextAtCursor => CaptureFailureReason.NoTextAtCursor,
+            CaptureFailureReason.CaptureBlocked => CaptureFailureReason.CaptureBlocked,
+            _ => hadUnexpectedException ? CaptureFailureReason.CaptureBlocked : CaptureFailureReason.NoTextAtCursor
+        };
+
+        return new CaptureAttemptResult(null, finalReason, physicalPoint);
     }
 
-    public Task<CaptureContext?> CaptureSelectionAsync(CancellationToken cancellationToken)
+    public async Task<CaptureContext?> CaptureSelectionAsync(CancellationToken cancellationToken)
+    {
+        CaptureAttemptResult result = await CaptureSelectionWithFeedbackAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return result.Context;
+    }
+
+    public Task<CaptureAttemptResult> CaptureSelectionWithFeedbackAsync(CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return _selectionCapture.CaptureCurrentSelectionAsync(cancellationToken);
+        return _selectionCapture.CaptureSelectionWithFeedbackAsync(cancellationToken);
     }
 
     public void Dispose()

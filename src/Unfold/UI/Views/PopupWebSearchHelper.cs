@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
 using System.Windows.Threading;
 using Unfold.Models;
 using Unfold.Services;
@@ -12,16 +13,134 @@ namespace Unfold.UI;
 internal static class PopupWebSearchHelper
 {
     private const long StreamDispatchThrottleMs = 45;
+    private const double CardShadowMarginDip = 10.0;
 
     internal readonly record struct LookupHost(
         SettingsStore Settings,
         KnownWordsStore Known,
         UnfoldLookupService Lookup,
+        ChatHistoryStore? ChatHistory,
         Dictionary<PopupSlot, CancellationTokenSource> LookupCts,
         Func<bool> IsDisposed,
         Func<PopupSlot, CancellationToken, bool> IsLive,
         Action<PopupSlot> Clamp,
         Action SyncWatch);
+
+    public static bool HasSavedChat(ChatHistoryStore? chatHistory, UnfoldDefinition? def) =>
+        def is not null && chatHistory?.HasChat(def.Term, def.Topic ?? string.Empty) == true;
+
+    public static bool IsPointerInsideVisibleCard(PopupSlot s, ScreenPoint cursor)
+    {
+        if (!s.Window.TryGetPhysicalBounds(out Rect bounds, out double dpiScale)) return false;
+        double inset = CardShadowMarginDip * dpiScale;
+        return cursor.PhysicalX >= bounds.Left + inset && cursor.PhysicalX <= bounds.Right - inset &&
+               cursor.PhysicalY >= bounds.Top + inset && cursor.PhysicalY <= bounds.Bottom - inset;
+    }
+
+    public static void RefreshOpenCardsForKnownChange(
+        List<PopupSlot> slots, SettingsStore settings, KnownWordsStore known, Action<PopupSlot> clamp)
+    {
+        AppSettings cfg = settings.Current;
+        for (int i = 0; i < slots.Count; i++)
+        {
+            PopupSlot open = slots[i];
+            if (open.Window.CurrentDefinition is null) continue;
+            open.Window.RefreshForSettings(cfg, known.IsKnown);
+            clamp(open);
+        }
+    }
+
+    public static void RefreshOpenChatStates(
+        List<PopupSlot> slots, ChatHistoryStore? chatHistory, Action<PopupSlot> clamp)
+    {
+        for (int i = 0; i < slots.Count; i++)
+        {
+            PopupSlot s = slots[i];
+            if (s.Window.CurrentDefinition is not { } def) continue;
+            s.Window.SetHasSavedChat(HasSavedChat(chatHistory, def));
+            clamp(s);
+        }
+    }
+
+    public static void LoadOrApplyCached(LookupHost host, PopupSlot s, Action showWindow)
+    {
+        if (host.Lookup.TryGetCached(s.Context, out UnfoldDefinition? cached) && cached is not null)
+        {
+            s.Window.SetDefinition(
+                cached,
+                host.Settings.Current,
+                host.Known.IsKnown,
+                canSearchWeb: host.Lookup.SupportsWebSearch(),
+                hasAlternateVersion: false,
+                hasSavedChat: HasSavedChat(host.ChatHistory, cached));
+            showWindow();
+            host.Clamp(s);
+            host.SyncWatch();
+            host.Lookup.PreloadRelatedTerms(cached, s.Context.SourceAppTitle);
+            if (host.Lookup.ShouldAutoUpgradeCached(cached))
+            {
+                s.SetPreliminaryDefinition(cached);
+                s.Window.SetWebSearchState(searching: true);
+                _ = SearchWebAsync(host, s, s.Context, cached, fallbackPass1: cached);
+            }
+            return;
+        }
+
+        s.Window.SetLoading(s.Context.Term, isWarming: !host.Lookup.IsCurrentEngineWarm());
+        showWindow();
+        host.SyncWatch();
+        _ = LoadAsync(host, s);
+    }
+
+    public static void ShowSavedPinned(
+        LookupHost host,
+        List<PopupSlot> slots,
+        Func<CaptureContext, PopupSlot> createSlot,
+        UnfoldDefinition definition,
+        string? sourceAppTitle,
+        ScreenPoint anchor)
+    {
+        List<ScreenPoint>? pinnedTopLefts = null;
+        for (int i = 0; i < slots.Count; i++)
+        {
+            PopupSlot o = slots[i];
+            if (!o.IsLocked || o.Parent is not null) continue;
+            if (!o.IsTransientNotice && o.Window.CurrentDefinition is { } d &&
+                string.Equals(d.Term, definition.Term, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(d.Topic, definition.Topic, StringComparison.OrdinalIgnoreCase))
+            {
+                o.Window.Topmost = false;
+                o.Window.Topmost = true;
+                slots.RemoveAt(i);
+                slots.Add(o);
+                return;
+            }
+
+            (pinnedTopLefts ??= new List<ScreenPoint>()).Add(PopupPositioner.GetWindowTopLeftPhysical(o.Window));
+        }
+
+        var ctx = new CaptureContext(
+            definition.Term,
+            definition.Summary,
+            string.IsNullOrWhiteSpace(sourceAppTitle) ? "Words" : sourceAppTitle,
+            anchor,
+            CaptureTriggerKind.Selection,
+            definition.Topic);
+
+        PopupSlot s = createSlot(ctx);
+        s.SetLocked(true);
+        s.Window.SetDefinition(
+            definition,
+            host.Settings.Current,
+            host.Known.IsKnown,
+            host.Lookup.SupportsWebSearch(),
+            false,
+            HasSavedChat(host.ChatHistory, definition));
+        slots.Add(s);
+        PopupPositioner.ShowSavedPinned(s.Window, anchor, pinnedTopLefts?.Count ?? 0, pinnedTopLefts);
+        s.ClampAnchorPoint = PopupPositioner.GetWindowTopLeftPhysical(s.Window);
+        host.SyncWatch();
+    }
 
     public static async Task LoadAsync(LookupHost host, PopupSlot s)
     {
@@ -45,7 +164,8 @@ internal static class PopupWebSearchHelper
             host.Settings.Current,
             host.Known.IsKnown,
             canSearchWeb: host.Lookup.SupportsWebSearch(),
-            hasAlternateVersion: hasAlt);
+            hasAlternateVersion: hasAlt,
+            hasSavedChat: HasSavedChat(host.ChatHistory, def));
         host.Clamp(s);
         host.Lookup.PreloadRelatedTerms(def, s.Context.SourceAppTitle);
     }
@@ -62,15 +182,19 @@ internal static class PopupWebSearchHelper
                     host.Settings.Current,
                     host.Known.IsKnown,
                     canSearchWeb: host.Lookup.SupportsWebSearch(),
-                    hasAlternateVersion: true);
+                    hasAlternateVersion: true,
+                    hasSavedChat: HasSavedChat(host.ChatHistory, next));
                 host.Clamp(s);
             }
             return;
         }
 
         if (!host.Lookup.SupportsWebSearch()) return;
-        s.SetLocked(true);
-        host.SyncWatch();
+        if (!s.IsLocked)
+        {
+            s.SetLocked(true);
+            host.SyncWatch();
+        }
 
         UnfoldDefinition? existingDef = s.Window.CurrentDefinition;
         string? defTerm = existingDef?.Term;
@@ -78,6 +202,37 @@ internal static class PopupWebSearchHelper
         s.Window.SetWebSearchState(searching: true);
         host.Clamp(s);
         _ = SearchWebAsync(host, s, ctx, existingDef);
+    }
+
+    public static bool TryLookupWordInPopup(
+        bool isDisposed,
+        List<PopupSlot> slots,
+        ScreenPoint physicalPoint,
+        Action<PopupSlot, string, ScreenPoint> openChild)
+    {
+        if (isDisposed || slots.Count == 0) return false;
+
+        for (int i = slots.Count - 1; i >= 0; i--)
+        {
+            PopupSlot slot = slots[i];
+            if (!slot.Window.TryGetPhysicalBounds(out Rect bounds, out double dpiScale)) continue;
+
+            // Exclude the 10 DIP transparent shadow margin so hovering app text near a card edge falls through.
+            double inset = 10.0 * dpiScale;
+            if (physicalPoint.PhysicalX < bounds.Left + inset || physicalPoint.PhysicalX > bounds.Right - inset ||
+                physicalPoint.PhysicalY < bounds.Top + inset || physicalPoint.PhysicalY > bounds.Bottom - inset)
+                continue;
+
+            if (!slot.IsTransientNotice &&
+                slot.Window.TryGetWordAtPhysicalPoint(physicalPoint, out string word))
+            {
+                openChild(slot, word, physicalPoint);
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
     public static void CancelLookupCts(Dictionary<PopupSlot, CancellationTokenSource> lookupCts, PopupSlot s)
@@ -89,10 +244,10 @@ internal static class PopupWebSearchHelper
     }
 
     private static async Task SearchWebAsync(
-        LookupHost host, PopupSlot s, CaptureContext searchCtx, UnfoldDefinition? existingDef)
+        LookupHost host, PopupSlot s, CaptureContext searchCtx, UnfoldDefinition? existingDef, UnfoldDefinition? fallbackPass1 = null)
     {
         if (await ExecuteLookupAsync(
-            host, s, searchCtx, (ct, p, st, _) => host.Lookup.SearchWebAsync(searchCtx, ct, p, st)) is not { } def)
+            host, s, searchCtx, (ct, p, st, _) => host.Lookup.SearchWebAsync(searchCtx, ct, p, st, fallbackPass1)) is not { } def)
             return;
 
         if (def.FoundWebInfo)
@@ -106,7 +261,8 @@ internal static class PopupWebSearchHelper
                 host.Settings.Current,
                 host.Known.IsKnown,
                 canSearchWeb: false,
-                hasAlternateVersion: s.HasAlternateWebVersion);
+                hasAlternateVersion: s.HasAlternateWebVersion,
+                hasSavedChat: HasSavedChat(host.ChatHistory, def));
         }
         else if (existingDef is not null)
         {
@@ -119,7 +275,8 @@ internal static class PopupWebSearchHelper
                 host.Settings.Current,
                 host.Known.IsKnown,
                 canSearchWeb: false,
-                hasAlternateVersion: false);
+                hasAlternateVersion: false,
+                hasSavedChat: HasSavedChat(host.ChatHistory, def));
         }
 
         host.Clamp(s);
@@ -186,7 +343,8 @@ internal static class PopupWebSearchHelper
                     host.Settings.Current,
                     host.Known.IsKnown,
                     canSearchWeb: host.Lookup.SupportsWebSearch(),
-                    hasAlternateVersion: false);
+                    hasAlternateVersion: false,
+                    hasSavedChat: HasSavedChat(host.ChatHistory, preliminary));
                 s.Window.SetWebSearchState(searching: true);
                 host.Clamp(s);
             });

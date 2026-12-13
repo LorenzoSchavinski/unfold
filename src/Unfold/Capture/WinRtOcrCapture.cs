@@ -80,6 +80,18 @@ public sealed class WinRtOcrCapture : ITextCaptureSource
         string sourceAppTitle,
         CancellationToken cancellationToken)
     {
+        (CaptureContext? context, _) = await TryCaptureAtPointWithReasonAsync(
+            physicalPoint,
+            sourceAppTitle,
+            cancellationToken).ConfigureAwait(false);
+        return context;
+    }
+
+    internal async Task<(CaptureContext? Context, CaptureFailureReason Reason)> TryCaptureAtPointWithReasonAsync(
+        ScreenPoint physicalPoint,
+        string sourceAppTitle,
+        CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         Stopwatch stopwatch = Stopwatch.StartNew();
 
@@ -89,7 +101,7 @@ public sealed class WinRtOcrCapture : ITextCaptureSource
             OcrEngine? engine = GetOrCreateEngine(languageSetting);
             if (engine is null)
             {
-                return null;
+                return (null, CaptureFailureReason.OcrUnavailable);
             }
 
             NativeMethods.RECT bounds = NativeMethods.GetVirtualScreenBounds();
@@ -97,7 +109,7 @@ public sealed class WinRtOcrCapture : ITextCaptureSource
             int boundsHeight = bounds.Bottom - bounds.Top;
             if (boundsWidth <= 0 || boundsHeight <= 0)
             {
-                return null;
+                return (null, CaptureFailureReason.CaptureBlocked);
             }
 
             int cropWidth = Math.Min(CropWidth, boundsWidth);
@@ -141,20 +153,20 @@ public sealed class WinRtOcrCapture : ITextCaptureSource
             (OcrLine Line, int WordIndex)? hit = FindWordAtPoint(result, scaledX, scaledY);
             if (hit is null)
             {
-                return null;
+                return (null, CaptureFailureReason.NoTextAtCursor);
             }
 
             string stitched = StitchCompoundWord(hit.Value.Line, hit.Value.WordIndex);
             string term = TermTextSanitizer.CleanTerm(stitched);
             if (string.IsNullOrEmpty(term))
             {
-                return null;
+                return (null, CaptureFailureReason.NoTextAtCursor);
             }
 
             string rawParagraph = string.Join("\n", result.Lines.Select(static line => line.Text));
             string paragraph = TermTextSanitizer.ExtractParagraphWindow(rawParagraph, term);
 
-            return new CaptureContext(
+            var context = new CaptureContext(
                 term,
                 paragraph,
                 sourceAppTitle,
@@ -162,14 +174,15 @@ public sealed class WinRtOcrCapture : ITextCaptureSource
                 CaptureTriggerKind.Hover,
                 CaptureSource: Name,
                 CaptureMs: stopwatch.ElapsedMilliseconds);
+            return (context, CaptureFailureReason.None);
         }
         catch (Win32Exception)
         {
-            return null;
+            return (null, CaptureFailureReason.CaptureBlocked);
         }
         catch (COMException)
         {
-            return null;
+            return (null, CaptureFailureReason.CaptureBlocked);
         }
     }
 

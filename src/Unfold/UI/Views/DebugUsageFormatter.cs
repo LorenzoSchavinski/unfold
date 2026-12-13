@@ -17,29 +17,30 @@ internal static class DebugUsageFormatter
         if (entry.FromCache)
             return "0 tok (cached)";
 
+        if (!entry.HasExactUsage)
+            return AppendCost("tokens unknown", entry.CostUsd);
+
         if (!entry.Succeeded && entry.TotalTokens == 0)
             return "0 tok";
 
-        string prefix = entry.HasExactUsage ? string.Empty : "~";
         string baseSummary = string.Create(
             Inv,
-            $"{prefix}{entry.InputTokens:N0} in \u00B7 {prefix}{entry.OutputTokens:N0} out");
+            $"{entry.InputTokens:N0} in \u00B7 {entry.OutputTokens:N0} out");
 
         return AppendCost(baseSummary, entry.CostUsd);
     }
 
     public static string FormatInspectorTokenSummary(DebugRequestRecord entry)
     {
-        if (IsTranslation(entry.Kind) || entry.FromCache || (!entry.Succeeded && entry.TotalTokens == 0))
+        if (IsTranslation(entry.Kind) || entry.FromCache || !entry.HasExactUsage || (!entry.Succeeded && entry.TotalTokens == 0))
             return FormatRowTokenSummary(entry);
 
         if (entry.CacheReadTokens <= 0 && entry.CacheWriteTokens <= 0)
             return FormatRowTokenSummary(entry);
 
-        string prefix = entry.HasExactUsage ? string.Empty : "~";
         string baseSummary = string.Create(
             Inv,
-            $"{prefix}{entry.InputTokens:N0} in ({entry.CacheReadTokens:N0} read, {entry.CacheWriteTokens:N0} write) \u00B7 {prefix}{entry.OutputTokens:N0} out");
+            $"{entry.InputTokens:N0} in ({entry.CacheReadTokens:N0} read, {entry.CacheWriteTokens:N0} write) \u00B7 {entry.OutputTokens:N0} out");
 
         return AppendCost(baseSummary, entry.CostUsd);
     }
@@ -72,11 +73,10 @@ internal static class DebugUsageFormatter
         return string.Join(", ", parts);
     }
 
-    public static string FormatInputMain(SessionUsageTotals t)
-    {
-        string prefix = t.HasEstimatedEntries ? "~" : string.Empty;
-        return string.Create(Inv, $"{prefix}{t.InputTokens:N0}");
-    }
+    public static string FormatInputMain(SessionUsageTotals t) =>
+        t.UnknownUsageRequests > 0 && t.InputTokens == 0
+            ? "unknown"
+            : FormatCount(t.InputTokens);
 
     public static string FormatInputSub(SessionUsageTotals t)
     {
@@ -86,16 +86,21 @@ internal static class DebugUsageFormatter
         return "no cache yet";
     }
 
-    public static string FormatOutputMain(SessionUsageTotals t)
-    {
-        string prefix = t.HasEstimatedEntries ? "~" : string.Empty;
-        return string.Create(Inv, $"{prefix}{t.OutputTokens:N0}");
-    }
+    public static string FormatOutputMain(SessionUsageTotals t) =>
+        t.UnknownUsageRequests > 0 && t.OutputTokens == 0
+            ? "unknown"
+            : FormatCount(t.OutputTokens);
 
     public static string FormatOutputSub(SessionUsageTotals t)
     {
-        string prefix = t.HasEstimatedEntries ? "~" : string.Empty;
-        return string.Create(Inv, $"{prefix}{t.TotalTokens:N0} total");
+        if (t.UnknownUsageRequests > 0)
+        {
+            return t.TotalTokens == 0
+                ? string.Create(Inv, $"{t.UnknownUsageRequests:N0} unknown")
+                : string.Create(Inv, $"{FormatCount(t.TotalTokens)} reported \u00B7 {t.UnknownUsageRequests:N0} unknown");
+        }
+
+        return string.Create(Inv, $"{FormatCount(t.TotalTokens)} total");
     }
 
     public static string FormatCostMain(SessionUsageTotals t) =>
@@ -109,6 +114,9 @@ internal static class DebugUsageFormatter
             return string.Create(Inv, $"{t.CostReportedRequests:N0}/{t.AiRequests:N0} reported");
         return "api equiv";
     }
+
+    private static string FormatCount(long count) =>
+        string.Create(Inv, $"{count:N0}");
 
     private static bool IsTranslation(string? kind) =>
         string.Equals(kind, "Translation", StringComparison.OrdinalIgnoreCase);

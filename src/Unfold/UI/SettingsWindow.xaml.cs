@@ -24,10 +24,14 @@ public partial class SettingsWindow : Window
     private bool _reopenedGuideFromHelp;
     private int _activeTabIndex;
 
+    public event Action<UnfoldDefinition, string?, ScreenPoint>? OpenSavedCardRequested;
+    public event Action<SavedChatThread>? OpenSavedChatRequested;
+
     public SettingsWindow(
         SettingsStore settingsStore,
         KnownWordsStore knownWordsStore,
         DefinitionCacheStore cacheStore,
+        ChatHistoryStore chatHistoryStore,
         UnfoldLookupService lookupService,
         DebugLogStore debugLogStore,
         LocalAiRuntimeManager localAiRuntimeManager,
@@ -47,6 +51,11 @@ public partial class SettingsWindow : Window
         if (cacheStore is null)
         {
             throw new ArgumentNullException(nameof(cacheStore));
+        }
+
+        if (chatHistoryStore is null)
+        {
+            throw new ArgumentNullException(nameof(chatHistoryStore));
         }
 
         if (lookupService is null)
@@ -78,7 +87,9 @@ public partial class SettingsWindow : Window
 
         _generalView = new GeneralSettingsView(settingsStore, lookupService, localAiRuntimeManager, localAiServerClient);
         _appearanceView = new AppearanceSettingsView(settingsStore);
-        _knownWordsView = new KnownWordsView(knownWordsStore, cacheStore, settingsStore);
+        _knownWordsView = new KnownWordsView(knownWordsStore, cacheStore, settingsStore, chatHistoryStore);
+        _knownWordsView.OpenSavedCardRequested += OnKnownWordsOpenSavedCardRequested;
+        _knownWordsView.OpenSavedChatRequested += OnKnownWordsOpenSavedChatRequested;
         _debugView = new DebugLogView(settingsStore, debugLogStore);
 
         ContentHost.Children.Add(_generalView);
@@ -185,6 +196,8 @@ public partial class SettingsWindow : Window
         Activated -= OnWindowActivated;
         _settingsStore.SettingsChanged -= OnSettingsChanged;
         _firstRunBanner.DismissRequested -= OnGuideDismissRequested;
+        _knownWordsView.OpenSavedCardRequested -= OnKnownWordsOpenSavedCardRequested;
+        _knownWordsView.OpenSavedChatRequested -= OnKnownWordsOpenSavedChatRequested;
         _generalView.Dispose();
         _appearanceView.Dispose();
         _knownWordsView.Dispose();
@@ -293,5 +306,15 @@ public partial class SettingsWindow : Window
     private void OnGuideDismissRequested()
     {
         SelectTab(_activeTabIndex);
+    }
+
+    private void OnKnownWordsOpenSavedCardRequested(UnfoldDefinition definition, string? sourceAppTitle, ScreenPoint anchor)
+    {
+        OpenSavedCardRequested?.Invoke(definition, sourceAppTitle, anchor);
+    }
+
+    private void OnKnownWordsOpenSavedChatRequested(SavedChatThread thread)
+    {
+        OpenSavedChatRequested?.Invoke(thread);
     }
 }

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Unfold.Models;
@@ -45,6 +44,12 @@ public sealed class UnfoldLookupService : IDisposable
         return _router.WarmUpActiveAsync(_settings.Current, cancellationToken);
     }
 
+    public bool TryGetCached(CaptureContext context, out UnfoldDefinition? definition)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return LookupContextKeyHelper.TryGetCachedCore(_cache, _debug, context, _settings.Current, out definition);
+    }
+
     public async Task<UnfoldDefinition> LookupAsync(
         CaptureContext context, CancellationToken cancellationToken,
         Action<string>? onPartialSummary = null, Action<string>? onStatusChanged = null,
@@ -55,25 +60,21 @@ public sealed class UnfoldLookupService : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
 
         var cfg = _settings.Current;
-        if (!string.IsNullOrWhiteSpace(context.TopicHint))
-        {
-            long t0 = Stopwatch.GetTimestamp();
-            var cached = TryGetCached(context.Term, context.TopicHint, cfg);
-            if (cached is not null)
-            {
-                LookupDebugRecorder.RecordCacheHit(_debug, context, cfg, cached, (long)Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
-                return cached;
-            }
-        }
+        if (LookupContextKeyHelper.TryGetCachedCore(_cache, _debug, context, cfg, out UnfoldDefinition? cached))
+            return cached!;
 
-        var entry = GetOrStartInFlight(context, cfg, svcCt, false, onPartialSummary, onStatusChanged, onPreliminaryDefinition);
+        var entry = GetOrStartInFlight(
+            LookupContextKeyHelper.BuildInFlightKey(context, cfg),
+            svcCt, false, onPartialSummary, onStatusChanged, onPreliminaryDefinition,
+            (e, ct) => ExecuteLookupAsync(context, cfg, e, ct));
         try { return await entry.WaitAsync(onPartialSummary, onPreliminaryDefinition, cancellationToken).ConfigureAwait(false); }
         finally { DetachStatus(entry, onStatusChanged); }
     }
 
     public async Task<UnfoldDefinition> SearchWebAsync(
         CaptureContext context, CancellationToken cancellationToken,
-        Action<string>? onPartialSummary = null, Action<string>? onStatusChanged = null)
+        Action<string>? onPartialSummary = null, Action<string>? onStatusChanged = null,
+        UnfoldDefinition? fallbackPass1 = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         CancellationToken svcCt = GetServiceToken();
@@ -83,39 +84,19 @@ public sealed class UnfoldLookupService : IDisposable
         if (!_router.SupportsWebSearch(cfg))
             throw new InvalidOperationException("Web search is only available with Claude or Codex.");
 
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, svcCt);
         onStatusChanged?.Invoke("Searching web...");
-
-        var exec = await RunProviderAsync(
-            context, cfg, web: true, static () => false, onPartial: null, onStatusChanged, linkedCts.Token).ConfigureAwait(false);
-
-        var def = exec.Definition with { UsedWebSearch = true };
-        if (def.FoundWebInfo)
-        {
-            CacheResult(def, context.TopicHint, cfg);
-            PreloadRelatedTerms(def, context.SourceAppTitle);
-        }
-
-        return def;
+        var entry = GetOrStartInFlight(
+            LookupContextKeyHelper.BuildInFlightKey(context, cfg, isWebSearch: true),
+            svcCt, false, onPartialSummary, onStatusChanged, null,
+            (e, ct) => ExecuteWebSearchAsync(context, cfg, e, fallbackPass1, ct));
+        try { return await entry.WaitAsync(onPartialSummary, null, cancellationToken).ConfigureAwait(false); }
+        finally { DetachStatus(entry, onStatusChanged); }
     }
 
     public void SavePreferredDefinition(UnfoldDefinition preferred, string? topicHint = null, UnfoldDefinition? superseded = null)
     {
         ArgumentNullException.ThrowIfNull(preferred);
-        var cfg = _settings.Current;
-        var toSave = preferred with { FromCache = false, NeedsWebSearch = false };
-        if (superseded is not null)
-        {
-            static bool Eq(string a, string b) =>
-                string.Equals(KnownWordsStore.NormalizeTerm(a), KnownWordsStore.NormalizeTerm(b), StringComparison.Ordinal);
-
-            bool dt = !Eq(superseded.Term, toSave.Term);
-            if (dt || !Eq(superseded.Topic, toSave.Topic))
-                TryCacheIo(() => _cache.Remove(superseded.Term, superseded.Topic, cfg.ShowQuickExample, cfg.ShowOfficialDocsLink, cfg.ShowAskDeeperButton, cfg.OutputLanguage));
-            if (dt && !string.IsNullOrWhiteSpace(topicHint))
-                TryCacheIo(() => _cache.Remove(superseded.Term, topicHint, cfg.ShowQuickExample, cfg.ShowOfficialDocsLink, cfg.ShowAskDeeperButton, cfg.OutputLanguage));
-        }
-        CacheResult(toSave, topicHint, cfg);
+        LookupContextKeyHelper.SavePreferredDefinition(_cache, _settings.Current, preferred, topicHint, superseded);
     }
 
     public void PreloadRelatedTerms(UnfoldDefinition parentDefinition, string sourceAppTitle)
@@ -153,6 +134,9 @@ public sealed class UnfoldLookupService : IDisposable
     public bool IsCurrentEngineWarm() => _router.IsEngineWarm(_settings.Current);
     public bool SupportsWebSearch() => _router.SupportsWebSearch(_settings.Current);
 
+    public bool ShouldAutoUpgradeCached(UnfoldDefinition cached) =>
+        LookupContextKeyHelper.ShouldAutoUpgradeCached(cached, _settings.Current, SupportsWebSearch());
+
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
@@ -161,13 +145,10 @@ public sealed class UnfoldLookupService : IDisposable
     }
 
     private InFlightLookupEntry GetOrStartInFlight(
-        CaptureContext ctx, AppSettings cfg, CancellationToken svcCt,
-        bool preload, Action<string>? onPartial, Action<string>? onStatus, Action<UnfoldDefinition>? onPreliminary)
+        string key, CancellationToken svcCt, bool preload,
+        Action<string>? onPartial, Action<string>? onStatus, Action<UnfoldDefinition>? onPreliminary,
+        Func<InFlightLookupEntry, CancellationToken, Task<UnfoldDefinition>> execute)
     {
-        string topic = string.IsNullOrWhiteSpace(ctx.TopicHint) ? ctx.SourceAppTitle : ctx.TopicHint;
-        string key = DefinitionCacheStore.BuildKey(
-            ctx.Term, topic, cfg.ShowQuickExample, cfg.ShowOfficialDocsLink, cfg.ShowAskDeeperButton, cfg.OutputLanguage);
-
         while (true)
         {
             svcCt.ThrowIfCancellationRequested();
@@ -194,13 +175,12 @@ public sealed class UnfoldLookupService : IDisposable
                 continue;
             }
 
-            // Track active waiters so abandoned lookups cancel when zero waiters remain.
             var entry = new InFlightLookupEntry(svcCt, preload, onPartial, onPreliminary);
             if (onStatus is not null) _status.AddOrUpdate(entry, onStatus, (_, c) => c + onStatus);
 
             if (_inFlight.TryAdd(key, entry))
             {
-                _ = RunInFlightAsync(key, ctx, cfg, entry);
+                _ = RunInFlightAsync(key, entry, execute);
                 return entry;
             }
 
@@ -209,11 +189,13 @@ public sealed class UnfoldLookupService : IDisposable
         }
     }
 
-    private async Task RunInFlightAsync(string key, CaptureContext ctx, AppSettings cfg, InFlightLookupEntry entry)
+    private async Task RunInFlightAsync(
+        string key, InFlightLookupEntry entry,
+        Func<InFlightLookupEntry, CancellationToken, Task<UnfoldDefinition>> execute)
     {
         try
         {
-            UnfoldDefinition res = await ExecuteLookupAsync(ctx, cfg, entry, entry.EntryCts.Token).ConfigureAwait(false);
+            UnfoldDefinition res = await execute(entry, entry.EntryCts.Token).ConfigureAwait(false);
             entry.Tcs.TrySetResult(res);
         }
         catch (OperationCanceledException ex) { entry.Tcs.TrySetCanceled(ex.CancellationToken); }
@@ -229,23 +211,22 @@ public sealed class UnfoldLookupService : IDisposable
     private async Task<UnfoldDefinition> ExecuteLookupAsync(
         CaptureContext ctx, AppSettings cfg, InFlightLookupEntry entry, CancellationToken ct)
     {
-        void Notify(string s)
-        {
-            if (string.IsNullOrEmpty(s) || !_status.TryGetValue(entry, out Action<string>? cb)) return;
-            try { cb(s); } catch (Exception) { }
-        }
+        void Notify(string s) => NotifyStatus(entry, s);
+        string? contextKey = LookupContextKeyHelper.GetExternalContextKey(ctx);
 
         var pass1 = await RunProviderAsync(
-            ctx, cfg, web: false, entry.TryAbortIfPreloadOnly, entry.NotifyPartialSummary, Notify, ct).ConfigureAwait(false);
+            ctx, cfg, web: false, entry.TryAbortIfPreloadOnly, entry.TryAbortPass1BeforeStartOrMarkStarted,
+            entry.NotifyPartialSummary, Notify, ct).ConfigureAwait(false);
 
         var pass1Def = pass1.Definition;
         string term = !string.IsNullOrWhiteSpace(pass1Def.Term) ? pass1Def.Term : ctx.Term;
         bool shouldAutoSearch = pass1Def.NeedsWebSearch && cfg.AllowWebSearch
-            && _router.SupportsWebSearch(cfg) && !IsTrivialNoiseTerm(term) && !entry.IsPreloadOnly;
+            && _router.SupportsWebSearch(cfg) && !LookupContextKeyHelper.IsTrivialNoiseTerm(term)
+            && !entry.IsPreloadOnly && entry.HasActiveUserWaiters;
 
         if (!shouldAutoSearch)
         {
-            if (!pass1Def.NeedsWebSearch) CacheResult(pass1Def, ctx.TopicHint, cfg);
+            LookupContextKeyHelper.CacheResult(_cache, pass1Def, ctx.TopicHint, contextKey, cfg, ctx.Term);
             return pass1Def;
         }
 
@@ -254,48 +235,84 @@ public sealed class UnfoldLookupService : IDisposable
         try
         {
             var pass2 = await RunProviderAsync(
-                ctx with { Term = term }, cfg, web: true, entry.TryAbortIfPreloadOnly,
+                ctx with { Term = term }, cfg, web: true, entry.TryAbortIfPreloadOnly, entry.TryAbortPass2BeforeStartOrMarkStarted,
                 onPartial: null, Notify, ct).ConfigureAwait(false);
 
             var pass2Def = pass2.Definition;
             if (pass2Def.FoundWebInfo)
             {
                 var webDef = pass2Def with { UsedWebSearch = true, FoundWebInfo = true, NeedsWebSearch = false };
-                CacheResult(webDef, ctx.TopicHint, cfg);
+                LookupContextKeyHelper.CacheResult(_cache, webDef, ctx.TopicHint, contextKey, cfg, ctx.Term);
                 PreloadRelatedTerms(webDef, ctx.SourceAppTitle);
                 return webDef;
             }
 
             var contextDef = pass1Def with { NeedsWebSearch = false, UsedWebSearch = true, FoundWebInfo = false };
+            LookupContextKeyHelper.CacheResult(_cache, contextDef, ctx.TopicHint, contextKey, cfg, ctx.Term);
             PreloadRelatedTerms(contextDef, ctx.SourceAppTitle);
             return contextDef;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException && !ct.IsCancellationRequested)
+        catch (Exception) when (!_disposeCts.IsCancellationRequested)
         {
-            return pass1Def with { NeedsWebSearch = false, UsedWebSearch = true, FoundWebInfo = false };
+            LookupContextKeyHelper.CacheResult(_cache, pass1Def, ctx.TopicHint, contextKey, cfg, ctx.Term);
+            return pass1Def;
         }
     }
 
+    private async Task<UnfoldDefinition> ExecuteWebSearchAsync(
+        CaptureContext ctx, AppSettings cfg, InFlightLookupEntry entry, UnfoldDefinition? fallbackPass1, CancellationToken ct)
+    {
+        void Notify(string s) => NotifyStatus(entry, s);
+        CaptureContext promptCtx = fallbackPass1 is not null && !string.IsNullOrWhiteSpace(fallbackPass1.Term)
+            ? ctx with { Term = fallbackPass1.Term }
+            : ctx;
+
+        var exec = await RunProviderAsync(
+            promptCtx, cfg, web: true, static () => false, entry.TryAbortPass1BeforeStartOrMarkStarted,
+            onPartial: null, Notify, ct).ConfigureAwait(false);
+
+        var def = exec.Definition with { UsedWebSearch = true, NeedsWebSearch = false };
+        if (def.FoundWebInfo)
+        {
+            string? contextKey = LookupContextKeyHelper.GetExternalContextKey(ctx);
+            List<string>? extraKeys = LookupContextKeyHelper.RemoveSupersededContextKeys(_cache, cfg, def, ctx.TopicHint, fallbackPass1);
+            LookupContextKeyHelper.CacheResult(_cache, def, ctx.TopicHint, contextKey, cfg, ctx.Term, extraKeys);
+            PreloadRelatedTerms(def, ctx.SourceAppTitle);
+        }
+        else if (fallbackPass1 is not null)
+        {
+            string? contextKey = LookupContextKeyHelper.GetExternalContextKey(ctx);
+            var unmatched = fallbackPass1 with { NeedsWebSearch = false, UsedWebSearch = true, FoundWebInfo = false };
+            LookupContextKeyHelper.CacheResult(_cache, unmatched, ctx.TopicHint, contextKey, cfg, ctx.Term);
+        }
+
+        return def;
+    }
+
     private async Task<ProviderExecutionResult> RunProviderAsync(
-        CaptureContext ctx, AppSettings cfg, bool web, Func<bool> tryAbort,
+        CaptureContext ctx, AppSettings cfg, bool web,
+        Func<bool> tryAbortIfPreloadOnly, Func<bool> tryAbortBeforeStart,
         Action<string>? onPartial, Action<string>? onStatus, CancellationToken ct)
     {
         long t0 = Stopwatch.GetTimestamp(), qMs = 0, p0 = 0;
+        bool providerStarted = false;
         (string P, string M)? info = null;
 
         try
         {
-            var exec = await _limiter.ExecuteAsync(tryAbort, (w, token) =>
+            IUnfoldProvider provider = _router.ResolveActiveProvider(cfg);
+            var exec = await _limiter.ExecuteAsync(tryAbortIfPreloadOnly, tryAbortBeforeStart, (w, token) =>
             {
+                providerStarted = true;
                 qMs = w;
                 if (_debug.IsEnabled) info = LookupDebugRecorder.ResolveProviderAndModel(_router, cfg);
                 p0 = Stopwatch.GetTimestamp();
-                return _router.ExplainAsync(ctx, cfg, onPartial, token, web, onStatus);
+                return provider.ExplainAsync(ctx, cfg, onPartial, token, web, onStatus);
             }, ct).ConfigureAwait(false);
 
             long ms = (long)Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
             if (!web) LookupDebugRecorder.RecordAiSuccess(_debug, ctx, exec, qMs, ctx.CaptureMs + ms);
-            else RecordWebSearch(ctx, cfg, exec, "", "", null, qMs, exec.ProviderMs, ms);
+            else LookupContextKeyHelper.RecordWebSearch(_debug, ctx, cfg, exec, "", "", null, qMs, exec.ProviderMs, ms);
             return exec;
         }
         catch (Exception ex) when (ex is not OperationCanceledException && !ct.IsCancellationRequested)
@@ -305,62 +322,19 @@ public sealed class UnfoldLookupService : IDisposable
             (string p, string m) = info ?? (_debug.IsEnabled
                 ? LookupDebugRecorder.ResolveProviderAndModel(_router, cfg) : ("", ""));
 
-            if (!web) LookupDebugRecorder.RecordAiFailure(_debug, ctx, cfg, p, m, ex.Message, wMs, pMs, ctx.CaptureMs + ms);
-            else RecordWebSearch(ctx, cfg, null, p, m, ex.Message, wMs, pMs, ms);
+            if (!web) LookupDebugRecorder.RecordAiFailure(_debug, ctx, cfg, p, m, ex.Message, wMs, pMs, ctx.CaptureMs + ms, providerStarted);
+            else LookupContextKeyHelper.RecordWebSearch(_debug, ctx, cfg, null, p, m, ex.Message, wMs, pMs, ms, providerStarted);
             throw;
         }
-    }
-
-    private void RecordWebSearch(
-        CaptureContext ctx, AppSettings cfg, ProviderExecutionResult? exec,
-        string p, string m, string? err, long qMs, long pMs, long tMs)
-    {
-        bool ok = exec is not null;
-        var u = exec is null ? TokenUsage.ZeroExact : exec.Usage ?? new TokenUsage(
-            DebugLogStore.EstimateTokens(exec.SystemPrompt) + DebugLogStore.EstimateTokens(exec.UserPrompt),
-            0, 0, DebugLogStore.EstimateTokens(exec.RawResponse), null, false);
-
-        if (!_debug.IsEnabled) { _debug.RecordUsageOnly("WebSearch", u, false, ok); return; }
-
-        _debug.Record(new DebugRequestRecord(
-            Guid.NewGuid(), DateTimeOffset.UtcNow, "WebSearch", ctx.Term, ctx.SourceAppTitle, ctx.CaptureSource,
-            exec?.Definition.ProviderUsed ?? p, exec?.ModelUsed ?? m,
-            exec?.EffortUsed ?? cfg.EffortLevel, exec?.SpeedTierUsed ?? cfg.SpeedTier.ToString(),
-            false, ok, err, 0, qMs, exec?.ProviderMs ?? pMs, tMs,
-            u.InputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.OutputTokens, u.CostUsd, u.IsExact,
-            exec?.SystemPrompt ?? "", exec?.UserPrompt ?? "", exec?.RawResponse ?? ""));
     }
 
     private UnfoldDefinition? TryGetCached(string term, string topic, AppSettings cfg) =>
         _cache.TryGet(term, topic, cfg.ShowQuickExample, cfg.ShowOfficialDocsLink, cfg.ShowAskDeeperButton, cfg.OutputLanguage);
 
-    private void CacheResult(UnfoldDefinition def, string? hint, AppSettings cfg)
+    private void NotifyStatus(InFlightLookupEntry entry, string status)
     {
-        // Caching is best-effort; transient disk locks must not fail a completed lookup.
-        void Put(UnfoldDefinition d) =>
-            TryCacheIo(() => _cache.Put(d, cfg.ShowQuickExample, cfg.ShowOfficialDocsLink, cfg.ShowAskDeeperButton, cfg.OutputLanguage));
-
-        Put(def);
-        if (string.IsNullOrWhiteSpace(hint)) return;
-        string nh = KnownWordsStore.NormalizeTerm(hint);
-        if (nh.Length > 0 && !string.Equals(nh, KnownWordsStore.NormalizeTerm(def.Topic), StringComparison.Ordinal))
-            Put(def with { Topic = hint.Trim() });
-    }
-
-    private static void TryCacheIo(Action action)
-    {
-        try { action(); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-    }
-
-    private static bool IsTrivialNoiseTerm(string? term)
-    {
-        if (string.IsNullOrWhiteSpace(term)) return true;
-        string s = term.Trim();
-        if (s.Length < 2) return true;
-        for (int i = 0; i < s.Length; i++)
-            if (char.IsLetter(s[i])) return false;
-        return true;
+        if (string.IsNullOrEmpty(status) || !_status.TryGetValue(entry, out Action<string>? cb)) return;
+        try { cb(status); } catch (Exception) { }
     }
 
     private async Task PreloadTermAsync(CaptureContext ctx, AppSettings cfg, CancellationToken svcCt)
@@ -374,8 +348,11 @@ public sealed class UnfoldLookupService : IDisposable
             if (!string.IsNullOrWhiteSpace(ctx.TopicHint) && TryGetCached(ctx.Term, ctx.TopicHint, cfg) is not null) return;
             if (!_limiter.HasPreloadBudget()) return;
 
-            var entry = GetOrStartInFlight(ctx, cfg, svcCt, preload: true, null, null, null);
-            await entry.WaitAsync(null, null, svcCt).ConfigureAwait(false);
+            var entry = GetOrStartInFlight(
+                LookupContextKeyHelper.BuildInFlightKey(ctx, cfg),
+                svcCt, preload: true, null, null, null,
+                (e, ct) => ExecuteLookupAsync(ctx, cfg, e, ct));
+            await entry.WaitAsync(null, null, svcCt, isPreload: true).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { }
         catch (Exception) { }

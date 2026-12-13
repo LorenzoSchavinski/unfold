@@ -35,6 +35,7 @@ public partial class App : Application
     private DebugLogStore? _debugLogStore;
     private KnownWordsStore? _knownWordsStore;
     private DefinitionCacheStore? _cacheStore;
+    private ChatHistoryStore? _chatHistoryStore;
     private LocalAiRuntimeManager? _localAiRuntimeManager;
     private LocalAiServerClient? _localAiServerClient;
     private ProviderRouter? _providerRouter;
@@ -87,13 +88,11 @@ public partial class App : Application
         _debugLogStore = new DebugLogStore(_settingsStore);
         ThemeApplicator.Apply(_settingsStore.Current.Appearance);
 
-        if (_settingsStore.Current.StartWithWindows)
-        {
-            StartupRegistrationService.RefreshPathIfEnabled();
-        }
+        if (_settingsStore.Current.StartWithWindows) StartupRegistrationService.RefreshPathIfEnabled();
 
         _knownWordsStore = new KnownWordsStore();
         _cacheStore = new DefinitionCacheStore();
+        _chatHistoryStore = new ChatHistoryStore();
         _localAiRuntimeManager = new LocalAiRuntimeManager();
         _localAiServerClient = new LocalAiServerClient(_localAiRuntimeManager);
         _providerRouter = ProviderRouter.CreateDefault(_settingsStore, _localAiRuntimeManager, _localAiServerClient);
@@ -101,7 +100,7 @@ public partial class App : Application
         _deepChatService = new DeepChatService(_settingsStore, _providerRouter, _debugLogStore);
         _translationService = new TranslationService(_debugLogStore);
         _captureService = ScreenCaptureService.CreateDefault(_settingsStore);
-        _popupStackManager = new PopupStackManager(_settingsStore, _knownWordsStore, _lookupService, _translationService);
+        _popupStackManager = new PopupStackManager(_settingsStore, _knownWordsStore, _lookupService, _translationService, _chatHistoryStore);
         _inputMonitor = new GlobalInputMonitor(
             _settingsStore,
             _popupStackManager.IsPointInsideAnyPopup,
@@ -118,18 +117,15 @@ public partial class App : Application
         _inputMonitor.EscapePressed += OnEscapePressed;
         _inputMonitor.OutsideClickDetected += OnOutsideClickDetected;
 
-        _trayIconService.OpenSettingsRequested += OnOpenSettingsRequested;
-        _trayIconService.OpenKnownWordsRequested += OnOpenKnownWordsRequested;
-        _trayIconService.OpenDebugRequested += OnOpenDebugRequested;
+        _trayIconService.OpenSettingsRequested += () => ShowSettingsWindow(0);
+        _trayIconService.OpenKnownWordsRequested += () => ShowSettingsWindow(2);
+        _trayIconService.OpenDebugRequested += () => ShowSettingsWindow(3);
         _trayIconService.ExitRequested += OnExitRequested;
 
         _inputMonitor.Start();
         TriggerBackgroundWarmUp();
 
-        if (!launchedAtWindowsStartup || !_settingsStore.Current.HasCompletedFirstRun)
-        {
-            ShowSettingsWindow(0);
-        }
+        if (!launchedAtWindowsStartup || !_settingsStore.Current.HasCompletedFirstRun) ShowSettingsWindow(0);
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -141,15 +137,8 @@ public partial class App : Application
 
         DispatcherUnhandledException -= OnDispatcherUnhandledException;
 
-        if (_settingsStore is not null)
-        {
-            _settingsStore.SettingsChanged -= OnSettingsChanged;
-        }
-
-        if (_popupStackManager is not null)
-        {
-            _popupStackManager.AskDeeperRequested -= OnAskDeeperRequested;
-        }
+        if (_settingsStore is not null) _settingsStore.SettingsChanged -= OnSettingsChanged;
+        if (_popupStackManager is not null) _popupStackManager.AskDeeperRequested -= OnAskDeeperRequested;
 
         if (_inputMonitor is not null)
         {
@@ -159,18 +148,10 @@ public partial class App : Application
             _inputMonitor.OutsideClickDetected -= OnOutsideClickDetected;
         }
 
-        if (_trayIconService is not null)
-        {
-            _trayIconService.OpenSettingsRequested -= OnOpenSettingsRequested;
-            _trayIconService.OpenKnownWordsRequested -= OnOpenKnownWordsRequested;
-            _trayIconService.OpenDebugRequested -= OnOpenDebugRequested;
-            _trayIconService.ExitRequested -= OnExitRequested;
-        }
+        if (_trayIconService is not null) _trayIconService.ExitRequested -= OnExitRequested;
 
         CancelSafely(_shutdownCts);
-
-        CancellationTokenSource? activeCaptureCts = Interlocked.Exchange(ref _captureCts, null);
-        CancelSafely(activeCaptureCts);
+        CancelSafely(Interlocked.Exchange(ref _captureCts, null));
 
         if (_openChatWindows.Count > 0)
         {
@@ -185,6 +166,8 @@ public partial class App : Application
 
         if (_settingsWindow is not null)
         {
+            _settingsWindow.OpenSavedCardRequested -= OnOpenSavedCardRequested;
+            _settingsWindow.OpenSavedChatRequested -= OnOpenSavedChatRequested;
             _settingsWindow.Closed -= OnSettingsWindowClosed;
             _settingsWindow.Close();
             _settingsWindow = null;
@@ -192,14 +175,14 @@ public partial class App : Application
 
         if (_settingsStore is not null)
         {
-            try
-            {
-                _settingsStore.Flush();
-            }
-            catch (Exception ex)
-            {
-                LogError("Settings flush failed", ex);
-            }
+            try { _settingsStore.Flush(); }
+            catch (Exception ex) { LogError("Settings flush failed", ex); }
+        }
+
+        if (_chatHistoryStore is not null)
+        {
+            try { _chatHistoryStore.Flush(); }
+            catch (Exception ex) { LogError("Chat history flush failed", ex); }
         }
 
         _inputMonitor?.Dispose();
@@ -218,14 +201,8 @@ public partial class App : Application
         {
             if (_ownsMutex)
             {
-                try
-                {
-                    _singleInstanceMutex.ReleaseMutex();
-                }
-                catch (ApplicationException)
-                {
-                }
-
+                try { _singleInstanceMutex.ReleaseMutex(); }
+                catch (ApplicationException) { }
                 _ownsMutex = false;
             }
 
@@ -238,33 +215,24 @@ public partial class App : Application
 
     private void OnHoverTriggered(ScreenPoint point)
     {
-        ScreenCaptureService? captureService = _captureService;
-        if (_exiting || captureService is null)
-        {
-            return;
-        }
-
-        _ = RunCaptureAsync(ct => captureService.CaptureHoverAsync(point, ct));
+        if (_popupStackManager is not null && _popupStackManager.TryLookupWordInPopup(point)) return;
+        StartCapture((svc, ct) => svc.CaptureHoverWithFeedbackAsync(point, ct), isHover: true);
     }
 
-    private void OnSelectionLookupRequested()
+    private void OnSelectionLookupRequested() =>
+        StartCapture((svc, ct) => svc.CaptureSelectionWithFeedbackAsync(ct), isHover: false);
+
+    private void StartCapture(Func<ScreenCaptureService, CancellationToken, Task<CaptureAttemptResult>> captureFunc, bool isHover)
     {
         ScreenCaptureService? captureService = _captureService;
-        if (_exiting || captureService is null)
-        {
-            return;
-        }
-
-        _ = RunCaptureAsync(ct => captureService.CaptureSelectionAsync(ct));
+        if (_exiting || captureService is null) return;
+        _ = RunCaptureAsync(ct => captureFunc(captureService, ct), isHover);
     }
 
-    private async Task RunCaptureAsync(Func<CancellationToken, Task<CaptureContext?>> captureFunc)
+    private async Task RunCaptureAsync(Func<CancellationToken, Task<CaptureAttemptResult>> captureFunc, bool isHover)
     {
         CancellationTokenSource? shutdownCts = _shutdownCts;
-        if (_exiting || shutdownCts is null || shutdownCts.IsCancellationRequested)
-        {
-            return;
-        }
+        if (_exiting || shutdownCts is null || shutdownCts.IsCancellationRequested) return;
 
         CancellationTokenSource captureCts;
         try
@@ -276,32 +244,25 @@ public partial class App : Application
             return;
         }
 
-        CancellationTokenSource? previousCts = Interlocked.Exchange(ref _captureCts, captureCts);
-        CancelSafely(previousCts);
+        CancelSafely(Interlocked.Exchange(ref _captureCts, captureCts));
 
         CancellationToken ct = captureCts.Token;
         try
         {
-            CaptureContext? context = await Task.Run(() => captureFunc(ct), ct).ConfigureAwait(false);
-            if (context is null || ct.IsCancellationRequested || _exiting || Dispatcher.HasShutdownStarted)
-            {
-                return;
-            }
+            CaptureAttemptResult result = await Task.Run(() => captureFunc(ct), ct).ConfigureAwait(false);
+            if (ct.IsCancellationRequested || _exiting || Dispatcher.HasShutdownStarted) return;
 
             await Dispatcher.InvokeAsync(() =>
             {
-                if (!ct.IsCancellationRequested && !_exiting)
-                {
-                    _popupStackManager?.ShowRootLookup(context);
-                }
+                if (ct.IsCancellationRequested || _exiting) return;
+                if (result.Succeeded && result.Context is not null)
+                    _popupStackManager?.ShowRootLookup(result.Context);
+                else
+                    _popupStackManager?.ShowCaptureFailureNotice(result.FailureTitle, result.FailureGuidance, result.AnchorPoint, isHover);
             });
         }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (ObjectDisposedException)
-        {
-        }
+        catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) { }
         catch (Exception ex)
         {
             LogError("Capture lookup failed", ex);
@@ -313,33 +274,42 @@ public partial class App : Application
         }
     }
 
-    private void OnAskDeeperRequested(DeepChatContext context)
-    {
-        if (_exiting || context is null)
-        {
-            return;
-        }
+    private void OnAskDeeperRequested(DeepChatContext context) => OpenChatWindow(context, null);
 
-        if (!Dispatcher.CheckAccess())
+    private void OnOpenSavedChatRequested(SavedChatThread thread)
+    {
+        if (thread is not null) OpenChatWindow(thread.Context, thread.Turns);
+    }
+
+    private void OpenChatWindow(DeepChatContext context, IReadOnlyList<DeepChatTurn>? savedTurns)
+    {
+        if (_exiting || context is null) return;
+        RunOnUi(() =>
         {
-            if (!Dispatcher.HasShutdownStarted)
+            if (_deepChatService is null || _settingsStore is null) return;
+            IReadOnlyList<DeepChatTurn>? turns = savedTurns;
+            if (turns is null && _chatHistoryStore?.TryGet(context.Term, context.Topic, out SavedChatThread? saved) == true && saved is not null)
             {
-                _ = Dispatcher.BeginInvoke(new Action(() => OnAskDeeperRequested(context)));
+                turns = saved.Turns;
+                if (string.IsNullOrWhiteSpace(context.Topic) && !string.IsNullOrWhiteSpace(saved.Context.Topic))
+                    context = context with { Topic = saved.Context.Topic };
             }
 
-            return;
-        }
+            string key = ChatHistoryStore.BuildKey(context.Term, context.Topic);
+            foreach (DeepChatWindow existing in _openChatWindows)
+            {
+                if (!string.Equals(existing.ChatKey, key, StringComparison.OrdinalIgnoreCase)) continue;
+                if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
+                existing.Activate();
+                return;
+            }
 
-        if (_exiting || _deepChatService is null || _settingsStore is null)
-        {
-            return;
-        }
-
-        var win = new DeepChatWindow(context, _deepChatService, _settingsStore);
-        _openChatWindows.Add(win);
-        win.Closed += OnChatWindowClosed;
-        win.Show();
-        win.Activate();
+            var win = new DeepChatWindow(context, _deepChatService, _settingsStore, _chatHistoryStore, turns);
+            _openChatWindows.Add(win);
+            win.Closed += OnChatWindowClosed;
+            win.Show();
+            win.Activate();
+        });
     }
 
     private void OnChatWindowClosed(object? sender, EventArgs e)
@@ -353,117 +323,67 @@ public partial class App : Application
 
     private void OnEscapePressed()
     {
-        if (!_exiting)
-        {
-            _popupStackManager?.DismissTopOrAll(false);
-        }
+        if (!_exiting) _popupStackManager?.DismissTopOrAll(false);
     }
 
     private void OnOutsideClickDetected(ScreenPoint point)
     {
-        if (!_exiting)
-        {
-            _popupStackManager?.HandleOutsideClick(point);
-        }
+        if (!_exiting) _popupStackManager?.HandleOutsideClick(point);
     }
 
     private void OnActivateSettingsSignaled(object? state, bool timedOut)
     {
-        if (!timedOut && !_exiting && !Dispatcher.HasShutdownStarted)
-        {
-            ShowSettingsWindow(0);
-        }
+        if (!timedOut && !_exiting && !Dispatcher.HasShutdownStarted) ShowSettingsWindow(0);
     }
 
-    private void OnOpenSettingsRequested()
-    {
-        ShowSettingsWindow(tabIndex: 0);
-    }
+    private void OnExitRequested() => RunOnUi(Shutdown);
 
-    private void OnOpenKnownWordsRequested()
+    private void OnOpenSavedCardRequested(UnfoldDefinition definition, string? sourceAppTitle, ScreenPoint anchor)
     {
-        ShowSettingsWindow(tabIndex: 2);
-    }
-
-    private void OnOpenDebugRequested()
-    {
-        ShowSettingsWindow(tabIndex: 3);
-    }
-
-    private void OnExitRequested()
-    {
-        if (Dispatcher.CheckAccess())
-        {
-            Shutdown();
-            return;
-        }
-
-        if (!Dispatcher.HasShutdownStarted)
-        {
-            _ = Dispatcher.BeginInvoke(new Action(Shutdown));
-        }
+        if (_exiting) return;
+        RunOnUi(() => _popupStackManager?.ShowSavedPinnedCard(definition, sourceAppTitle, anchor));
     }
 
     private void ShowSettingsWindow(int tabIndex)
     {
-        if (_exiting)
+        if (_exiting) return;
+        RunOnUi(() =>
         {
-            return;
-        }
+            if (_settingsStore is null || _knownWordsStore is null || _cacheStore is null ||
+                _chatHistoryStore is null || _lookupService is null || _debugLogStore is null ||
+                _localAiRuntimeManager is null || _localAiServerClient is null)
+                return;
 
-        if (!Dispatcher.CheckAccess())
-        {
-            if (!Dispatcher.HasShutdownStarted)
+            if (_settingsWindow is null)
             {
-                _ = Dispatcher.BeginInvoke(new Action(() => ShowSettingsWindow(tabIndex)));
-            }
-
-            return;
-        }
-
-        if (_settingsStore is null || _knownWordsStore is null || _cacheStore is null ||
-            _lookupService is null || _debugLogStore is null ||
-            _localAiRuntimeManager is null || _localAiServerClient is null)
-        {
-            return;
-        }
-
-        if (_settingsWindow is null)
-        {
-            _settingsWindow = new SettingsWindow(
-                _settingsStore,
-                _knownWordsStore,
-                _cacheStore,
-                _lookupService,
-                _debugLogStore,
-                _localAiRuntimeManager,
-                _localAiServerClient,
-                tabIndex);
-            _settingsWindow.Closed += OnSettingsWindowClosed;
-            _settingsWindow.Show();
-        }
-        else
-        {
-            _settingsWindow.SelectTab(tabIndex);
-            if (_settingsWindow.WindowState == WindowState.Minimized)
-            {
-                _settingsWindow.WindowState = WindowState.Normal;
-            }
-
-            if (!_settingsWindow.IsVisible)
-            {
+                _settingsWindow = new SettingsWindow(
+                    _settingsStore, _knownWordsStore, _cacheStore, _chatHistoryStore, _lookupService,
+                    _debugLogStore, _localAiRuntimeManager, _localAiServerClient, tabIndex);
+                _settingsWindow.OpenSavedCardRequested += OnOpenSavedCardRequested;
+                _settingsWindow.OpenSavedChatRequested += OnOpenSavedChatRequested;
+                _settingsWindow.Closed += OnSettingsWindowClosed;
                 _settingsWindow.Show();
             }
-        }
+            else
+            {
+                _settingsWindow.SelectTab(tabIndex);
+                if (_settingsWindow.WindowState == WindowState.Minimized)
+                    _settingsWindow.WindowState = WindowState.Normal;
+                if (!_settingsWindow.IsVisible)
+                    _settingsWindow.Show();
+            }
 
-        _settingsWindow.Activate();
-        _settingsWindow.Focus();
+            _settingsWindow.Activate();
+            _settingsWindow.Focus();
+        });
     }
 
     private void OnSettingsWindowClosed(object? sender, EventArgs e)
     {
         if (_settingsWindow is not null)
         {
+            _settingsWindow.OpenSavedCardRequested -= OnOpenSavedCardRequested;
+            _settingsWindow.OpenSavedChatRequested -= OnOpenSavedChatRequested;
             _settingsWindow.Closed -= OnSettingsWindowClosed;
             _settingsWindow = null;
         }
@@ -471,75 +391,44 @@ public partial class App : Application
 
     private void OnSettingsChanged(AppSettings updated)
     {
-        if (_exiting)
-        {
-            return;
-        }
-
+        if (_exiting) return;
         AppSettings? previous = Interlocked.Exchange(ref _lastSettings, updated);
-        if (previous is null)
-        {
-            return;
-        }
+        if (previous is null) return;
 
         if (updated.Appearance != previous.Appearance)
         {
             AppearanceSettings appearance = updated.Appearance;
-            InvokeOnUiThread(() => ThemeApplicator.Apply(appearance));
+            RunOnUi(() => ThemeApplicator.Apply(appearance));
         }
 
         if (updated.LocalAiPreset != previous.LocalAiPreset ||
             !string.Equals(updated.LocalAiCustomModelPath, previous.LocalAiCustomModelPath, StringComparison.Ordinal) ||
             updated.LocalAiPreferGpu != previous.LocalAiPreferGpu)
-        {
             _localAiServerClient?.UnloadNow();
-        }
 
         bool warmUpSettingChanged =
             updated.Provider != previous.Provider ||
             !string.Equals(updated.EffortLevel, previous.EffortLevel, StringComparison.Ordinal) ||
             updated.SpeedTier != previous.SpeedTier ||
             !string.Equals(updated.ClaudeModel, previous.ClaudeModel, StringComparison.Ordinal);
-        if (warmUpSettingChanged)
-        {
-            TriggerBackgroundWarmUp();
-        }
+        if (warmUpSettingChanged) TriggerBackgroundWarmUp();
     }
 
     private void TriggerBackgroundWarmUp()
     {
         UnfoldLookupService? lookupService = _lookupService;
         CancellationTokenSource? shutdownCts = _shutdownCts;
-        if (_exiting || lookupService is null || shutdownCts is null)
-        {
-            return;
-        }
+        if (_exiting || lookupService is null || shutdownCts is null) return;
 
         CancellationToken ct;
-        try
-        {
-            ct = shutdownCts.Token;
-        }
-        catch (ObjectDisposedException)
-        {
-            return;
-        }
-
-        if (ct.IsCancellationRequested)
-        {
-            return;
-        }
+        try { ct = shutdownCts.Token; }
+        catch (ObjectDisposedException) { return; }
+        if (ct.IsCancellationRequested) return;
 
         _ = Task.Run(async () =>
         {
-            try
-            {
-                await lookupService.WarmUpAsync(ct).ConfigureAwait(false);
-            }
-            catch
-            {
-                // Keep startup and settings updates resilient if an external CLI provider is unavailable.
-            }
+            try { await lookupService.WarmUpAsync(ct).ConfigureAwait(false); }
+            catch { }
         }, ct);
     }
 
@@ -554,59 +443,24 @@ public partial class App : Application
         try
         {
             string? directory = Path.GetDirectoryName(ErrorLogPath);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
             string entry = $"[{DateTimeOffset.Now:O}] {context}: {exception}{Environment.NewLine}{Environment.NewLine}";
-            lock (_logLock)
-            {
-                File.AppendAllText(ErrorLogPath, entry);
-            }
+            lock (_logLock) File.AppendAllText(ErrorLogPath, entry);
         }
-        catch
-        {
-        }
+        catch { }
     }
 
-    private void InvokeOnUiThread(Action action)
+    private void RunOnUi(Action action)
     {
-        if (Dispatcher.CheckAccess())
-        {
-            if (!_exiting)
-            {
-                action();
-            }
-
-            return;
-        }
-
+        if (Dispatcher.CheckAccess()) { if (!_exiting) action(); return; }
         if (!Dispatcher.HasShutdownStarted)
-        {
-            _ = Dispatcher.BeginInvoke(new Action(() =>
-            {
-                if (!_exiting)
-                {
-                    action();
-                }
-            }));
-        }
+            _ = Dispatcher.BeginInvoke(new Action(() => { if (!_exiting) action(); }));
     }
 
     private static void CancelSafely(CancellationTokenSource? cts)
     {
-        if (cts is null)
-        {
-            return;
-        }
-
-        try
-        {
-            cts.Cancel();
-        }
-        catch (ObjectDisposedException)
-        {
-        }
+        if (cts is null) return;
+        try { cts.Cancel(); }
+        catch (ObjectDisposedException) { }
     }
 }

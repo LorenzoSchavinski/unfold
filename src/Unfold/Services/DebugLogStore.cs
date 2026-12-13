@@ -21,7 +21,7 @@ public sealed class DebugLogStore
     private long _outputTokens;
     private double _knownCostUsd;
     private int _costReportedRequests;
-    private bool _hasEstimatedEntries;
+    private int _unknownUsageRequests;
 
     public event Action? Changed;
 
@@ -71,7 +71,7 @@ public sealed class DebugLogStore
 
     public void RecordUsageOnly(string kind, TokenUsage? usage, bool fromCache, bool succeeded)
     {
-        TokenUsage resolved = usage ?? TokenUsage.ZeroExact;
+        TokenUsage resolved = usage ?? (fromCache ? TokenUsage.ZeroExact : TokenUsage.Unknown);
 
         lock (_gate)
         {
@@ -105,7 +105,7 @@ public sealed class DebugLogStore
                 _outputTokens,
                 _knownCostUsd,
                 _costReportedRequests,
-                _hasEstimatedEntries);
+                _unknownUsageRequests);
         }
     }
 
@@ -139,14 +139,11 @@ public sealed class DebugLogStore
             _outputTokens = 0;
             _knownCostUsd = 0;
             _costReportedRequests = 0;
-            _hasEstimatedEntries = false;
+            _unknownUsageRequests = 0;
         }
 
         Changed?.Invoke();
     }
-
-    public static int EstimateTokens(string? text) =>
-        string.IsNullOrEmpty(text) ? 0 : (int)Math.Ceiling(text.Length / 4.0);
 
     private void AccumulateTotalsLocked(
         string kind,
@@ -187,20 +184,22 @@ public sealed class DebugLogStore
             _aiRequests++;
         }
 
-        _inputTokens += Math.Max(0, inputTokens);
-        _cacheReadTokens += Math.Max(0, cacheReadTokens);
-        _cacheWriteTokens += Math.Max(0, cacheWriteTokens);
-        _outputTokens += Math.Max(0, outputTokens);
+        if (hasExactUsage)
+        {
+            _inputTokens += Math.Max(0, inputTokens);
+            _cacheReadTokens += Math.Max(0, cacheReadTokens);
+            _cacheWriteTokens += Math.Max(0, cacheWriteTokens);
+            _outputTokens += Math.Max(0, outputTokens);
+        }
+        else
+        {
+            _unknownUsageRequests++;
+        }
 
         if (costUsd is double c && double.IsFinite(c) && c >= 0)
         {
             _knownCostUsd += c;
             _costReportedRequests++;
-        }
-
-        if (!hasExactUsage)
-        {
-            _hasEstimatedEntries = true;
         }
     }
 }

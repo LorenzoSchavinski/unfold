@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Unfold.Capture;
 using Unfold.Models;
@@ -28,6 +30,8 @@ public partial class PopupCardWindow : Window
     private string _targetTranslateShortCode = "TR";
     private string _originalShortCode = "EN";
     private bool _hasPlayedEntrance;
+    private bool _isNoticeMode;
+    private bool _hasSavedChat;
 
     public PopupCardWindow(int depth)
     {
@@ -56,6 +60,8 @@ public partial class PopupCardWindow : Window
     public event Action<PopupCardWindow>? SearchWebRequested;
     public event Action<PopupCardWindow>? PointerEnteredCard;
     public event Action<PopupCardWindow>? PointerLeftCard;
+    public event Action? DragStarted;
+    public event Action<ScreenPoint>? DragEnded;
 
     public void ApplyAppearance(AppearanceSettings appearance) =>
         PopupCardLayoutHelper.ApplyAppearance(
@@ -75,6 +81,13 @@ public partial class PopupCardWindow : Window
     {
         ResetToStatus(term, string.Empty, message, "TextMutedBrush");
         PopupCardLayoutHelper.StartPulse(SummaryTextBlock);
+    }
+
+    public void SetNotice(string title, string guidance)
+    {
+        ResetToStatus(title, "Notice", guidance ?? string.Empty, "TextSecondaryBrush");
+        _isNoticeMode = true;
+        PopupCardLayoutHelper.ApplyNoticeChrome(LockButton, LockProgressTrack, LockProgressScale);
     }
 
     public void SetStreamingSummary(string term, string partialSummary, AppSettings settings)
@@ -97,7 +110,8 @@ public partial class PopupCardWindow : Window
         AppSettings settings,
         Func<string, bool> isKnown,
         bool canSearchWeb = false,
-        bool hasAlternateVersion = false)
+        bool hasAlternateVersion = false,
+        bool hasSavedChat = false)
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(settings);
@@ -106,6 +120,8 @@ public partial class PopupCardWindow : Window
         PopupCardLayoutHelper.StopPulse(SummaryTextBlock);
         StopPendingHover();
         ResetTranslationState();
+        _isNoticeMode = false;
+        _hasSavedChat = hasSavedChat;
 
         ApplyAppearance(settings.Appearance);
         _lastSettings = settings;
@@ -115,6 +131,7 @@ public partial class PopupCardWindow : Window
         CurrentTerm = definition.Term;
         CurrentDefinition = definition;
         TermText.Text = definition.Term;
+        LockButton.Visibility = Visibility.Visible;
 
         bool hasTopic = !string.IsNullOrWhiteSpace(definition.Topic);
         TopicText.Text = hasTopic ? definition.Topic.Trim() : string.Empty;
@@ -219,6 +236,14 @@ public partial class PopupCardWindow : Window
         UpdateKnownButtonState(isKnown(def.Term));
     }
 
+    public void SetHasSavedChat(bool hasSavedChat)
+    {
+        if (_hasSavedChat == hasSavedChat) return;
+        _hasSavedChat = hasSavedChat;
+        if (CurrentDefinition is UnfoldDefinition def && _lastSettings is AppSettings settings)
+            ApplyExtras(def, settings, IsShowingTranslation ? _translatedExample ?? def.QuickExample : def.QuickExample);
+    }
+
     public void SetError(string term, string message)
     {
         PopupCardLayoutHelper.StopPulse(SummaryTextBlock);
@@ -232,16 +257,8 @@ public partial class PopupCardWindow : Window
     {
         bool wasLocked = IsLocked;
         IsLocked = locked;
-        CardBorder.SetResourceReference(
-            System.Windows.Controls.Border.BorderBrushProperty,
-            locked ? "BorderLockedBrush" : "BorderSubtleBrush");
-        LockButton.Content = locked ? "Pinned" : "Pin";
-        LockButton.SetResourceReference(ForegroundProperty, locked ? "AccentMintBrush" : "TextPrimaryBrush");
-        if (locked)
-        {
-            PopupMotionHelper.SetLockProgressVisual(LockProgressTrack, LockProgressScale, 0.0);
-            if (!wasLocked) PopupMotionHelper.PlayLockPulse(CardBorder, LockButton);
-        }
+        PopupCardLayoutHelper.ApplyLockedChrome(
+            CardBorder, LockButton, LockProgressTrack, LockProgressScale, locked, wasLocked);
     }
 
     public void SetLockProgress(double progress01) =>
@@ -252,6 +269,9 @@ public partial class PopupCardWindow : Window
 
     public bool ContainsPhysicalPoint(ScreenPoint point) =>
         PopupCardLayoutHelper.ContainsPhysicalPoint(this, point);
+
+    public bool TryGetWordAtPhysicalPoint(ScreenPoint physicalPoint, out string word) =>
+        PopupCardLayoutHelper.TryGetWordAtPhysicalPoint(this, SummaryTextBlock, ExampleText, _isNoticeMode, physicalPoint, out word);
 
     protected override void OnSourceInitialized(EventArgs e)
     {
@@ -284,6 +304,8 @@ public partial class PopupCardWindow : Window
         PopupCardLayoutHelper.StopPulse(TranslateToggleButton);
         StopPendingHover();
         ResetTranslationState();
+        _isNoticeMode = false;
+        _hasSavedChat = false;
 
         CurrentTerm = term ?? string.Empty;
         CurrentDefinition = null;
@@ -294,6 +316,7 @@ public partial class PopupCardWindow : Window
 
         TermText.Text = string.IsNullOrWhiteSpace(CurrentTerm) ? fallbackTerm : CurrentTerm;
         TopicPill.Visibility = Visibility.Collapsed;
+        LockButton.Visibility = Visibility.Visible;
 
         SummaryTextBlock.Inlines.Clear();
         SummaryTextBlock.SetResourceReference(TextElement.ForegroundProperty, brushKey);
@@ -303,44 +326,22 @@ public partial class PopupCardWindow : Window
         FooterContainer.Visibility = Visibility.Collapsed;
     }
 
-    private void RenderSummary(string summary, IReadOnlyList<string> relatedTerms, AppSettings settings, Func<string, bool> isKnown)
+    private void RenderSummary(
+        string summary,
+        IReadOnlyList<string> relatedTerms,
+        AppSettings settings,
+        Func<string, bool> isKnown)
     {
         SummaryTextBlock.SetResourceReference(TextElement.ForegroundProperty, "TextSecondaryBrush");
         SummaryInlineRenderer.Render(
-            SummaryTextBlock.Inlines, summary, relatedTerms, isKnown, settings.BionicReadingEnabled,
-            ThemeApplicator.ParseFontWeight(settings.Appearance.PopupFontWeight),
+            SummaryTextBlock, summary, relatedTerms, isKnown, settings.BionicReadingEnabled,
             OnNestedTermHoverStart, StopPendingHover, OnNestedTermClick);
     }
 
-    private void ApplyExtras(UnfoldDefinition def, AppSettings settings, string? exampleContent)
-    {
-        bool showExample = settings.ShowQuickExample && !string.IsNullOrWhiteSpace(exampleContent);
-        ExampleText.Text = showExample ? exampleContent!.Trim() : string.Empty;
-        ExampleBorder.Visibility = showExample ? Visibility.Visible : Visibility.Collapsed;
-
-        Uri? docsUri = null;
-        bool showDocs = settings.ShowOfficialDocsLink && PopupSlot.TryGetHttpsUri(def.OfficialDocsUrl, out docsUri);
-        if (showDocs && docsUri is not null)
-        {
-            _officialDocsUrl = docsUri.AbsoluteUri;
-            DocsLinkButton.Content = string.IsNullOrWhiteSpace(def.OfficialDocsLabel)
-                ? "Official docs" : def.OfficialDocsLabel.Trim();
-            DocsLinkButton.ToolTip = docsUri.AbsoluteUri;
-            DocsLinkButton.Visibility = Visibility.Visible;
-        }
-        else
-        {
-            _officialDocsUrl = null;
-            DocsLinkButton.ToolTip = null;
-            DocsLinkButton.Visibility = Visibility.Collapsed;
-        }
-
-        bool showAskDeeper = settings.ShowAskDeeperButton;
-        _followUpPrompt = showAskDeeper ? PopupSlot.BuildFollowUpPrompt(def) : string.Empty;
-        AskDeeperButton.Visibility = showAskDeeper ? Visibility.Visible : Visibility.Collapsed;
-        ExtrasActionsPanel.Visibility = (showDocs || showAskDeeper) ? Visibility.Visible : Visibility.Collapsed;
-        ExtrasPanel.Visibility = (showExample || showDocs || showAskDeeper) ? Visibility.Visible : Visibility.Collapsed;
-    }
+    private void ApplyExtras(UnfoldDefinition def, AppSettings settings, string? exampleContent) =>
+        (_officialDocsUrl, _followUpPrompt) = PopupCardLayoutHelper.ApplyExtras(
+            def, settings, exampleContent, ExampleText, ExampleBorder,
+            DocsLinkButton, AskDeeperButton, ExtrasActionsPanel, ExtrasPanel, _hasSavedChat);
 
     private void UpdateTranslateButtonVisibility(AppSettings settings)
     {
@@ -360,11 +361,8 @@ public partial class PopupCardWindow : Window
                 TranslateToggleButton, _targetTranslateShortCode, "TextPrimaryBrush", $"Translate to {settings.TranslateLanguage}");
     }
 
-    private void UpdateKnownButtonState(bool alreadyKnown)
-    {
-        GotItButton.Content = alreadyKnown ? "Known" : "Got it";
-        GotItButton.IsEnabled = !alreadyKnown;
-    }
+    private void UpdateKnownButtonState(bool alreadyKnown) =>
+        PopupCardLayoutHelper.ApplyKnownButtonState(GotItButton, alreadyKnown);
 
     private void ResetTranslationState()
     {
@@ -408,6 +406,17 @@ public partial class PopupCardWindow : Window
 
     private void CardBorder_MouseLeave(object sender, MouseEventArgs e) { StopPendingHover(); PointerLeftCard?.Invoke(this); }
 
+    private void HeaderDragArea_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_isNoticeMode) return;
+        if (PopupCardLayoutHelper.IsInsideButton(e.OriginalSource as DependencyObject)) return;
+        StopPendingHover();
+        DragStarted?.Invoke();
+        try { DragMove(); }
+        catch (InvalidOperationException) { }
+        finally { DragEnded?.Invoke(PopupPositioner.GetWindowCenterPhysical(this)); }
+    }
+
     private void LockButton_Click(object sender, RoutedEventArgs e) => LockToggleRequested?.Invoke(this);
 
     private void TranslateToggleButton_Click(object sender, RoutedEventArgs e) => TranslateToggleRequested?.Invoke(this);
@@ -433,7 +442,7 @@ public partial class PopupCardWindow : Window
 
     private void AskDeeperButton_Click(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(_followUpPrompt)) return;
+        if (CurrentDefinition is null) return;
         AskDeeperRequested?.Invoke(this);
     }
 }

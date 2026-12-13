@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Media;
 using Unfold.Capture;
 using Unfold.Models;
 
@@ -12,6 +14,10 @@ internal static class PopupPositioner
     private const double RootOffsetY = 18.0;
     private const double CascadeHorizontalOverlap = 12.0;
     private const double CascadeVerticalStep = 14.0;
+    private const double CardBorderMarginDip = 10.0;
+    private const double SavedPinnedCascadeStep = 24.0;
+    private const int SavedPinnedOverlapThresholdPx = 16;
+    private const int SavedPinnedCascadeModulo = 6;
     private const double DefaultCardWidth = 348.0;
     private const double EstimatedInitialCardHeight = 140.0;
 
@@ -43,6 +49,61 @@ internal static class PopupPositioner
         childWindow.Show();
         childWindow.UpdateLayout();
         PositionChildAtHandle(parentWindow, childWindow, childHwnd, anchor);
+    }
+
+    public static ScreenPoint GetWindowTopLeftPhysical(Window window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+
+        IntPtr hWnd = new WindowInteropHelper(window).Handle;
+        if (hWnd != IntPtr.Zero && NativeMethods.GetWindowRect(hWnd, out NativeMethods.RECT rect))
+        {
+            return new ScreenPoint(rect.Left, rect.Top);
+        }
+
+        DpiScale dpi = VisualTreeHelper.GetDpi(window);
+        double left = double.IsNaN(window.Left) ? 0.0 : window.Left;
+        double top = double.IsNaN(window.Top) ? 0.0 : window.Top;
+        return new ScreenPoint(
+            (int)Math.Round(left * dpi.DpiScaleX),
+            (int)Math.Round(top * dpi.DpiScaleY));
+    }
+
+    public static ScreenPoint GetWindowCenterPhysical(Window window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+
+        IntPtr hWnd = new WindowInteropHelper(window).Handle;
+        if (hWnd != IntPtr.Zero && NativeMethods.GetWindowRect(hWnd, out NativeMethods.RECT rect))
+        {
+            return new ScreenPoint((rect.Left + rect.Right) / 2, (rect.Top + rect.Bottom) / 2);
+        }
+
+        DpiScale dpi = VisualTreeHelper.GetDpi(window);
+        double left = double.IsNaN(window.Left) ? 0.0 : window.Left;
+        double top = double.IsNaN(window.Top) ? 0.0 : window.Top;
+        double centerX = left + (window.ActualWidth / 2.0);
+        double centerY = top + (window.ActualHeight / 2.0);
+        return new ScreenPoint(
+            (int)Math.Round(centerX * dpi.DpiScaleX),
+            (int)Math.Round(centerY * dpi.DpiScaleY));
+    }
+
+    public static void ShowSavedPinned(
+        PopupCardWindow window,
+        ScreenPoint anchor,
+        int cascadeIndex,
+        IReadOnlyList<ScreenPoint>? existingTopLefts = null)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+
+        int step = ((cascadeIndex % SavedPinnedCascadeModulo) + SavedPinnedCascadeModulo) % SavedPinnedCascadeModulo;
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        IntPtr hWnd = new WindowInteropHelper(window).EnsureHandle();
+        PositionSavedPinnedAtHandle(window, hWnd, anchor, step, existingTopLefts);
+
+        window.Show();
+        ClampToMonitor(window, anchor);
     }
 
     internal static void ClampToMonitor(PopupCardWindow window, ScreenPoint referencePoint)
@@ -92,6 +153,63 @@ internal static class PopupPositioner
         int clampedY = ClampCoordinate(desiredY, workArea.Top, workArea.Bottom - height);
 
         NativeMethods.MoveWindowPhysical(hWnd, clampedX, clampedY);
+    }
+
+    private static void PositionSavedPinnedAtHandle(
+        PopupCardWindow window,
+        IntPtr hWnd,
+        ScreenPoint anchor,
+        int cascadeStep,
+        IReadOnlyList<ScreenPoint>? existingTopLefts)
+    {
+        if (hWnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        (NativeMethods.RECT workArea, double scaleX, double scaleY) =
+            NativeMethods.GetMonitorMetricsAtPoint(anchor.PhysicalX, anchor.PhysicalY);
+
+        NativeMethods.RECT rect = NativeMethods.GetWindowRectPhysical(hWnd);
+        (int width, int height) = GetPhysicalSize(window, rect, scaleX, scaleY);
+
+        int baseX = anchor.PhysicalX - (int)Math.Round(CardBorderMarginDip * scaleX);
+        int baseY = anchor.PhysicalY - (int)Math.Round(CardBorderMarginDip * scaleY);
+        int clampedBaseX = ClampCoordinate(baseX, workArea.Left, workArea.Right - width);
+        int clampedBaseY = ClampCoordinate(baseY, workArea.Top, workArea.Bottom - height);
+
+        int desiredX = baseX;
+        int desiredY = baseY;
+        if (cascadeStep > 0 && HasNearbyWindow(existingTopLefts, clampedBaseX, clampedBaseY))
+        {
+            desiredX = baseX + (int)Math.Round(cascadeStep * SavedPinnedCascadeStep * scaleX);
+            desiredY = baseY + (int)Math.Round(cascadeStep * SavedPinnedCascadeStep * scaleY);
+        }
+
+        int clampedX = ClampCoordinate(desiredX, workArea.Left, workArea.Right - width);
+        int clampedY = ClampCoordinate(desiredY, workArea.Top, workArea.Bottom - height);
+
+        NativeMethods.MoveWindowPhysical(hWnd, clampedX, clampedY);
+    }
+
+    private static bool HasNearbyWindow(IReadOnlyList<ScreenPoint>? existingTopLefts, int targetX, int targetY)
+    {
+        if (existingTopLefts is null)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < existingTopLefts.Count; i++)
+        {
+            ScreenPoint existing = existingTopLefts[i];
+            if (Math.Abs(existing.PhysicalX - targetX) <= SavedPinnedOverlapThresholdPx &&
+                Math.Abs(existing.PhysicalY - targetY) <= SavedPinnedOverlapThresholdPx)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void PositionChildAtHandle(

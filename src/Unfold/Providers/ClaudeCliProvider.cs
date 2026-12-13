@@ -13,7 +13,7 @@ namespace Unfold.Providers;
 public sealed class ClaudeCliProvider : IUnfoldProvider
 {
     internal const int MaxStderrLines = 40;
-    private const int MaxTurnsPerSession = 5;
+    private const int MaxTurnsPerSession = 10;
     private static readonly TimeSpan ResponseTimeout = TimeSpan.FromSeconds(35);
     private static readonly TimeSpan IdleSessionLifetime = TimeSpan.FromMinutes(10);
 
@@ -168,10 +168,6 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
             try
             {
                 definition = UnfoldResponseParser.Parse(resultText, context.Term, DisplayName);
-                if (definition.NeedsWebSearch)
-                {
-                    shouldPreWarmNext = true;
-                }
             }
             finally
             {

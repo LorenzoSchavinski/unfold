@@ -21,6 +21,13 @@ public sealed class SelectionCapture
 
     public async Task<CaptureContext?> CaptureCurrentSelectionAsync(CancellationToken cancellationToken)
     {
+        CaptureAttemptResult result = await CaptureSelectionWithFeedbackAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return result.Context;
+    }
+
+    public async Task<CaptureAttemptResult> CaptureSelectionWithFeedbackAsync(CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
 
         Stopwatch sw = Stopwatch.StartNew();
@@ -35,7 +42,7 @@ public sealed class SelectionCapture
             cancellationToken).ConfigureAwait(false);
         if (uiaContext is not null)
         {
-            return uiaContext;
+            return new CaptureAttemptResult(uiaContext, CaptureFailureReason.None, anchorPoint);
         }
 
         return await TryCaptureViaClipboardAsync(
@@ -138,7 +145,7 @@ public sealed class SelectionCapture
         }
     }
 
-    private static async Task<CaptureContext?> TryCaptureViaClipboardAsync(
+    private static async Task<CaptureAttemptResult> TryCaptureViaClipboardAsync(
         string sourceAppTitle,
         ScreenPoint anchorPoint,
         Stopwatch sw,
@@ -147,7 +154,7 @@ public sealed class SelectionCapture
         Dispatcher? dispatcher = Application.Current?.Dispatcher;
         if (dispatcher is null)
         {
-            return null;
+            return new CaptureAttemptResult(null, CaptureFailureReason.SelectionCopyFailed, anchorPoint);
         }
 
         bool gateAcquired = false;
@@ -178,34 +185,39 @@ public sealed class SelectionCapture
 
             if (!sentinelWritten)
             {
-                return null;
+                return new CaptureAttemptResult(null, CaptureFailureReason.SelectionCopyFailed, anchorPoint);
             }
 
             NativeMethods.SendCtrlC();
             await Task.Delay(ClipboardWaitMs, cancellationToken).ConfigureAwait(false);
 
-            string? captured = await dispatcher.InvokeAsync(() =>
+            (bool readSucceeded, string? captured) = await dispatcher.InvokeAsync(() =>
             {
                 try
                 {
-                    return Clipboard.ContainsText() ? Clipboard.GetText() : null;
+                    return (true, Clipboard.ContainsText() ? Clipboard.GetText() : (string?)null);
                 }
                 catch
                 {
-                    return null;
+                    return (false, (string?)null);
                 }
             }).Task.ConfigureAwait(false);
 
+            if (!readSucceeded)
+            {
+                return new CaptureAttemptResult(null, CaptureFailureReason.SelectionCopyFailed, anchorPoint);
+            }
+
             if (string.IsNullOrWhiteSpace(captured) || string.Equals(captured, sentinel, StringComparison.Ordinal))
             {
-                return null;
+                return new CaptureAttemptResult(null, CaptureFailureReason.NoSelection, anchorPoint);
             }
 
             string trimmed = captured.Trim();
             string term = TruncateTerm(trimmed);
             if (term.Length == 0)
             {
-                return null;
+                return new CaptureAttemptResult(null, CaptureFailureReason.NoSelection, anchorPoint);
             }
 
             string paragraph = TermTextSanitizer.ExtractParagraphWindow(trimmed, term);
@@ -215,7 +227,7 @@ public sealed class SelectionCapture
             }
 
             sw.Stop();
-            return new CaptureContext(
+            var context = new CaptureContext(
                 term,
                 paragraph,
                 sourceAppTitle,
@@ -223,6 +235,15 @@ public sealed class SelectionCapture
                 CaptureTriggerKind.Selection,
                 CaptureSource: "Selection",
                 CaptureMs: sw.ElapsedMilliseconds);
+            return new CaptureAttemptResult(context, CaptureFailureReason.None, anchorPoint);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return new CaptureAttemptResult(null, CaptureFailureReason.SelectionCopyFailed, anchorPoint);
         }
         finally
         {

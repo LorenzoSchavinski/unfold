@@ -9,10 +9,15 @@ internal static class PopupHoverTracker
     private const double AnchorZoneRadiusDip = 36.0;
     private const double CorridorPaddingDip = 12.0;
 
-    public static bool IsPointerInSlotOrDescendant(IReadOnlyList<PopupSlot> slots, int startIndex, ScreenPoint cursor)
+    public static bool IsDescendantOf(PopupSlot candidate, PopupSlot ancestor)
     {
-        for (int i = startIndex; i < slots.Count; i++)
-            if (IsPointerInsideSlot(slots[i], cursor)) return true;
+        PopupSlot? current = candidate.Parent;
+        while (current is not null)
+        {
+            if (ReferenceEquals(current, ancestor)) return true;
+            current = current.Parent;
+        }
+
         return false;
     }
 
@@ -22,26 +27,30 @@ internal static class PopupHoverTracker
               cursor.PhysicalY >= bounds.Top && cursor.PhysicalY <= bounds.Bottom
             : slot.IsPointerInside;
 
-    public static bool HasLockedDescendant(IReadOnlyList<PopupSlot> slots, int index)
-    {
-        for (int i = index + 1; i < slots.Count; i++)
-            if (slots[i].Window.IsLocked) return true;
-        return false;
-    }
-
     public static bool HasUnlockedSlot(IReadOnlyList<PopupSlot> slots)
     {
         for (int i = 0; i < slots.Count; i++)
-            if (!slots[i].Window.IsLocked) return true;
+            if (!slots[i].IsLocked && !slots[i].IsTransientNotice) return true;
         return false;
     }
 
-    public static bool IsSlotPointerEngaged(IReadOnlyList<PopupSlot> slots, int index, ScreenPoint cursor)
+    public static bool IsSlotPointerEngaged(IReadOnlyList<PopupSlot> slots, PopupSlot slot, ScreenPoint cursor)
     {
-        if (IsPointerInSlotOrDescendant(slots, index, cursor) || HasLockedDescendant(slots, index))
-            return true;
+        if (IsSelfEngaged(slot, cursor)) return true;
 
-        PopupSlot slot = slots[index];
+        for (int i = 0; i < slots.Count; i++)
+        {
+            PopupSlot candidate = slots[i];
+            if (!IsDescendantOf(candidate, slot)) continue;
+            if (candidate.IsLocked || IsSelfEngaged(candidate, cursor)) return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsSelfEngaged(PopupSlot slot, ScreenPoint cursor)
+    {
+        if (slot.IsDragging || IsPointerInsideSlot(slot, cursor)) return true;
         if (slot.HasPointerEntered) return false;
 
         bool hasBounds = slot.Window.TryGetPhysicalBounds(out Rect bounds, out double dpiScale);

@@ -8,11 +8,15 @@ namespace Unfold.Storage;
 
 public sealed class DefinitionCacheStore
 {
+    private const int MaxContextKeysPerEntry = 8;
+
     private readonly object _gate = new object();
     private readonly string _filePath;
     private readonly int _maxEntries;
     private Dictionary<string, (CachedDefinitionEntry Entry, long Sequence)> _entries =
         new Dictionary<string, (CachedDefinitionEntry Entry, long Sequence)>(StringComparer.Ordinal);
+    private Dictionary<string, string> _byContextKey =
+        new Dictionary<string, string>(StringComparer.Ordinal);
     private long _sequence;
 
     public event Action? Changed;
@@ -48,6 +52,13 @@ public sealed class DefinitionCacheStore
                 _entries[entry.CacheKey] = (entry, ++_sequence);
             }
         }
+
+        List<CachedDefinitionEntry> ordered = _entries.Values
+            .OrderByDescending(static item => item.Entry.SavedAtUtc)
+            .ThenByDescending(static item => item.Sequence)
+            .Select(static item => item.Entry)
+            .ToList();
+        _byContextKey = BuildContextIndex(ordered);
     }
 
     public static string BuildKey(
@@ -86,13 +97,48 @@ public sealed class DefinitionCacheStore
                 return null;
             }
 
-            CachedDefinitionEntry refreshed = new CachedDefinitionEntry(
-                key,
-                existing.Entry.Definition,
-                DateTimeOffset.UtcNow);
+            CachedDefinitionEntry refreshed = existing.Entry with { SavedAtUtc = DateTimeOffset.UtcNow };
             _entries[key] = (refreshed, ++_sequence);
 
             return WithFromCache(existing.Entry.Definition, fromCache: true);
+        }
+    }
+
+    public bool TryGetByContext(
+        string term,
+        string? contextKey,
+        bool includeExample,
+        bool includeDocs,
+        bool includeFollowUp,
+        string outputLanguage,
+        out UnfoldDefinition? definition)
+    {
+        definition = null;
+        if (KnownWordsStore.NormalizeTerm(term).Length == 0 || string.IsNullOrWhiteSpace(contextKey))
+        {
+            return false;
+        }
+
+        string contextScopedKey = BuildKey(
+            term,
+            contextKey,
+            includeExample,
+            includeDocs,
+            includeFollowUp,
+            outputLanguage);
+
+        lock (_gate)
+        {
+            if (!_byContextKey.TryGetValue(contextScopedKey, out string? canonicalKey) ||
+                !_entries.TryGetValue(canonicalKey, out (CachedDefinitionEntry Entry, long Sequence) existing))
+            {
+                return false;
+            }
+
+            CachedDefinitionEntry refreshed = existing.Entry with { SavedAtUtc = DateTimeOffset.UtcNow };
+            _entries[canonicalKey] = (refreshed, ++_sequence);
+            definition = WithFromCache(existing.Entry.Definition, fromCache: true);
+            return true;
         }
     }
 
@@ -101,7 +147,10 @@ public sealed class DefinitionCacheStore
         bool includeExample,
         bool includeDocs,
         bool includeFollowUp,
-        string outputLanguage = "English")
+        string outputLanguage = "English",
+        string? contextKey = null,
+        string? lookupTerm = null,
+        IReadOnlyList<string>? extraContextKeys = null)
     {
         if (definition is null)
         {
@@ -110,10 +159,27 @@ public sealed class DefinitionCacheStore
 
         string key = BuildKey(definition.Term, definition.Topic, includeExample, includeDocs, includeFollowUp, outputLanguage);
         UnfoldDefinition storedDefinition = WithFromCache(definition, fromCache: false);
-        CachedDefinitionEntry entry = new CachedDefinitionEntry(key, storedDefinition, DateTimeOffset.UtcNow);
 
         lock (_gate)
         {
+            IReadOnlyList<string>? existingContextKeys =
+                _entries.TryGetValue(key, out (CachedDefinitionEntry Entry, long Sequence) existing)
+                    ? existing.Entry.ContextKeys
+                    : null;
+
+            IReadOnlyList<string>? mergedContextKeys = MergeContextKeys(
+                existingContextKeys,
+                extraContextKeys,
+                storedDefinition.Term,
+                lookupTerm,
+                contextKey);
+
+            CachedDefinitionEntry entry = new CachedDefinitionEntry(
+                key,
+                storedDefinition,
+                DateTimeOffset.UtcNow,
+                mergedContextKeys);
+
             long nextSequence = _sequence + 1;
             var nextEntries = new Dictionary<string, (CachedDefinitionEntry Entry, long Sequence)>(_entries, StringComparer.Ordinal)
             {
@@ -140,9 +206,11 @@ public sealed class DefinitionCacheStore
                 .ThenByDescending(static item => item.Sequence)
                 .Select(static item => item.Entry)
                 .ToList();
+            Dictionary<string, string> nextByContextKey = BuildContextIndex(snapshot);
 
             JsonFileStore.SaveAtomic(_filePath, snapshot);
             _entries = nextEntries;
+            _byContextKey = nextByContextKey;
             _sequence = nextSequence;
         }
 
@@ -221,7 +289,7 @@ public sealed class DefinitionCacheStore
         }
     }
 
-    public void Remove(
+    public IReadOnlyList<string>? Remove(
         string term,
         string topic,
         bool includeExample,
@@ -230,11 +298,12 @@ public sealed class DefinitionCacheStore
         string outputLanguage = "English")
     {
         string key = BuildKey(term, topic, includeExample, includeDocs, includeFollowUp, outputLanguage);
+        IReadOnlyList<string>? removedContextKeys = null;
         bool removed = false;
 
         lock (_gate)
         {
-            if (_entries.ContainsKey(key))
+            if (_entries.TryGetValue(key, out (CachedDefinitionEntry Entry, long Sequence) existing))
             {
                 List<CachedDefinitionEntry> snapshot = _entries
                     .Where(kvp => !string.Equals(kvp.Key, key, StringComparison.Ordinal))
@@ -245,6 +314,8 @@ public sealed class DefinitionCacheStore
 
                 JsonFileStore.SaveAtomic(_filePath, snapshot);
                 _entries.Remove(key);
+                _byContextKey = BuildContextIndex(snapshot);
+                removedContextKeys = existing.Entry.ContextKeys;
                 removed = true;
             }
         }
@@ -253,6 +324,8 @@ public sealed class DefinitionCacheStore
         {
             Changed?.Invoke();
         }
+
+        return removedContextKeys;
     }
 
     public void ClearAll()
@@ -261,10 +334,138 @@ public sealed class DefinitionCacheStore
         {
             JsonFileStore.SaveAtomic(_filePath, new List<CachedDefinitionEntry>());
             _entries.Clear();
+            _byContextKey.Clear();
             _sequence = 0;
         }
 
         Changed?.Invoke();
+    }
+
+    private static IReadOnlyList<string>? MergeContextKeys(
+        IReadOnlyList<string>? existingKeys,
+        IReadOnlyList<string>? extraKeys,
+        string definitionTerm,
+        string? lookupTerm,
+        string? contextKey)
+    {
+        var merged = new List<string>(MaxContextKeysPerEntry);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        void AddToken(string? rawToken)
+        {
+            if (merged.Count >= MaxContextKeysPerEntry || string.IsNullOrWhiteSpace(rawToken))
+            {
+                return;
+            }
+
+            string trimmed = rawToken.Trim();
+            if (seen.Add(trimmed))
+            {
+                merged.Add(trimmed);
+            }
+        }
+
+        string normalizedContextKey = NormalizePart(contextKey);
+        if (normalizedContextKey.Length > 0)
+        {
+            string defTerm = KnownWordsStore.NormalizeTerm(definitionTerm);
+            if (defTerm.Length > 0)
+            {
+                AddToken($"{defTerm}|{normalizedContextKey}");
+            }
+
+            string rawLookupTerm = NormalizePart(lookupTerm);
+            if (rawLookupTerm.Length > 0 && !string.Equals(rawLookupTerm, defTerm, StringComparison.Ordinal))
+            {
+                AddToken($"{rawLookupTerm}|{normalizedContextKey}");
+            }
+        }
+
+        if (existingKeys is not null)
+        {
+            foreach (string existing in existingKeys)
+            {
+                AddToken(existing);
+            }
+        }
+
+        if (extraKeys is not null)
+        {
+            foreach (string extra in extraKeys)
+            {
+                AddToken(extra);
+            }
+        }
+
+        return merged.Count > 0 ? merged.AsReadOnly() : null;
+    }
+
+    private static Dictionary<string, string> BuildContextIndex(IReadOnlyList<CachedDefinitionEntry> newestFirst)
+    {
+        var index = new Dictionary<string, string>(StringComparer.Ordinal);
+        for (int i = 0; i < newestFirst.Count; i++)
+        {
+            CachedDefinitionEntry entry = newestFirst[i];
+            IReadOnlyList<string>? contextKeys = entry.ContextKeys;
+            if (contextKeys is null || contextKeys.Count == 0 || !TryExtractKeySuffix(entry.CacheKey, out string suffix))
+            {
+                continue;
+            }
+
+            for (int j = 0; j < contextKeys.Count; j++)
+            {
+                if (TryBuildContextScopedKey(contextKeys[j], suffix, out string contextScopedKey))
+                {
+                    index.TryAdd(contextScopedKey, entry.CacheKey);
+                }
+            }
+        }
+
+        return index;
+    }
+
+    private static bool TryExtractKeySuffix(string canonicalKey, out string suffix)
+    {
+        suffix = string.Empty;
+        int lastSep = canonicalKey.LastIndexOf('|');
+        if (lastSep <= 0)
+        {
+            return false;
+        }
+
+        int flagsSep = canonicalKey.LastIndexOf('|', lastSep - 1);
+        if (flagsSep < 0)
+        {
+            return false;
+        }
+
+        suffix = canonicalKey.Substring(flagsSep);
+        return true;
+    }
+
+    private static bool TryBuildContextScopedKey(string? token, string suffix, out string contextScopedKey)
+    {
+        contextScopedKey = string.Empty;
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return false;
+        }
+
+        int sep = token.LastIndexOf('|');
+        if (sep <= 0 || sep >= token.Length - 1)
+        {
+            return false;
+        }
+
+        string normalizedTerm = KnownWordsStore.NormalizeTerm(token.Substring(0, sep));
+        string normalizedContextKey = KnownWordsStore.NormalizeTerm(token.Substring(sep + 1));
+        if (normalizedTerm.Length == 0 || normalizedContextKey.Length == 0)
+        {
+            return false;
+        }
+
+        contextScopedKey = $"{normalizedTerm}|{normalizedContextKey}{suffix}";
+        return true;
     }
 
     private static string NormalizePart(string? value)

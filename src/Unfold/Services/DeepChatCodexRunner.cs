@@ -33,20 +33,6 @@ internal static class DeepChatCodexRunner
     private const StringComparison IgnoreCase = StringComparison.OrdinalIgnoreCase;
     private static readonly char[] UnsafeCmdChars = ['"', '%', '\r', '\n', '\0', '&', '|', '<', '>', '^'];
 
-    internal static string BuildInitialQuestion(DeepChatContext context)
-    {
-        ArgumentNullException.ThrowIfNull(context);
-        if (HasText(context.FollowUpPrompt))
-        {
-            return context.FollowUpPrompt!.Trim();
-        }
-
-        string term = (context.Term ?? string.Empty).Trim();
-        return term.Length == 0
-            ? "Explain this concept more deeply in this context with a short concrete example."
-            : $"Explain \"{term}\" in more depth for this context (include a short example if helpful).";
-    }
-
     internal static string BuildClipboardPrompt(DeepChatContext context, IReadOnlyList<DeepChatTurn> turns)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -69,7 +55,7 @@ internal static class DeepChatCodexRunner
 
         if (turns.Count == 0)
         {
-            return sb.Append("Question: ").Append(BuildInitialQuestion(context)).ToString();
+            return sb.ToString().TrimEnd();
         }
 
         sb.AppendLine("Conversation:");
@@ -103,7 +89,7 @@ internal static class DeepChatCodexRunner
 
         if (allowWebSearch)
         {
-            sb.AppendLine("If you do not reliably know a specific person, game, product, or recent detail, run one short web search (2-3 words: term plus category or group, omitting clip channels, full video titles, and site names) to verify it before answering; base facts only on matching results.");
+            sb.AppendLine("If you do not reliably know a specific person, team, roster, game, product, or recent detail, run focused web searches (up to 2 searches) to verify it before answering; if snippets omit the exact table or detail, fetch the single most relevant matching page. Base facts only on matching results.");
         }
 
         sb.Append("Answer in: ").AppendLine(lang);

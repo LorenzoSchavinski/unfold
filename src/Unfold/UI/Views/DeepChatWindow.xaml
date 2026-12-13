@@ -62,51 +62,33 @@
             BorderBrush="{DynamicResource BorderSubtleBrush}"
             BorderThickness="0,0,0,1">
       <StackPanel>
-        <Grid>
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="Auto" />
-          </Grid.ColumnDefinitions>
+        <DockPanel LastChildFill="False" VerticalAlignment="Center">
+          <TextBlock x:Name="TermTitleText"
+                     DockPanel.Dock="Left"
+                     FontSize="15.5"
+                     FontWeight="SemiBold"
+                     Foreground="{DynamicResource TextPrimaryBrush}"
+                     TextTrimming="CharacterEllipsis"
+                     MaxWidth="240"
+                     VerticalAlignment="Center" />
 
-          <DockPanel Grid.Column="0" LastChildFill="False" VerticalAlignment="Center">
-            <TextBlock x:Name="TermTitleText"
-                       DockPanel.Dock="Left"
-                       FontSize="15.5"
-                       FontWeight="SemiBold"
-                       Foreground="{DynamicResource TextPrimaryBrush}"
-                       TextTrimming="CharacterEllipsis"
-                       MaxWidth="240"
-                       VerticalAlignment="Center" />
-
-            <Border x:Name="TopicPill"
-                    DockPanel.Dock="Left"
-                    Margin="8,0,0,0"
-                    Padding="7,2"
-                    CornerRadius="6"
-                    Background="{DynamicResource SurfaceElevatedBrush}"
-                    BorderBrush="{DynamicResource BorderSubtleBrush}"
-                    BorderThickness="1"
-                    VerticalAlignment="Center"
-                    Visibility="Collapsed">
-              <TextBlock x:Name="TopicPillText"
-                         FontSize="11"
-                         Foreground="{DynamicResource TextMutedBrush}"
-                         TextTrimming="CharacterEllipsis"
-                         MaxWidth="110" />
-            </Border>
-          </DockPanel>
-
-          <Button x:Name="CopyButton"
-                  Grid.Column="1"
-                  Content="Copy"
-                  Style="{StaticResource SubtleButtonStyle}"
-                  Padding="10,4"
-                  FontSize="11.5"
+          <Border x:Name="TopicPill"
+                  DockPanel.Dock="Left"
                   Margin="8,0,0,0"
+                  Padding="7,2"
+                  CornerRadius="6"
+                  Background="{DynamicResource SurfaceElevatedBrush}"
+                  BorderBrush="{DynamicResource BorderSubtleBrush}"
+                  BorderThickness="1"
                   VerticalAlignment="Center"
-                  ToolTip="Copy conversation prompt to clipboard"
-                  Click="CopyButton_Click" />
-        </Grid>
+                  Visibility="Collapsed">
+            <TextBlock x:Name="TopicPillText"
+                       FontSize="11"
+                       Foreground="{DynamicResource TextMutedBrush}"
+                       TextTrimming="CharacterEllipsis"
+                       MaxWidth="110" />
+          </Border>
+        </DockPanel>
 
         <TextBlock x:Name="ContextSummaryText"
                    Margin="0,5,0,0"
@@ -124,7 +106,14 @@
                   HorizontalScrollBarVisibility="Disabled"
                   Padding="16,8,16,8"
                   CanContentScroll="False">
-      <StackPanel x:Name="MessagesPanel" />
+      <StackPanel x:Name="MessagesPanel">
+        <TextBlock x:Name="EmptyStateHint"
+                   FontSize="12.5"
+                   LineHeight="19"
+                   Foreground="{DynamicResource TextMutedBrush}"
+                   TextWrapping="Wrap"
+                   Margin="2,10,2,0" />
+      </StackPanel>
     </ScrollViewer>
 
     <!-- Input bar -->
@@ -166,7 +155,7 @@
               MinWidth="68"
               Height="36"
               Margin="8,0,0,0"
-              VerticalAlignment="Bottom"
+              VerticalAlignment="Center"
               IsEnabled="False"
               Click="SendButton_Click" />
     </Grid>

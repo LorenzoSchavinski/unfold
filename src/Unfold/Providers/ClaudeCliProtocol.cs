@@ -57,7 +57,7 @@ internal static class ClaudeCliProtocol
         };
     }
 
-    private readonly record struct CliLaunchOptions(string SystemPrompt, bool UseStreamJsonInput, bool AllowWebSearch);
+    private readonly record struct CliLaunchOptions(string SystemPrompt, bool UseStreamJsonInput, bool AllowWebSearch, bool AllowWebFetch = false);
 
     internal static ProcessStartInfo BuildStartInfo(
         string executablePath,
@@ -65,7 +65,8 @@ internal static class ClaudeCliProtocol
         string effort,
         SpeedTierKind speedTier,
         Func<string> ensureFastModeSettingsFile,
-        bool allowWebSearch = false) =>
+        bool allowWebSearch = false,
+        bool allowWebFetch = false) =>
         BuildStartInfoCore(
             executablePath,
             model,
@@ -75,7 +76,8 @@ internal static class ClaudeCliProtocol
             new CliLaunchOptions(
                 UnfoldPromptBuilder.BuildSystemPrompt(),
                 UseStreamJsonInput: true,
-                AllowWebSearch: allowWebSearch));
+                AllowWebSearch: allowWebSearch,
+                AllowWebFetch: allowWebFetch));
 
     internal static ProcessStartInfo BuildOneShotWebSearchStartInfo(
         string executablePath,
@@ -191,7 +193,8 @@ internal static class ClaudeCliProtocol
 
         if (options.AllowWebSearch)
         {
-            args.AddRange(["--tools", "WebSearch", "--allowedTools", "WebSearch", "--permission-mode", "dontAsk"]);
+            string tools = options.AllowWebFetch ? "WebSearch,WebFetch" : "WebSearch";
+            args.AddRange(["--tools", tools, "--allowedTools", tools, "--permission-mode", "dontAsk"]);
         }
         else
         {

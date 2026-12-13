@@ -12,6 +12,8 @@ public sealed record TokenUsage(
 {
     public static TokenUsage ZeroExact { get; } = new(0, 0, 0, 0, null, true);
 
+    public static readonly TokenUsage Unknown = new(0, 0, 0, 0, null, false);
+
     public int TotalTokens => InputTokens + OutputTokens;
 }
 
@@ -26,7 +28,7 @@ public sealed record SessionUsageTotals(
     long OutputTokens,
     double KnownCostUsd,
     int CostReportedRequests,
-    bool HasEstimatedEntries)
+    int UnknownUsageRequests)
 {
     public long TotalTokens => InputTokens + OutputTokens;
 }

@@ -13,8 +13,11 @@ internal sealed class InFlightLookupEntry
     private readonly object _gate = new();
     private List<PartialListener>? _partialListeners;
     private List<Action<UnfoldDefinition>>? _preliminaryListeners;
-    private int _activeWaiters;
+    private int _activeUserWaiters;
+    private int _activePreloadWaiters;
     private bool _isPreloadOnly;
+    private bool _pass1Started;
+    private bool _pass2Started;
     private bool _isCanceled;
     private bool _isDisposed;
     private string? _latestPartialSummary;
@@ -28,7 +31,8 @@ internal sealed class InFlightLookupEntry
     {
         Tcs = new TaskCompletionSource<UnfoldDefinition>(TaskCreationOptions.RunContinuationsAsynchronously);
         EntryCts = CancellationTokenSource.CreateLinkedTokenSource(serviceToken);
-        _activeWaiters = 1;
+        if (isPreloadOnly) _activePreloadWaiters = 1;
+        else _activeUserWaiters = 1;
         _isPreloadOnly = isPreloadOnly;
         if (initialListener is not null)
         {
@@ -44,6 +48,8 @@ internal sealed class InFlightLookupEntry
     public TaskCompletionSource<UnfoldDefinition> Tcs { get; }
     public CancellationTokenSource EntryCts { get; }
     public bool IsPreloadOnly { get { lock (_gate) return _isPreloadOnly; } }
+    public bool HasActiveWaiters { get { lock (_gate) return _activeUserWaiters + _activePreloadWaiters > 0; } }
+    public bool HasActiveUserWaiters { get { lock (_gate) return _activeUserWaiters > 0; } }
 
     public bool TryAttachWaiter(
         bool isPreload,
@@ -64,8 +70,15 @@ internal sealed class InFlightLookupEntry
                 return false;
             }
 
-            _activeWaiters++;
-            if (!isPreload) _isPreloadOnly = false;
+            if (isPreload)
+            {
+                _activePreloadWaiters++;
+            }
+            else
+            {
+                _activeUserWaiters++;
+                _isPreloadOnly = false;
+            }
             if (onPartialSummary is not null)
             {
                 attachedListener = new PartialListener(onPartialSummary);
@@ -92,7 +105,8 @@ internal sealed class InFlightLookupEntry
     public async Task<UnfoldDefinition> WaitAsync(
         Action<string>? onPartialSummary,
         Action<UnfoldDefinition>? onPreliminaryDefinition,
-        CancellationToken callerCancellationToken)
+        CancellationToken callerCancellationToken,
+        bool isPreload = false)
     {
         try
         {
@@ -100,7 +114,7 @@ internal sealed class InFlightLookupEntry
         }
         finally
         {
-            DetachWaiter(onPartialSummary, onPreliminaryDefinition);
+            DetachWaiter(isPreload, onPartialSummary, onPreliminaryDefinition);
         }
     }
 
@@ -184,15 +198,72 @@ internal sealed class InFlightLookupEntry
         }
     }
 
-    private void DetachWaiter(Action<string>? onPartialSummary, Action<UnfoldDefinition>? onPreliminaryDefinition)
+    public bool TryAbortPass1BeforeStartOrMarkStarted()
+    {
+        bool shouldCancel = false;
+        lock (_gate)
+        {
+            if (_isCanceled) return true;
+            if (_pass1Started) return false;
+            if (_activeUserWaiters == 0 && _activePreloadWaiters == 0)
+            {
+                _isCanceled = true;
+                shouldCancel = !_isDisposed;
+            }
+            else
+            {
+                _pass1Started = true;
+                return false;
+            }
+        }
+
+        if (shouldCancel)
+        {
+            try { EntryCts.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+
+        return true;
+    }
+
+    public bool TryAbortPass2BeforeStartOrMarkStarted()
+    {
+        lock (_gate)
+        {
+            if (_isCanceled) return true;
+            if (_pass2Started) return false;
+            if (_activeUserWaiters == 0)
+            {
+                _isCanceled = true;
+                return true;
+            }
+
+            _pass2Started = true;
+            return false;
+        }
+    }
+
+    private void DetachWaiter(bool isPreload, Action<string>? onPartialSummary, Action<UnfoldDefinition>? onPreliminaryDefinition)
     {
         bool shouldCancel = false;
         lock (_gate)
         {
             if (onPartialSummary is not null) RemoveListenerLocked(onPartialSummary);
             if (onPreliminaryDefinition is not null) RemovePreliminaryListenerLocked(onPreliminaryDefinition);
-            _activeWaiters--;
-            if (_activeWaiters == 0 && !Tcs.Task.IsCompleted && !_isCanceled && !_isDisposed)
+
+            if (isPreload)
+            {
+                if (_activePreloadWaiters > 0) _activePreloadWaiters--;
+            }
+            else if (_activeUserWaiters > 0)
+            {
+                _activeUserWaiters--;
+            }
+
+            // Cancel preload-only lookups or any queued lookup that has not yet started Pass 1;
+            // once Pass 1 has started, keep non-preload user requests running so they finish and cache.
+            int totalWaiters = _activeUserWaiters + _activePreloadWaiters;
+            if (totalWaiters == 0 && !Tcs.Task.IsCompleted && !_isCanceled && !_isDisposed && (_isPreloadOnly || !_pass1Started))
             {
                 _isCanceled = true;
                 shouldCancel = true;
@@ -315,13 +386,7 @@ internal static class LookupDebugRecorder
         long queueWaitMs,
         long totalMs)
     {
-        TokenUsage usage = execution.Usage ?? new TokenUsage(
-            DebugLogStore.EstimateTokens(execution.SystemPrompt) + DebugLogStore.EstimateTokens(execution.UserPrompt),
-            0,
-            0,
-            DebugLogStore.EstimateTokens(execution.RawResponse),
-            null,
-            false);
+        TokenUsage usage = execution.Usage ?? TokenUsage.Unknown;
 
         if (!debugLogStore.IsEnabled)
         {
@@ -348,11 +413,13 @@ internal static class LookupDebugRecorder
         string errorMessage,
         long queueWaitMs,
         long providerMs,
-        long totalMs)
+        long totalMs,
+        bool providerStarted = true)
     {
+        TokenUsage usage = providerStarted ? TokenUsage.Unknown : TokenUsage.ZeroExact;
         if (!debugLogStore.IsEnabled)
         {
-            debugLogStore.RecordUsageOnly("AI", TokenUsage.ZeroExact, fromCache: false, succeeded: false);
+            debugLogStore.RecordUsageOnly("AI", usage, fromCache: false, succeeded: false);
             return;
         }
 
@@ -360,7 +427,8 @@ internal static class LookupDebugRecorder
             Guid.NewGuid(), DateTimeOffset.UtcNow, "AI Lookup", context.Term, context.SourceAppTitle,
             context.CaptureSource, providerName, modelName, settings.EffortLevel.ToString(),
             settings.SpeedTier.ToString(), false, false, errorMessage, context.CaptureMs, queueWaitMs,
-            providerMs, totalMs, 0, 0, 0, 0, null, true,
+            providerMs, totalMs, usage.InputTokens, usage.CacheReadTokens, usage.CacheWriteTokens,
+            usage.OutputTokens, usage.CostUsd, usage.IsExact,
             string.Empty, string.Empty, string.Empty));
     }
 }
