@@ -6,7 +6,6 @@ using System.Windows.Threading;
 using Unfold.Models;
 using Unfold.Services;
 using Unfold.Storage;
-using static Unfold.Storage.KnownWordsStore;
 using static Unfold.UI.PopupHoverTracker;
 using static Unfold.UI.PopupSlot;
 using static Unfold.UI.PopupWebSearchHelper;
@@ -79,13 +78,7 @@ public sealed class PopupStackManager : IDisposable
         ArgumentNullException.ThrowIfNull(context);
         if (_disposed) return;
 
-        if (context.TriggerKind == CaptureTriggerKind.Hover)
-        {
-            for (int i = 0; i < _slots.Count; i++)
-                if (_slots[i] is { Parent: null, IsLocked: false, IsTransientNotice: false } e &&
-                    Eq(context.SourceAppTitle, e.Context.SourceAppTitle) && SameTerm(e, context.Term))
-                    return;
-        }
+        if (context.TriggerKind == CaptureTriggerKind.Hover && HasUnlockedRootFor(_slots, context)) return;
 
         CloseUnpinnedAll();
         PopupSlot s = NewSlot(null, 0, context, context.AnchorPoint);
@@ -190,7 +183,7 @@ public sealed class PopupStackManager : IDisposable
     private void OpenChild(PopupSlot parent, string term, ScreenPoint pt)
     {
         int depth = parent.Depth + 1;
-        if (depth >= Math.Max(1, _settings.Current.MaxPopupDepth) || HasDirectChildWithTerm(parent, term)) return;
+        if (depth >= Math.Max(1, _settings.Current.MaxPopupDepth) || HasDirectChildWithTerm(_slots, parent, term)) return;
 
         CloseUnpinnedDescendants(parent);
         string para = parent.Window.CurrentDefinition?.Summary ?? parent.Context.SurroundingParagraph;
@@ -273,26 +266,14 @@ public sealed class PopupStackManager : IDisposable
             _transLang = cfg.TranslateLanguage;
             _outLang = cfg.OutputLanguage;
             _showTrans = cfg.ShowTranslateToggle;
-
-            for (int i = 0; i < _slots.Count; i++)
-            {
-                PopupSlot s = _slots[i];
-                if (transChanged) { s.ResetTranslation(); if (s.Window.IsShowingTranslation) s.Window.ShowOriginalContent(); }
-                s.Window.RefreshForSettings(cfg, _known.IsKnown);
-                Clamp(s);
-            }
+            RefreshOpenCardsForSettings(_slots, cfg, _known, transChanged, Clamp);
         }));
     }
 
     private void OnEnter(PopupCardWindow w)
     {
         if (!TrySlot(w, out PopupSlot s) || s.IsTransientNotice) return;
-        s.HasPointerEntered = true;
-        s.IsPointerInside = true;
-        for (PopupSlot? cur = s; cur is not null; cur = cur.Parent) cur.StopDismissGrace();
-
-        LockMode mode = _settings.Current.PopupLockMode;
-        if (!s.IsLocked && !s.IsDragging && (mode == LockMode.HoverHold || mode == LockMode.Both)) s.StartHoverLock();
+        BeginHover(s, _settings.Current.PopupLockMode);
     }
 
     private void OnLeave(PopupCardWindow w)
@@ -304,42 +285,13 @@ public sealed class PopupStackManager : IDisposable
 
     private void OnLockTick(PopupSlot s)
     {
-        if (!IsLive(s) || s.IsLocked || s.IsDragging || !s.IsPointerInside) { s.StopHoverLock(); return; }
-        if (!IsPointerInsideSlot(s, GetCursorPhysicalPoint())) { ClearHover(s); s.RestartDismissGrace(); return; }
-
-        double progress = s.HoverLockStopwatch.Elapsed.TotalMilliseconds / Math.Max(1, _settings.Current.HoverLockDelayMs);
-        if (progress >= 1.0) { s.AutoLockedAtMs = Environment.TickCount64; s.SetLocked(true); SyncWatch(); return; }
-        s.Window.SetLockProgress(progress);
+        if (!IsLive(s)) { s.StopHoverLock(); return; }
+        if (AdvanceHoverLock(s, _settings.Current.HoverLockDelayMs)) SyncWatch();
     }
 
     private void OnWatchTick(object? sender, EventArgs e)
     {
-        if (_disposed || _slots.Count == 0) { _watchTimer.Stop(); return; }
-
-        ScreenPoint cursor = GetCursorPhysicalPoint();
-        bool anyUnlocked = false;
-        bool occludedByHigherSlot = false;
-        for (int i = _slots.Count - 1; i >= 0; i--)
-        {
-            PopupSlot s = _slots[i];
-            bool inside = IsPointerInsideSlot(s, cursor);
-            if (!s.IsLocked && !s.IsTransientNotice)
-            {
-                anyUnlocked = true;
-                if (!s.IsDragging)
-                {
-                    if (s.IsPointerInside && !inside) ClearHover(s);
-                    else if (!s.IsPointerInside && !occludedByHigherSlot && IsPointerInsideVisibleCard(s, cursor))
-                        OnEnter(s.Window);
-                }
-                if (IsSlotPointerEngaged(_slots, s, cursor)) s.StopDismissGrace();
-                else if (!s.IsDismissGraceRunning) s.RestartDismissGrace();
-            }
-
-            if (inside) occludedByHigherSlot = true;
-        }
-
-        if (!anyUnlocked) _watchTimer.Stop();
+        if (_disposed || _slots.Count == 0 || !WatchPass(_slots, OnEnter)) _watchTimer.Stop();
     }
 
     private void SyncWatch()
@@ -351,41 +303,13 @@ public sealed class PopupStackManager : IDisposable
     private void OnGraceTick(PopupSlot s)
     {
         s.StopDismissGrace();
-        if (_disposed || s.IsLocked || s.IsTransientNotice || s.IsDragging || !_slots.Contains(s)) return;
-
-        ScreenPoint cursor = GetCursorPhysicalPoint();
-        if (s.IsPointerInside && !IsPointerInsideSlot(s, cursor)) s.IsPointerInside = false;
-        if (IsSlotPointerEngaged(_slots, s, cursor)) return;
-
-        PopupSlot? parent = s.Parent;
-        CloseSlotAndUnpinnedDescendants(s);
-        for (PopupSlot? a = parent; a is not null; a = a.Parent)
-        {
-            if (!_slots.Contains(a) || a.IsLocked || a.IsTransientNotice || IsSlotPointerEngaged(_slots, a, cursor)) continue;
-            ClearHover(a);
-            a.RestartDismissGrace();
-        }
-    }
-
-    private bool HasDirectChildWithTerm(PopupSlot parent, string term)
-    {
-        for (int i = 0; i < _slots.Count; i++)
-            if (ReferenceEquals(_slots[i].Parent, parent) && SameTerm(_slots[i], term)) return true;
-        return false;
+        if (!_disposed) ProcessDismissGrace(_slots, s, CloseSlotAndUnpinnedDescendants);
     }
 
     private bool IsLive(PopupSlot s, CancellationToken ct = default) =>
         !_disposed && !ct.IsCancellationRequested && _slots.Contains(s);
 
     private static bool Eq(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
-
-    private static bool SameTerm(PopupSlot s, string term)
-    {
-        string incoming = NormalizeTerm(term);
-        return incoming == NormalizeTerm(s.Context.Term) || incoming == NormalizeTerm(s.Window.CurrentTerm);
-    }
-
-    private static void ClearHover(PopupSlot s) { s.IsPointerInside = false; s.StopHoverLock(); s.Window.SetLockProgress(0); }
 
     private bool TrySlot(PopupCardWindow w, out PopupSlot s)
     {
@@ -416,10 +340,7 @@ public sealed class PopupStackManager : IDisposable
 
         if (toClose is null) return;
 
-        // Detach any surviving pinned child whose parent closed so it lives independently.
-        for (int i = 0; i < _slots.Count; i++)
-            if (_slots[i].Parent is { } p && !_slots.Contains(p)) _slots[i].DetachFromParent();
-
+        DetachOrphans(_slots);
         for (int i = 0; i < toClose.Count; i++) FreeSlot(toClose[i]);
         SyncWatch();
     }

@@ -1,6 +1,8 @@
+using System;
 using System.Collections.Generic;
 using System.Windows;
 using Unfold.Models;
+using Unfold.Storage;
 
 namespace Unfold.UI;
 
@@ -45,6 +47,109 @@ internal static class PopupHoverTracker
             if (candidate.IsLocked || IsSelfEngaged(candidate, cursor)) return true;
         }
 
+        return false;
+    }
+
+    public static bool SameTerm(PopupSlot s, string term)
+    {
+        string incoming = KnownWordsStore.NormalizeTerm(term);
+        return incoming == KnownWordsStore.NormalizeTerm(s.Context.Term) ||
+               incoming == KnownWordsStore.NormalizeTerm(s.Window.CurrentTerm);
+    }
+
+    public static bool HasUnlockedRootFor(IReadOnlyList<PopupSlot> slots, CaptureContext context)
+    {
+        for (int i = 0; i < slots.Count; i++)
+            if (slots[i] is { Parent: null, IsLocked: false, IsTransientNotice: false } e &&
+                string.Equals(context.SourceAppTitle, e.Context.SourceAppTitle, StringComparison.OrdinalIgnoreCase) &&
+                SameTerm(e, context.Term))
+                return true;
+        return false;
+    }
+
+    public static bool HasDirectChildWithTerm(IReadOnlyList<PopupSlot> slots, PopupSlot parent, string term)
+    {
+        for (int i = 0; i < slots.Count; i++)
+            if (ReferenceEquals(slots[i].Parent, parent) && SameTerm(slots[i], term)) return true;
+        return false;
+    }
+
+    // Detach any surviving pinned child whose parent closed so it lives independently.
+    public static void DetachOrphans(List<PopupSlot> slots)
+    {
+        for (int i = 0; i < slots.Count; i++)
+            if (slots[i].Parent is { } p && !slots.Contains(p)) slots[i].DetachFromParent();
+    }
+
+    public static void BeginHover(PopupSlot s, LockMode mode)
+    {
+        s.HasPointerEntered = true;
+        s.IsPointerInside = true;
+        for (PopupSlot? cur = s; cur is not null; cur = cur.Parent) cur.StopDismissGrace();
+
+        if (!s.IsLocked && !s.IsDragging && (mode == LockMode.HoverHold || mode == LockMode.Both)) s.StartHoverLock();
+    }
+
+    public static void ClearHover(PopupSlot s) { s.IsPointerInside = false; s.StopHoverLock(); s.Window.SetLockProgress(0); }
+
+    /// <summary>Runs one cursor watch pass top-down and returns whether any unlocked slot remains.</summary>
+    public static bool WatchPass(IReadOnlyList<PopupSlot> slots, Action<PopupCardWindow> enterCard)
+    {
+        ScreenPoint cursor = PopupSlot.GetCursorPhysicalPoint();
+        bool anyUnlocked = false;
+        bool occludedByHigherSlot = false;
+        for (int i = slots.Count - 1; i >= 0; i--)
+        {
+            PopupSlot s = slots[i];
+            bool inside = IsPointerInsideSlot(s, cursor);
+            if (!s.IsLocked && !s.IsTransientNotice)
+            {
+                anyUnlocked = true;
+                if (!s.IsDragging)
+                {
+                    if (s.IsPointerInside && !inside) ClearHover(s);
+                    else if (!s.IsPointerInside && !occludedByHigherSlot && PopupWebSearchHelper.IsPointerInsideVisibleCard(s, cursor))
+                        enterCard(s.Window);
+                }
+                if (IsSlotPointerEngaged(slots, s, cursor)) s.StopDismissGrace();
+                else if (!s.IsDismissGraceRunning) s.RestartDismissGrace();
+            }
+
+            if (inside) occludedByHigherSlot = true;
+        }
+
+        return anyUnlocked;
+    }
+
+    /// <summary>Closes a slot whose dismiss grace expired, then restarts grace on disengaged ancestors.</summary>
+    public static void ProcessDismissGrace(
+        List<PopupSlot> slots, PopupSlot s, Action<PopupSlot> closeSlotAndUnpinnedDescendants)
+    {
+        if (s.IsLocked || s.IsTransientNotice || s.IsDragging || !slots.Contains(s)) return;
+
+        ScreenPoint cursor = PopupSlot.GetCursorPhysicalPoint();
+        if (s.IsPointerInside && !IsPointerInsideSlot(s, cursor)) s.IsPointerInside = false;
+        if (IsSlotPointerEngaged(slots, s, cursor)) return;
+
+        PopupSlot? parent = s.Parent;
+        closeSlotAndUnpinnedDescendants(s);
+        for (PopupSlot? a = parent; a is not null; a = a.Parent)
+        {
+            if (!slots.Contains(a) || a.IsLocked || a.IsTransientNotice || IsSlotPointerEngaged(slots, a, cursor)) continue;
+            ClearHover(a);
+            a.RestartDismissGrace();
+        }
+    }
+
+    /// <summary>Advances hover lock progress on a live slot and returns true when it just auto locked.</summary>
+    public static bool AdvanceHoverLock(PopupSlot s, int hoverLockDelayMs)
+    {
+        if (s.IsLocked || s.IsDragging || !s.IsPointerInside) { s.StopHoverLock(); return false; }
+        if (!IsPointerInsideSlot(s, PopupSlot.GetCursorPhysicalPoint())) { ClearHover(s); s.RestartDismissGrace(); return false; }
+
+        double progress = s.HoverLockStopwatch.Elapsed.TotalMilliseconds / Math.Max(1, hoverLockDelayMs);
+        if (progress >= 1.0) { s.AutoLockedAtMs = Environment.TickCount64; s.SetLocked(true); return true; }
+        s.Window.SetLockProgress(progress);
         return false;
     }
 
