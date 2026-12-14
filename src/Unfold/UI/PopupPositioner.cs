@@ -21,7 +21,7 @@ internal static class PopupPositioner
     private const double DefaultCardWidth = 348.0;
     private const double EstimatedInitialCardHeight = 140.0;
 
-    internal static void ShowRoot(PopupCardWindow window, ScreenPoint anchor)
+    internal static void ShowRoot(Window window, ScreenPoint anchor)
     {
         ArgumentNullException.ThrowIfNull(window);
 
@@ -35,8 +35,8 @@ internal static class PopupPositioner
     }
 
     internal static void ShowChild(
-        PopupCardWindow parentWindow,
-        PopupCardWindow childWindow,
+        Window parentWindow,
+        Window childWindow,
         ScreenPoint anchor)
     {
         ArgumentNullException.ThrowIfNull(parentWindow);
@@ -106,7 +106,7 @@ internal static class PopupPositioner
         ClampToMonitor(window, anchor);
     }
 
-    internal static void ClampToMonitor(PopupCardWindow window, ScreenPoint referencePoint)
+    internal static void ClampToMonitor(Window window, ScreenPoint referencePoint)
     {
         ArgumentNullException.ThrowIfNull(window);
 
@@ -133,7 +133,7 @@ internal static class PopupPositioner
         }
     }
 
-    private static void PositionRootAtHandle(PopupCardWindow window, IntPtr hWnd, ScreenPoint anchor)
+    private static void PositionRootAtHandle(Window window, IntPtr hWnd, ScreenPoint anchor)
     {
         if (hWnd == IntPtr.Zero)
         {
@@ -213,8 +213,8 @@ internal static class PopupPositioner
     }
 
     private static void PositionChildAtHandle(
-        PopupCardWindow parentWindow,
-        PopupCardWindow childWindow,
+        Window parentWindow,
+        Window childWindow,
         IntPtr childHwnd,
         ScreenPoint anchor)
     {
@@ -259,7 +259,7 @@ internal static class PopupPositioner
     }
 
     private static (int Width, int Height) GetPhysicalSize(
-        PopupCardWindow window,
+        Window window,
         NativeMethods.RECT rect,
         double scaleX,
         double scaleY)

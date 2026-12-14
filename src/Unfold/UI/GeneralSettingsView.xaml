@@ -206,6 +206,8 @@
         </StackPanel>
       </Border>
 
+      <ContentControl x:Name="DictionaryPanelHost" />
+
       <Border Style="{StaticResource SectionCardStyle}" Margin="0">
         <StackPanel>
           <TextBlock Text="Popup Extras" Style="{StaticResource HeaderStyle}" />

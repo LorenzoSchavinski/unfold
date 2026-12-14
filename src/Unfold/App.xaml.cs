@@ -6,11 +6,13 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
 using Unfold.Capture;
+using Unfold.Dictionary;
 using Unfold.Models;
 using Unfold.Providers;
 using Unfold.Services;
 using Unfold.Storage;
 using Unfold.UI;
+using Unfold.UI.Dictionary;
 
 namespace Unfold;
 
@@ -37,6 +39,8 @@ public partial class App : Application
     private ScreenCaptureService? _captureService;
     private CaptureLookupRunner? _captureRunner;
     private PopupStackManager? _popupStackManager;
+    private DictionaryPackManager? _dictionaryPackManager;
+    private DictionaryPopupManager? _dictionaryPopupManager;
     private AppWindowHost? _windowHost;
     private GlobalInputMonitor? _inputMonitor;
     private TrayIconService? _trayIconService;
@@ -95,15 +99,21 @@ public partial class App : Application
         _captureService = ScreenCaptureService.CreateDefault(_settingsStore);
         _captureRunner = new CaptureLookupRunner(_captureService, _shutdownCts.Token, () => _exiting, Dispatcher, LogError, OnCaptureCompleted);
         _popupStackManager = new PopupStackManager(_settingsStore, knownWordsStore, _lookupService, _translationService, _chatHistoryStore);
+        _dictionaryPackManager = new DictionaryPackManager();
+        var dictionaryLookupService = new DictionaryLookupService(_dictionaryPackManager);
+        _dictionaryPopupManager = new DictionaryPopupManager(_settingsStore, dictionaryLookupService);
         var windowHost = new AppWindowHost(
             _settingsStore, knownWordsStore, cacheStore, _chatHistoryStore, _lookupService, debugLogStore,
             _localAiRuntimeManager, _localAiServerClient, deepChatService, _popupStackManager,
-            () => _exiting, RunOnUi);
+            _dictionaryPackManager, () => _exiting, RunOnUi);
         _windowHost = windowHost;
+        PopupStackManager popupStackManager = _popupStackManager;
+        DictionaryPopupManager dictionaryPopupManager = _dictionaryPopupManager;
+        // Both popup families count, otherwise Escape and outside clicks never reach dictionary cards.
         _inputMonitor = new GlobalInputMonitor(
             _settingsStore,
-            _popupStackManager.IsPointInsideAnyPopup,
-            () => _popupStackManager.HasOpenPopups);
+            point => popupStackManager.IsPointInsideAnyPopup(point) || dictionaryPopupManager.IsPointInsideAnyPopup(point),
+            () => popupStackManager.HasOpenPopups || dictionaryPopupManager.HasOpenPopups);
         _trayIconService = new TrayIconService(_settingsStore);
 
         _lastSettings = _settingsStore.Current;
@@ -167,6 +177,8 @@ public partial class App : Application
 
         _inputMonitor?.Dispose();
         _popupStackManager?.Dispose();
+        _dictionaryPopupManager?.Dispose();
+        _dictionaryPackManager?.Dispose();
         _trayIconService?.Dispose();
         _captureService?.Dispose();
         _translationService?.Dispose();
@@ -195,17 +207,48 @@ public partial class App : Application
 
     private void OnHoverTriggered(ScreenPoint point)
     {
+        if (_settingsStore is null) return;
+        UnfoldMode mode = _settingsStore.Current.ActiveMode;
+        if (mode == UnfoldMode.Dictionary)
+        {
+            // Hovering inside any open Unfold popup belongs to that popup; never OCR our own windows.
+            if (IsPointInsideDictionaryPopup(point) || (_popupStackManager is not null && _popupStackManager.IsPointInsideAnyPopup(point))) return;
+            _captureRunner?.Start(
+                (svc, ct) => svc.CaptureHoverWithFeedbackAsync(point, ct, CaptureOptions.Dictionary),
+                isHover: true,
+                mode: UnfoldMode.Dictionary);
+            return;
+        }
+
         if (_popupStackManager is not null && _popupStackManager.TryLookupWordInPopup(point)) return;
-        _captureRunner?.Start((svc, ct) => svc.CaptureHoverWithFeedbackAsync(point, ct), isHover: true);
+        if (IsPointInsideDictionaryPopup(point)) return;
+        _captureRunner?.Start((svc, ct) => svc.CaptureHoverWithFeedbackAsync(point, ct), isHover: true, mode: UnfoldMode.Explain);
     }
 
-    private void OnSelectionLookupRequested() =>
-        _captureRunner?.Start((svc, ct) => svc.CaptureSelectionWithFeedbackAsync(ct), isHover: false);
+    private bool IsPointInsideDictionaryPopup(ScreenPoint point) =>
+        _dictionaryPopupManager is not null && _dictionaryPopupManager.IsPointInsideAnyPopup(point);
 
-    private void OnCaptureCompleted(CaptureAttemptResult result, bool isHover)
+    private void OnSelectionLookupRequested()
     {
-        if (result.Succeeded && result.Context is not null)
-            _popupStackManager?.ShowRootLookup(result.Context);
+        if (_settingsStore is null) return;
+        UnfoldMode mode = _settingsStore.Current.ActiveMode;
+        _captureRunner?.Start((svc, ct) => svc.CaptureSelectionWithFeedbackAsync(ct), isHover: false, mode: mode);
+    }
+
+    private void OnCaptureCompleted(CaptureAttemptResult result, bool isHover, UnfoldMode mode)
+    {
+        CaptureContext? context = result.Succeeded ? result.Context : null;
+        if (mode == UnfoldMode.Dictionary)
+        {
+            if (context is not null)
+                _dictionaryPopupManager?.ShowRootLookup(context);
+            else
+                _dictionaryPopupManager?.ShowCaptureFailureNotice(result.FailureTitle, result.FailureGuidance, result.AnchorPoint, isHover);
+            return;
+        }
+
+        if (context is not null)
+            _popupStackManager?.ShowRootLookup(context);
         else
             _popupStackManager?.ShowCaptureFailureNotice(result.FailureTitle, result.FailureGuidance, result.AnchorPoint, isHover);
     }
@@ -214,12 +257,16 @@ public partial class App : Application
 
     private void OnEscapePressed()
     {
-        if (!_exiting) _popupStackManager?.DismissTopOrAll(false);
+        if (_exiting) return;
+        _dictionaryPopupManager?.DismissTopOrAll(false);
+        _popupStackManager?.DismissTopOrAll(false);
     }
 
     private void OnOutsideClickDetected(ScreenPoint point)
     {
-        if (!_exiting) _popupStackManager?.HandleOutsideClick(point);
+        if (_exiting) return;
+        _dictionaryPopupManager?.HandleOutsideClick(point);
+        _popupStackManager?.HandleOutsideClick(point);
     }
 
     private void OnActivateSettingsSignaled(object? state, bool timedOut)
@@ -246,7 +293,14 @@ public partial class App : Application
             updated.LocalAiPreferGpu != previous.LocalAiPreferGpu)
             _localAiServerClient?.UnloadNow();
 
+        if (previous.ActiveMode != updated.ActiveMode)
+        {
+            UnfoldMode leftMode = previous.ActiveMode;
+            RunOnUi(() => OnActiveModeLeft(leftMode));
+        }
+
         bool warmUpSettingChanged =
+            (updated.ActiveMode == UnfoldMode.Explain && previous.ActiveMode != UnfoldMode.Explain) ||
             updated.Provider != previous.Provider ||
             !string.Equals(updated.EffortLevel, previous.EffortLevel, StringComparison.Ordinal) ||
             updated.SpeedTier != previous.SpeedTier ||
@@ -254,11 +308,27 @@ public partial class App : Application
         if (warmUpSettingChanged) TriggerBackgroundWarmUp();
     }
 
+    private void OnActiveModeLeft(UnfoldMode leftMode)
+    {
+        _captureRunner?.CancelCurrent();
+        switch (leftMode)
+        {
+            case UnfoldMode.Dictionary:
+                // Closing cards first cancels in-flight lookups before their pack readers are released.
+                _dictionaryPopupManager?.DismissTopOrAll(dismissAll: true);
+                _dictionaryPackManager?.UnloadAllReaders();
+                break;
+            case UnfoldMode.Explain:
+                _popupStackManager?.DismissTopOrAll(dismissAll: true);
+                break;
+        }
+    }
+
     private void TriggerBackgroundWarmUp()
     {
         UnfoldLookupService? lookupService = _lookupService;
         CancellationTokenSource? shutdownCts = _shutdownCts;
-        if (_exiting || lookupService is null || shutdownCts is null) return;
+        if (_exiting || lookupService is null || shutdownCts is null || _settingsStore?.Current.ActiveMode != UnfoldMode.Explain) return;
 
         CancellationToken ct;
         try { ct = shutdownCts.Token; }

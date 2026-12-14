@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using Unfold.Dictionary;
 using Unfold.Models;
 using Unfold.Providers;
 using Unfold.Services;
@@ -36,7 +37,8 @@ public partial class SettingsWindow : Window
         DebugLogStore debugLogStore,
         LocalAiRuntimeManager localAiRuntimeManager,
         LocalAiServerClient localAiServerClient,
-        int initialTabIndex = 0)
+        int initialTabIndex,
+        DictionaryPackManager dictionaryPackManager)
     {
         if (settingsStore is null)
         {
@@ -78,6 +80,11 @@ public partial class SettingsWindow : Window
             throw new ArgumentNullException(nameof(localAiServerClient));
         }
 
+        if (dictionaryPackManager is null)
+        {
+            throw new ArgumentNullException(nameof(dictionaryPackManager));
+        }
+
         InitializeComponent();
 
         _settingsStore = settingsStore;
@@ -85,7 +92,7 @@ public partial class SettingsWindow : Window
         _firstRunBanner.DismissRequested += OnGuideDismissRequested;
         WelcomeHost.Content = _firstRunBanner;
 
-        _generalView = new GeneralSettingsView(settingsStore, lookupService, localAiRuntimeManager, localAiServerClient);
+        _generalView = new GeneralSettingsView(settingsStore, lookupService, localAiRuntimeManager, localAiServerClient, dictionaryPackManager);
         _appearanceView = new AppearanceSettingsView(settingsStore);
         _knownWordsView = new KnownWordsView(knownWordsStore, cacheStore, settingsStore, chatHistoryStore);
         _knownWordsView.OpenSavedCardRequested += OnKnownWordsOpenSavedCardRequested;

@@ -27,6 +27,8 @@ public sealed class GlobalInputMonitor : IDisposable
     private const int InsidePopupSameSpotThresholdPx = 10;
     private const int SameSpotThresholdPx = 28;
     private const int OpenPopupSameSpotThresholdPx = 48;
+    // Adjacent 14-16 px kanji are closer than the generic thresholds.
+    private const int DictionarySameSpotThresholdPx = 10;
 
     private static readonly IntPtr HwndMessage = new IntPtr(-3);
 
@@ -331,7 +333,8 @@ public sealed class GlobalInputMonitor : IDisposable
             return;
         }
 
-        ScreenPoint point = _pendingHoverPoint ?? GetCurrentCursorScreenPoint();
+        // The pending point can lag the cursor by MoveResetThresholdPx and hit a neighboring glyph.
+        ScreenPoint point = GetCurrentCursorScreenPoint();
 
         if (_lastTriggeredPoint is not null &&
             !ExceedsDistance(point, _lastTriggeredPoint, GetEffectiveSameSpotThresholdPx(point)))
@@ -410,10 +413,20 @@ public sealed class GlobalInputMonitor : IDisposable
         _ => false
     };
 
-    private int GetEffectiveSameSpotThresholdPx(ScreenPoint point) =>
-        _isPointInsidePopup(point)
-            ? InsidePopupSameSpotThresholdPx
-            : (_hasOpenPopups() ? OpenPopupSameSpotThresholdPx : SameSpotThresholdPx);
+    private int GetEffectiveSameSpotThresholdPx(ScreenPoint point)
+    {
+        if (_isPointInsidePopup(point))
+        {
+            return InsidePopupSameSpotThresholdPx;
+        }
+
+        if (_settingsStore.Current.ActiveMode == UnfoldMode.Dictionary)
+        {
+            return DictionarySameSpotThresholdPx;
+        }
+
+        return _hasOpenPopups() ? OpenPopupSameSpotThresholdPx : SameSpotThresholdPx;
+    }
 
     private static bool ExceedsDistance(ScreenPoint a, ScreenPoint b, int thresholdPx)
     {
