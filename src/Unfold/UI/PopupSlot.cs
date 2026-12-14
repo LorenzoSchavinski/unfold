@@ -27,6 +27,7 @@ internal sealed class PopupSlot : IDisposable
         Context = context ?? throw new ArgumentNullException(nameof(context));
         AnchorPoint = anchorPoint;
         ClampAnchorPoint = context.AnchorPoint;
+        InitialCursorPoint = GetCursorPhysicalPoint();
         Depth = window.Depth;
         LookupCts = new CancellationTokenSource();
         HoverLockTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(hoverLockTickIntervalMs) };
@@ -55,6 +56,10 @@ internal sealed class PopupSlot : IDisposable
     public Stopwatch HoverLockStopwatch { get; }
     public bool IsPointerInside { get; set; }
     public bool HasPointerEntered { get; set; }
+    public ScreenPoint InitialCursorPoint { get; }
+    public bool HasPointerMoved { get; set; }
+    // Covers a card spawned under a still cursor whose entry becomes real once the pointer moves.
+    public bool AwaitsEntry => !IsPointerInside || (HasPointerMoved && !HasPointerEntered);
     public bool IsDismissGraceRunning => DismissGraceTimer.IsEnabled;
     internal Action? DragStartedHandler { get; set; }
     internal Action<ScreenPoint>? DragEndedHandler { get; set; }

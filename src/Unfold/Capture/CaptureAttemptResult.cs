@@ -32,11 +32,11 @@ public sealed record CaptureAttemptResult(
 
     public string FailureGuidance => FailureReason switch
     {
-        CaptureFailureReason.NoTextAtCursor => "Move directly over a word, or highlight text and press Ctrl+Shift+U.",
-        CaptureFailureReason.OcrUnavailable => "This app didn't expose text and Windows OCR has no language pack ready. Highlight text and press Ctrl+Shift+U instead.",
-        CaptureFailureReason.CaptureBlocked => "This window blocked hover capture. Highlight the text and press Ctrl+Shift+U instead.",
-        CaptureFailureReason.NoSelection => "Highlight a word or phrase first, then press Ctrl+Shift+U, or hold your hover key over a word.",
+        CaptureFailureReason.NoTextAtCursor => "Move directly over a word, or press the region capture shortcut and drag a box around the text.",
+        CaptureFailureReason.OcrUnavailable => "This app didn't expose text and Windows OCR has no language pack ready. Add an OCR language pack in Windows language settings.",
+        CaptureFailureReason.CaptureBlocked => "This window blocked hover capture. Press the region capture shortcut and drag a box around the text instead.",
+        CaptureFailureReason.NoSelection => "Press the region capture shortcut and drag a box around a word or phrase, or hold your hover key over a word.",
         CaptureFailureReason.SelectionCopyFailed => "Try copying manually or use hover lookup in this app.",
-        _ => "Try hovering directly over a word or selecting text and pressing Ctrl+Shift+U."
+        _ => "Try hovering directly over a word, or press the region capture shortcut and drag a box around the text."
     };
 }

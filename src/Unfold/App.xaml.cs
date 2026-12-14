@@ -99,25 +99,33 @@ public partial class App : Application
         var deepChatService = new DeepChatService(_settingsStore, _providerRouter, debugLogStore);
         _translationService = new TranslationService(debugLogStore, _settingsStore, _localAiRuntimeManager, _localAiServerClient);
         _captureService = ScreenCaptureService.CreateDefault(_settingsStore);
-        _captureRunner = new CaptureLookupRunner(_captureService, _shutdownCts.Token, () => _exiting, Dispatcher, LogError, OnCaptureCompleted);
+        var regionOcrCapture = new RegionOcrCapture(_settingsStore);
+        _captureRunner = new CaptureLookupRunner(_captureService, regionOcrCapture, _shutdownCts.Token, () => _exiting, Dispatcher, LogError, OnCaptureCompleted);
         _popupStackManager = new PopupStackManager(_settingsStore, knownWordsStore, _lookupService, _translationService, _chatHistoryStore);
         _dictionaryPackManager = new DictionaryPackManager();
         var dictionaryLookupService = new DictionaryLookupService(_dictionaryPackManager);
         _dictionaryPopupManager = new DictionaryPopupManager(_settingsStore, dictionaryLookupService);
         var windowHost = new AppWindowHost(
             _settingsStore, knownWordsStore, cacheStore, _chatHistoryStore, _lookupService, debugLogStore,
-            _localAiRuntimeManager, _localAiServerClient, deepChatService, _popupStackManager,
-            _dictionaryPackManager, () => _exiting, RunOnUi);
+            _localAiRuntimeManager, _localAiServerClient, deepChatService, _popupStackManager, _dictionaryPackManager, () => _exiting, RunOnUi);
         _windowHost = windowHost;
         PopupStackManager popupStackManager = _popupStackManager;
         DictionaryPopupManager dictionaryPopupManager = _dictionaryPopupManager;
         var modeSwitcherHost = new ModeSwitcherHost(_settingsStore);
         _modeSwitcherHost = modeSwitcherHost;
         // Every Unfold overlay counts, otherwise Escape and outside clicks never reach it.
+        // The region overlay spans the whole virtual screen, so while it is active every point is inside it.
         _inputMonitor = new GlobalInputMonitor(
             _settingsStore,
-            point => popupStackManager.IsPointInsideAnyPopup(point) || dictionaryPopupManager.IsPointInsideAnyPopup(point) || modeSwitcherHost.ContainsPhysicalPoint(point),
-            () => popupStackManager.HasOpenPopups || dictionaryPopupManager.HasOpenPopups || modeSwitcherHost.IsOpen);
+            point => RegionCaptureOverlayWindow.IsOverlayActive
+                || popupStackManager.IsPointInsideAnyPopup(point)
+                || dictionaryPopupManager.IsPointInsideAnyPopup(point)
+                || modeSwitcherHost.ContainsPhysicalPoint(point),
+            () => RegionCaptureOverlayWindow.IsOverlayActive
+                || popupStackManager.HasOpenPopups
+                || dictionaryPopupManager.HasOpenPopups
+                || modeSwitcherHost.IsOpen,
+            () => RegionCaptureOverlayWindow.IsOverlayActive);
         _trayIconService = new TrayIconService(_settingsStore);
 
         _lastSettings = _settingsStore.Current;
@@ -173,8 +181,9 @@ public partial class App : Application
         }
 
         _modeSwitcherHost?.Close();
+        RegionCaptureOverlayWindow.CancelActive();
 
-        CancelSafely(_shutdownCts);
+        _shutdownCts?.Cancel();
         _captureRunner?.Dispose();
         _windowHost?.CloseAll();
 
@@ -224,16 +233,13 @@ public partial class App : Application
     {
         if (_settingsStore is null) return;
         // Holding the hover modifier while the switcher is up must never OCR the switcher itself.
-        if (_modeSwitcherHost is not null && _modeSwitcherHost.IsOpen) return;
+        if (RegionCaptureOverlayWindow.IsOverlayActive || (_modeSwitcherHost is not null && _modeSwitcherHost.IsOpen)) return;
         UnfoldMode mode = _settingsStore.Current.ActiveMode;
         if (mode == UnfoldMode.Dictionary)
         {
             // Hovering inside any open Unfold popup belongs to that popup; never OCR our own windows.
             if (IsPointInsideDictionaryPopup(point) || (_popupStackManager is not null && _popupStackManager.IsPointInsideAnyPopup(point))) return;
-            _captureRunner?.Start(
-                (svc, ct) => svc.CaptureHoverWithFeedbackAsync(point, ct, CaptureOptions.Dictionary),
-                isHover: true,
-                mode: UnfoldMode.Dictionary);
+            _captureRunner?.Start((svc, ct) => svc.CaptureHoverWithFeedbackAsync(point, ct, CaptureOptions.Dictionary), isHover: true, mode: UnfoldMode.Dictionary);
             return;
         }
 
@@ -248,8 +254,8 @@ public partial class App : Application
     private void OnSelectionLookupRequested()
     {
         if (_settingsStore is null) return;
-        UnfoldMode mode = _settingsStore.Current.ActiveMode;
-        _captureRunner?.Start((svc, ct) => svc.CaptureSelectionWithFeedbackAsync(ct), isHover: false, mode: mode);
+        _modeSwitcherHost?.Close();
+        _captureRunner?.StartRegion(RegionCaptureOverlayWindow.PickRegionAsync, _settingsStore.Current.ActiveMode);
     }
 
     private void OnCaptureCompleted(CaptureAttemptResult result, bool isHover, UnfoldMode mode)
@@ -273,7 +279,11 @@ public partial class App : Application
     private void OnAskDeeperRequested(DeepChatContext context) => _windowHost?.OpenChatWindow(context, null);
 
     // Input monitor and tray events already arrive on the UI thread.
-    private void OnModeSwitcherRequested(ScreenPoint point) => ToggleModeSwitcher(point, openedViaHoldKey: true);
+    private void OnModeSwitcherRequested(ScreenPoint point)
+    {
+        if (RegionCaptureOverlayWindow.IsOverlayActive) return;
+        ToggleModeSwitcher(point, openedViaHoldKey: true);
+    }
 
     private void OnModeSwitcherReleased() => _modeSwitcherHost?.HandleTriggerKeyReleased();
 
@@ -296,6 +306,7 @@ public partial class App : Application
     private void OnEscapePressed()
     {
         if (_exiting) return;
+        if (RegionCaptureOverlayWindow.IsOverlayActive) { RegionCaptureOverlayWindow.CancelActive(); return; }
         if (_modeSwitcherHost is not null && _modeSwitcherHost.IsOpen) { _modeSwitcherHost.Close(); return; }
         _dictionaryPopupManager?.DismissTopOrAll(false);
         _popupStackManager?.DismissTopOrAll(false);
@@ -303,7 +314,7 @@ public partial class App : Application
 
     private void OnOutsideClickDetected(ScreenPoint point)
     {
-        if (_exiting) return;
+        if (_exiting || RegionCaptureOverlayWindow.IsOverlayActive) return;
         if (_modeSwitcherHost is not null && _modeSwitcherHost.TryHandleOutsideClick(point)) return;
         _dictionaryPopupManager?.HandleOutsideClick(point);
         _popupStackManager?.HandleOutsideClick(point);
@@ -406,12 +417,5 @@ public partial class App : Application
         if (Dispatcher.CheckAccess()) { if (!_exiting) action(); return; }
         if (!Dispatcher.HasShutdownStarted)
             _ = Dispatcher.BeginInvoke(new Action(() => { if (!_exiting) action(); }));
-    }
-
-    private static void CancelSafely(CancellationTokenSource? cts)
-    {
-        if (cts is null) return;
-        try { cts.Cancel(); }
-        catch (ObjectDisposedException) { }
     }
 }

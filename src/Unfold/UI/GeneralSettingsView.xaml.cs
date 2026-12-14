@@ -8,6 +8,7 @@ using System.Windows.Input;
 using Unfold.Capture;
 using Unfold.Dictionary;
 using Unfold.Models;
+using Unfold.Overlays;
 using Unfold.Providers;
 using Unfold.Services;
 using Unfold.Storage;
@@ -28,6 +29,7 @@ public partial class GeneralSettingsView : UserControl, IDisposable
     private readonly UnfoldLookupService _lookupService;
     private readonly LocalAiSettingsPanel _localAiPanel;
     private readonly DictionarySettingsPanel _dictionaryPanel;
+    private readonly ShortcutsSettingsPanel _shortcutsPanel;
     private readonly DragCompletedEventHandler _sliderDragCompletedHandler;
 
     private bool _isLoading;
@@ -57,6 +59,8 @@ public partial class GeneralSettingsView : UserControl, IDisposable
             LocalAiPanelHost.Content = _localAiPanel;
             _dictionaryPanel = new DictionarySettingsPanel(_settingsStore, dictionaryPackManager);
             DictionaryPanelHost.Content = _dictionaryPanel;
+            _shortcutsPanel = new ShortcutsSettingsPanel(_settingsStore);
+            ShortcutsPanelHost.Content = _shortcutsPanel;
             ClaudeModelComboBox.ItemsSource = ProviderModelCatalog.ClaudeModels;
             CodexModelComboBox.ItemsSource = ProviderModelCatalog.CodexModels;
             EffortComboBox.ItemsSource = ProviderModelCatalog.EffortLevels;
@@ -107,6 +111,8 @@ public partial class GeneralSettingsView : UserControl, IDisposable
         _localAiPanel.Dispose();
         DictionaryPanelHost.Content = null;
         _dictionaryPanel.Dispose();
+        ShortcutsPanelHost.Content = null;
+        _shortcutsPanel.Dispose();
     }
 
     private void PopulateReadingLanguages()
@@ -198,6 +204,7 @@ public partial class GeneralSettingsView : UserControl, IDisposable
             StartWithWindowsCheckBox.IsChecked = StartupRegistrationService.IsEnabled();
             UpdateShortcutsHint(s);
             _dictionaryPanel.RefreshFromSettings();
+            _shortcutsPanel.RefreshFromSettings();
         }
         finally
         {
@@ -207,8 +214,8 @@ public partial class GeneralSettingsView : UserControl, IDisposable
 
     private void UpdateShortcutsHint(AppSettings s)
     {
-        string sel = string.IsNullOrWhiteSpace(s.SelectionShortcutDisplay) ? "Ctrl+Shift+U" : s.SelectionShortcutDisplay.Trim();
-        ShortcutsHintText.Text = $"Hold {s.HoverModifier} + hover \u00B7 {sel} (selection)";
+        string sel = string.IsNullOrWhiteSpace(s.SelectionShortcutDisplay) ? AppSettings.DefaultSelectionShortcutDisplay : s.SelectionShortcutDisplay.Trim();
+        ShortcutsHintText.Text = $"Hold {s.HoverModifier} + hover \u00B7 {sel} + drag a box";
     }
 
     private void RefreshProviderAvailability()

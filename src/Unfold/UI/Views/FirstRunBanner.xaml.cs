@@ -33,7 +33,7 @@ public sealed partial class FirstRunBanner : UserControl
 
         string hoverKey = settings.HoverModifier.ToString();
         string selectionShortcut = string.IsNullOrWhiteSpace(settings.SelectionShortcutDisplay)
-            ? "Ctrl+Shift+U"
+            ? AppSettings.DefaultSelectionShortcutDisplay
             : settings.SelectionShortcutDisplay.Trim();
 
         SetupNoticeBorder.Visibility = anyProviderReady ? Visibility.Collapsed : Visibility.Visible;
@@ -41,7 +41,7 @@ public sealed partial class FirstRunBanner : UserControl
 
         HoverBadgeText.Text = $"Hold {hoverKey} + Hover";
         SelectionBadgeText.Text = selectionShortcut;
-        TryPromptText.Text = $"Hold {hoverKey} and hover any word below, or highlight a phrase and press {selectionShortcut}:";
+        TryPromptText.Text = $"Hold {hoverKey} and hover any word below, or press {selectionShortcut} and drag a box around a phrase:";
         GeneralTabDescText.Text = "Change your hover key, shortcut, AI engine, speed, language, or start with Windows.";
         DismissButton.Content = reopenedFromHelp ? "Back to Settings" : "Start using Unfold";
     }
