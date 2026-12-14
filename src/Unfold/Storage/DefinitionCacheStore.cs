@@ -2,22 +2,31 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using Unfold.Models;
 
 namespace Unfold.Storage;
 
-public sealed class DefinitionCacheStore
+public sealed class DefinitionCacheStore : IDisposable
 {
     private const int MaxContextKeysPerEntry = 8;
 
+    // Rapid hover lookups each Put a definition; debouncing avoids rewriting the whole cache file per lookup.
+    private const int SaveDebounceMs = 1500;
+
     private readonly object _gate = new object();
+    private readonly object _saveGate = new object();
     private readonly string _filePath;
     private readonly int _maxEntries;
+    private readonly Timer _saveTimer;
     private Dictionary<string, (CachedDefinitionEntry Entry, long Sequence)> _entries =
         new Dictionary<string, (CachedDefinitionEntry Entry, long Sequence)>(StringComparer.Ordinal);
     private Dictionary<string, string> _byContextKey =
         new Dictionary<string, string>(StringComparer.Ordinal);
     private long _sequence;
+    private long _changeVersion;
+    private long _persistedVersion;
+    private bool _disposed;
 
     public event Action? Changed;
 
@@ -53,12 +62,8 @@ public sealed class DefinitionCacheStore
             }
         }
 
-        List<CachedDefinitionEntry> ordered = _entries.Values
-            .OrderByDescending(static item => item.Entry.SavedAtUtc)
-            .ThenByDescending(static item => item.Sequence)
-            .Select(static item => item.Entry)
-            .ToList();
-        _byContextKey = BuildContextIndex(ordered);
+        _byContextKey = BuildContextIndex(BuildNewestFirst());
+        _saveTimer = new Timer(OnSaveTimerElapsed, null, Timeout.Infinite, Timeout.Infinite);
     }
 
     public static string BuildKey(
@@ -180,38 +185,29 @@ public sealed class DefinitionCacheStore
                 DateTimeOffset.UtcNow,
                 mergedContextKeys);
 
-            long nextSequence = _sequence + 1;
-            var nextEntries = new Dictionary<string, (CachedDefinitionEntry Entry, long Sequence)>(_entries, StringComparer.Ordinal)
-            {
-                [key] = (entry, nextSequence)
-            };
+            _entries[key] = (entry, ++_sequence);
 
-            if (nextEntries.Count > _maxEntries)
+            if (_entries.Count > _maxEntries)
             {
-                List<string> evictKeys = nextEntries.Values
+                List<string> evictKeys = _entries.Values
                     .OrderBy(static item => item.Entry.SavedAtUtc)
                     .ThenBy(static item => item.Sequence)
-                    .Take(nextEntries.Count - _maxEntries)
+                    .Take(_entries.Count - _maxEntries)
                     .Select(static item => item.Entry.CacheKey)
                     .ToList();
 
                 foreach (string evictKey in evictKeys)
                 {
-                    nextEntries.Remove(evictKey);
+                    _entries.Remove(evictKey);
                 }
             }
 
-            List<CachedDefinitionEntry> snapshot = nextEntries.Values
-                .OrderByDescending(static item => item.Entry.SavedAtUtc)
-                .ThenByDescending(static item => item.Sequence)
-                .Select(static item => item.Entry)
-                .ToList();
-            Dictionary<string, string> nextByContextKey = BuildContextIndex(snapshot);
-
-            JsonFileStore.SaveAtomic(_filePath, snapshot);
-            _entries = nextEntries;
-            _byContextKey = nextByContextKey;
-            _sequence = nextSequence;
+            _byContextKey = BuildContextIndex(BuildNewestFirst());
+            _changeVersion++;
+            if (!_disposed)
+            {
+                _saveTimer.Change(SaveDebounceMs, Timeout.Infinite);
+            }
         }
 
         Changed?.Invoke();
@@ -298,33 +294,21 @@ public sealed class DefinitionCacheStore
         string outputLanguage = "English")
     {
         string key = BuildKey(term, topic, includeExample, includeDocs, includeFollowUp, outputLanguage);
-        IReadOnlyList<string>? removedContextKeys = null;
-        bool removed = false;
+        IReadOnlyList<string>? removedContextKeys;
 
         lock (_gate)
         {
-            if (_entries.TryGetValue(key, out (CachedDefinitionEntry Entry, long Sequence) existing))
+            if (!_entries.Remove(key, out (CachedDefinitionEntry Entry, long Sequence) existing))
             {
-                List<CachedDefinitionEntry> snapshot = _entries
-                    .Where(kvp => !string.Equals(kvp.Key, key, StringComparison.Ordinal))
-                    .OrderByDescending(static kvp => kvp.Value.Entry.SavedAtUtc)
-                    .ThenByDescending(static kvp => kvp.Value.Sequence)
-                    .Select(static kvp => kvp.Value.Entry)
-                    .ToList();
-
-                JsonFileStore.SaveAtomic(_filePath, snapshot);
-                _entries.Remove(key);
-                _byContextKey = BuildContextIndex(snapshot);
-                removedContextKeys = existing.Entry.ContextKeys;
-                removed = true;
+                return null;
             }
+
+            _byContextKey = BuildContextIndex(BuildNewestFirst());
+            removedContextKeys = existing.Entry.ContextKeys;
+            MarkChangedForImmediateSave();
         }
 
-        if (removed)
-        {
-            Changed?.Invoke();
-        }
-
+        PersistNowAndNotify();
         return removedContextKeys;
     }
 
@@ -332,14 +316,123 @@ public sealed class DefinitionCacheStore
     {
         lock (_gate)
         {
-            JsonFileStore.SaveAtomic(_filePath, new List<CachedDefinitionEntry>());
             _entries.Clear();
             _byContextKey.Clear();
             _sequence = 0;
+            MarkChangedForImmediateSave();
         }
 
-        Changed?.Invoke();
+        PersistNowAndNotify();
     }
+
+    public void Flush()
+    {
+        lock (_gate)
+        {
+            if (!_disposed)
+            {
+                _saveTimer.Change(Timeout.Infinite, Timeout.Infinite);
+            }
+        }
+
+        PersistPending();
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            _saveTimer.Change(Timeout.Infinite, Timeout.Infinite);
+        }
+
+        try
+        {
+            PersistPending();
+        }
+        catch
+        {
+            // Keep Dispose non-throwing during shutdown; explicit callers use Flush().
+        }
+
+        _saveTimer.Dispose();
+    }
+
+    private void MarkChangedForImmediateSave()
+    {
+        _changeVersion++;
+        if (!_disposed)
+        {
+            _saveTimer.Change(Timeout.Infinite, Timeout.Infinite);
+        }
+    }
+
+    private void PersistNowAndNotify()
+    {
+        try
+        {
+            PersistPending();
+        }
+        finally
+        {
+            // In-memory state already changed, so listeners must refresh even if the disk write failed.
+            Changed?.Invoke();
+        }
+    }
+
+    private void OnSaveTimerElapsed(object? state)
+    {
+        try
+        {
+            PersistPending();
+        }
+        catch
+        {
+            // Versions stay unequal so a later Put, Flush, or Dispose retries without crashing the timer thread.
+        }
+    }
+
+    private void PersistPending()
+    {
+        lock (_saveGate)
+        {
+            while (true)
+            {
+                List<CachedDefinitionEntry> snapshot;
+                long snapshotVersion;
+                lock (_gate)
+                {
+                    if (_changeVersion == _persistedVersion)
+                    {
+                        break;
+                    }
+
+                    snapshot = BuildNewestFirst();
+                    snapshotVersion = _changeVersion;
+                }
+
+                JsonFileStore.SaveAtomic(_filePath, snapshot);
+
+                lock (_gate)
+                {
+                    _persistedVersion = snapshotVersion;
+                }
+            }
+        }
+    }
+
+    // Caller must hold _gate.
+    private List<CachedDefinitionEntry> BuildNewestFirst()
+        => _entries.Values
+            .OrderByDescending(static item => item.Entry.SavedAtUtc)
+            .ThenByDescending(static item => item.Sequence)
+            .Select(static item => item.Entry)
+            .ToList();
 
     private static IReadOnlyList<string>? MergeContextKeys(
         IReadOnlyList<string>? existingKeys,
