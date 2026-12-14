@@ -95,7 +95,7 @@ public partial class App : Application
         _providerRouter = ProviderRouter.CreateDefault(_settingsStore, _localAiRuntimeManager, _localAiServerClient);
         _lookupService = new UnfoldLookupService(_settingsStore, knownWordsStore, cacheStore, _providerRouter, debugLogStore);
         var deepChatService = new DeepChatService(_settingsStore, _providerRouter, debugLogStore);
-        _translationService = new TranslationService(debugLogStore);
+        _translationService = new TranslationService(debugLogStore, _settingsStore, _localAiRuntimeManager, _localAiServerClient);
         _captureService = ScreenCaptureService.CreateDefault(_settingsStore);
         _captureRunner = new CaptureLookupRunner(_captureService, _shutdownCts.Token, () => _exiting, Dispatcher, LogError, OnCaptureCompleted);
         _popupStackManager = new PopupStackManager(_settingsStore, knownWordsStore, _lookupService, _translationService, _chatHistoryStore);
