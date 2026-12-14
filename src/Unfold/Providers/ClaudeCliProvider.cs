@@ -16,8 +16,10 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
     private const int MaxTurnsPerSession = 10;
     private static readonly TimeSpan ResponseTimeout = TimeSpan.FromSeconds(35);
     private static readonly TimeSpan IdleSessionLifetime = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan IdleCheckInterval = TimeSpan.FromSeconds(60);
 
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly Timer _idleTimer;
     private readonly object _processLock = new();
     private readonly object _stderrLock = new();
     private readonly Queue<string> _stderrLines = new(MaxStderrLines);
@@ -30,6 +32,11 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
     private DateTimeOffset _lastActivityUtc;
     private string? _fastModeSettingsFilePath;
     private int _disposed;
+
+    public ClaudeCliProvider()
+    {
+        _idleTimer = new Timer(OnIdleTimerTick, null, IdleCheckInterval, IdleCheckInterval);
+    }
 
     public AiProviderKind Kind => AiProviderKind.ClaudeCli;
     public string DisplayName => "Claude";
@@ -202,6 +209,7 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
+        _idleTimer.Dispose();
         TearDownProcess();
         DeleteFastModeSettingsFile();
 
@@ -263,6 +271,31 @@ public sealed class ClaudeCliProvider : IUnfoldProvider
 
         _ = DrainStderrAsync(process, _stderrLines, _stderrLock);
         return process;
+    }
+
+    // Without this sweep the idle lifetime is only enforced on the next request, leaving the resident CLI alive indefinitely.
+    private void OnIdleTimerTick(object? state)
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+
+        // Wait(0) so the sweep skips this tick instead of blocking an active request.
+        try { if (!_gate.Wait(0)) return; }
+        catch (ObjectDisposedException) { return; }
+
+        try
+        {
+            bool isIdleExpired;
+            lock (_processLock)
+            {
+                isIdleExpired = _process is not null && DateTimeOffset.UtcNow - _lastActivityUtc >= IdleSessionLifetime;
+            }
+
+            if (isIdleExpired) TearDownProcess();
+        }
+        finally
+        {
+            ReleaseGateSafely();
+        }
     }
 
     private void ScheduleBackgroundPreWarm(string model, string effort, SpeedTierKind speedTier)
