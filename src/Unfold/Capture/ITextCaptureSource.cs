@@ -1,10 +1,19 @@
 using System;
+using System.Globalization;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Unfold.Models;
 
 namespace Unfold.Capture;
+
+public readonly record struct CaptureOptions(
+    bool AllowSingleCharacter = false,
+    bool CaptureCursorSpan = false)
+{
+    public static CaptureOptions Default => new(false, false);
+    public static CaptureOptions Dictionary => new(true, true);
+}
 
 public interface ITextCaptureSource
 {
@@ -13,14 +22,20 @@ public interface ITextCaptureSource
     Task<CaptureContext?> TryCaptureAtPointAsync(
         ScreenPoint physicalPoint,
         string sourceAppTitle,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        CaptureOptions options = default);
+}
+
+public interface ICaptureBusyAware
+{
+    bool IsBusy { get; }
 }
 
 internal static class TermTextSanitizer
 {
     private const int MinTermLength = 2;
 
-    internal static string CleanTerm(string raw)
+    internal static string CleanTerm(string raw, bool allowSingleCharacter = false)
     {
         if (string.IsNullOrWhiteSpace(raw))
         {
@@ -68,15 +83,21 @@ internal static class TermTextSanitizer
         }
 
         span = span.Trim();
-        if (span.Length < MinTermLength)
+        if (span.IsEmpty)
         {
             return string.Empty;
         }
 
-        bool hasLetterOrDigit = false;
-        for (int i = 0; i < span.Length; i++)
+        if (!allowSingleCharacter && span.Length < MinTermLength && !IsMeaningfulSingleGrapheme(span.ToString()))
         {
-            if (char.IsLetterOrDigit(span[i]))
+            return string.Empty;
+        }
+
+        // Enumerate runes so surrogate-pair letters (e.g. CJK extension ideographs) count.
+        bool hasLetterOrDigit = false;
+        foreach (Rune rune in span.EnumerateRunes())
+        {
+            if (Rune.IsLetterOrDigit(rune))
             {
                 hasLetterOrDigit = true;
                 break;
@@ -84,6 +105,43 @@ internal static class TermTextSanitizer
         }
 
         return hasLetterOrDigit ? span.ToString() : string.Empty;
+    }
+
+    // A lone ASCII letter is usually noise (a variable name, a list marker), but one grapheme from any other
+    // script, or one carrying combining marks, is a word or symbol in its own right (愛, π, я, é, क्षि).
+    internal static bool IsMeaningfulSingleGrapheme(string? value)
+    {
+        string trimmed = value?.Trim() ?? string.Empty;
+        if (trimmed.Length == 0)
+        {
+            return false;
+        }
+
+        TextElementEnumerator elements = StringInfo.GetTextElementEnumerator(trimmed);
+        if (!elements.MoveNext() || elements.MoveNext())
+        {
+            return false;
+        }
+
+        bool hasLetter = false;
+        bool hasNonAsciiLetter = false;
+        bool hasCombiningMark = false;
+        foreach (Rune rune in trimmed.EnumerateRunes())
+        {
+            if (Rune.IsLetter(rune))
+            {
+                hasLetter = true;
+                // Every OtherLetter rune (Han, Kana, Hangul, Arabic, Thai, ...) is non-ASCII, so this covers them too.
+                hasNonAsciiLetter |= !rune.IsAscii;
+                continue;
+            }
+
+            hasCombiningMark |= Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark
+                or UnicodeCategory.SpacingCombiningMark
+                or UnicodeCategory.EnclosingMark;
+        }
+
+        return hasLetter && (hasNonAsciiLetter || hasCombiningMark);
     }
 
     internal static string ExtractParagraphWindow(string fullText, string term, int maxLength = 700)

@@ -1,23 +1,22 @@
 using System;
-using System.Collections.Concurrent;
+using System.Buffers;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
-using System.IO;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Unfold.Models;
 using Unfold.Storage;
-using Windows.Globalization;
 using Windows.Graphics.Imaging;
 using Windows.Media.Ocr;
-using Windows.Storage.Streams;
 
 namespace Unfold.Capture;
 
@@ -27,12 +26,12 @@ public sealed class WinRtOcrCapture : ITextCaptureSource
     private const int CropHeight = 220;
     private const int UpscaleFactor = 2;
     private const double ExactHitTolerancePx = 2.0;
-    private const double MaxHorizontalDistancePx = 16.0;
-    private const double MaxVerticalDistancePx = 14.0;
+    private const double MaxHorizontalDistancePx = 12.0;
+    private const double MaxVerticalDistancePx = 10.0;
     private const double MaxStitchGapPx = 6.0;
-    private const string AutoLanguageKey = "Auto";
-
-    private static readonly ConcurrentDictionary<string, OcrEngine> EngineCache = new(StringComparer.OrdinalIgnoreCase);
+    private const int CursorContrastRadiusPx = 16;
+    private const int CursorContrastStridePx = 2;
+    private const int CursorContrastMinDelta = 24;
 
     private readonly SettingsStore? _settingsStore;
 
@@ -48,57 +47,26 @@ public sealed class WinRtOcrCapture : ITextCaptureSource
 
     public string Name => "WinRtOcr";
 
-    public static void ClearEngineCache() => EngineCache.Clear();
+    public static void ClearEngineCache() => OcrEngineCache.Clear();
 
-    public static IReadOnlyList<(string Tag, string DisplayName)> GetInstalledLanguages()
-    {
-        try
-        {
-            IReadOnlyList<Language> languages = OcrEngine.AvailableRecognizerLanguages;
-            if (languages.Count == 0)
-            {
-                return Array.Empty<(string Tag, string DisplayName)>();
-            }
+    public static IReadOnlyList<(string Tag, string DisplayName)> GetInstalledLanguages() =>
+        OcrEngineCache.GetInstalledLanguages();
 
-            var result = new (string Tag, string DisplayName)[languages.Count];
-            for (int i = 0; i < languages.Count; i++)
-            {
-                Language language = languages[i];
-                result[i] = (language.LanguageTag, language.DisplayName);
-            }
-
-            return result;
-        }
-        catch (Exception)
-        {
-            return Array.Empty<(string Tag, string DisplayName)>();
-        }
-    }
+    internal static bool ContainsCjkLetter(string text) => OcrRecognizerSelector.ContainsCjkLetter(text);
 
     public async Task<CaptureContext?> TryCaptureAtPointAsync(
-        ScreenPoint physicalPoint,
-        string sourceAppTitle,
-        CancellationToken cancellationToken)
-    {
-        (CaptureContext? context, _) = await TryCaptureAtPointWithReasonAsync(
-            physicalPoint,
-            sourceAppTitle,
-            cancellationToken).ConfigureAwait(false);
-        return context;
-    }
+        ScreenPoint physicalPoint, string sourceAppTitle, CancellationToken cancellationToken, CaptureOptions options = default) =>
+        (await TryCaptureAtPointWithReasonAsync(physicalPoint, sourceAppTitle, cancellationToken, options).ConfigureAwait(false)).Context;
 
     internal async Task<(CaptureContext? Context, CaptureFailureReason Reason)> TryCaptureAtPointWithReasonAsync(
-        ScreenPoint physicalPoint,
-        string sourceAppTitle,
-        CancellationToken cancellationToken)
+        ScreenPoint physicalPoint, string sourceAppTitle, CancellationToken cancellationToken, CaptureOptions options = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         Stopwatch stopwatch = Stopwatch.StartNew();
 
         try
         {
-            string languageSetting = _settingsStore?.Current.ReadingLanguage ?? AutoLanguageKey;
-            OcrEngine? engine = GetOrCreateEngine(languageSetting);
+            OcrEngine? engine = OcrEngineCache.GetOrCreatePrimaryEngine(_settingsStore?.Current.ReadingLanguage, out bool isExplicitSelection);
             if (engine is null)
             {
                 return (null, CaptureFailureReason.OcrUnavailable);
@@ -115,184 +83,210 @@ public sealed class WinRtOcrCapture : ITextCaptureSource
             int cropWidth = Math.Min(CropWidth, boundsWidth);
             int cropHeight = Math.Min(CropHeight, boundsHeight);
 
-            int cropLeft = Math.Clamp(
-                physicalPoint.PhysicalX - (cropWidth / 2),
-                bounds.Left,
-                bounds.Right - cropWidth);
-            int cropTop = Math.Clamp(
-                physicalPoint.PhysicalY - (cropHeight / 2),
-                bounds.Top,
-                bounds.Bottom - cropHeight);
+            int cropLeft = Math.Clamp(physicalPoint.PhysicalX - (cropWidth / 2), bounds.Left, bounds.Right - cropWidth);
+            int cropTop = Math.Clamp(physicalPoint.PhysicalY - (cropHeight / 2), bounds.Top, bounds.Bottom - cropHeight);
 
-            double scaledX = (physicalPoint.PhysicalX - cropLeft) * (double)UpscaleFactor;
-            double scaledY = (physicalPoint.PhysicalY - cropTop) * (double)UpscaleFactor;
+            var probe = new HoverProbe(
+                new ScaledPoint((physicalPoint.PhysicalX - cropLeft) * (double)UpscaleFactor, (physicalPoint.PhysicalY - cropTop) * (double)UpscaleFactor),
+                options.AllowSingleCharacter);
 
-            using var memoryStream = new MemoryStream();
-            CaptureUpscaledScreenCropToBmp(cropLeft, cropTop, cropWidth, cropHeight, memoryStream);
-            memoryStream.Position = 0;
-
+            using SoftwareBitmap softwareBitmap = CaptureUpscaledScreenCrop(
+                cropLeft, cropTop, cropWidth, cropHeight, probe.Point, out bool hasContrastNearCursor);
             cancellationToken.ThrowIfCancellationRequested();
 
-            using IRandomAccessStream randomAccessStream =
-                WindowsRuntimeStreamExtensions.AsRandomAccessStream(memoryStream);
-            BitmapDecoder decoder = await BitmapDecoder
-                .CreateAsync(randomAccessStream)
-                .AsTask(cancellationToken)
-                .ConfigureAwait(false);
+            OcrResult primaryResult = await engine.RecognizeAsync(softwareBitmap).AsTask(cancellationToken).ConfigureAwait(false);
+            HoverRead read = ReadAtPoint(primaryResult, probe, engine.RecognizerLanguage.LanguageTag, isPrimary: true);
+            bool shouldRetry = read.Hit is null
+                ? hasContrastNearCursor
+                : OcrRecognizerSelector.ShouldTryHoverFallbacks(read.Word, read.Line, options.AllowSingleCharacter);
+            if (!isExplicitSelection && shouldRetry)
+            {
+                read = await ReadWithFallbacksAsync(softwareBitmap, read, probe, cancellationToken).ConfigureAwait(false);
+            }
 
-            using SoftwareBitmap softwareBitmap = await decoder
-                .GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied)
-                .AsTask(cancellationToken)
-                .ConfigureAwait(false);
-
-            OcrResult result = await engine
-                .RecognizeAsync(softwareBitmap)
-                .AsTask(cancellationToken)
-                .ConfigureAwait(false);
-
-            (OcrLine Line, int WordIndex)? hit = FindWordAtPoint(result, scaledX, scaledY);
-            if (hit is null)
+            if (read.Hit is not (OcrLine hitLine, int hitIndex))
             {
                 return (null, CaptureFailureReason.NoTextAtCursor);
             }
 
-            string stitched = StitchCompoundWord(hit.Value.Line, hit.Value.WordIndex);
-            string term = TermTextSanitizer.CleanTerm(stitched);
+            string term = read.Word.Text;
+            CursorTextSpan? cursorSpan = options.CaptureCursorSpan || term.Length == 0
+                ? BuildCursorSpan(hitLine, hitIndex, probe.Point.X)
+                : null;
+
+            if (term.Length == 0 && cursorSpan is not null)
+            {
+                term = options.AllowSingleCharacter ? GetLetterOrDigitAtCursor(cursorSpan) : GetMeaningfulGraphemeAtCursor(cursorSpan);
+            }
+
             if (string.IsNullOrEmpty(term))
             {
                 return (null, CaptureFailureReason.NoTextAtCursor);
             }
 
-            string rawParagraph = string.Join("\n", result.Lines.Select(static line => line.Text));
+            string rawParagraph = string.Join("\n", read.Result.Lines.Select(static line => line.Text));
             string paragraph = TermTextSanitizer.ExtractParagraphWindow(rawParagraph, term);
 
             var context = new CaptureContext(
-                term,
-                paragraph,
-                sourceAppTitle,
-                physicalPoint,
-                CaptureTriggerKind.Hover,
-                CaptureSource: Name,
-                CaptureMs: stopwatch.ElapsedMilliseconds);
+                term, paragraph, sourceAppTitle, physicalPoint, CaptureTriggerKind.Hover, CaptureSource: Name,
+                CaptureMs: stopwatch.ElapsedMilliseconds, CursorSpan: options.CaptureCursorSpan ? cursorSpan : null);
             return (context, CaptureFailureReason.None);
         }
-        catch (Win32Exception)
-        {
-            return (null, CaptureFailureReason.CaptureBlocked);
-        }
-        catch (COMException)
+        catch (Exception ex) when (ex is Win32Exception or COMException)
         {
             return (null, CaptureFailureReason.CaptureBlocked);
         }
     }
 
-    private static OcrEngine? GetOrCreateEngine(string? languageTag)
+    // Re-reads the same bitmap with other installed recognizers and keeps whichever reading scores best.
+    private static async Task<HoverRead> ReadWithFallbacksAsync(
+        SoftwareBitmap bitmap, HoverRead primary, HoverProbe probe, CancellationToken cancellationToken)
     {
-        string key = string.IsNullOrWhiteSpace(languageTag)
-            ? AutoLanguageKey
-            : languageTag.Trim();
-
-        if (EngineCache.TryGetValue(key, out OcrEngine? cached))
+        IReadOnlyList<string> plan = OcrEngineCache.PlanInstalledFallbacks(primary.Line.LanguageTag, OcrRecognizerSelector.MaxHoverFallbackRetries);
+        var reads = new List<HoverRead>(plan.Count + 1) { primary };
+        for (int i = 0; i < plan.Count; i++)
         {
-            return cached;
-        }
-
-        OcrEngine? engine = CreateEngineForTag(key);
-        if (engine is not null)
-        {
-            EngineCache[key] = engine;
-        }
-
-        return engine;
-    }
-
-    private static OcrEngine? CreateEngineForTag(string tag)
-    {
-        if (string.Equals(tag, AutoLanguageKey, StringComparison.OrdinalIgnoreCase))
-        {
-            return OcrEngine.TryCreateFromUserProfileLanguages();
-        }
-
-        try
-        {
-            var language = new Language(tag);
-            OcrEngine? engine = OcrEngine.TryCreateFromLanguage(language);
-            if (engine is not null)
+            cancellationToken.ThrowIfCancellationRequested();
+            if (OcrEngineCache.GetOrCreateExactEngine(plan[i]) is not OcrEngine engine)
             {
-                return engine;
+                continue;
+            }
+
+            OcrResult result = await engine.RecognizeAsync(bitmap).AsTask(cancellationToken).ConfigureAwait(false);
+            HoverRead read = ReadAtPoint(result, probe, plan[i], isPrimary: false);
+            reads.Add(read);
+            if (read.Hit is not null
+                && !OcrRecognizerSelector.ShouldTryHoverFallbacks(read.Word, read.Line, probe.AllowSingleCharacter)
+                && (OcrRecognizerSelector.CanStopRetrying(read.Word, plan, i + 1)
+                    || OcrRecognizerSelector.CanStopRetrying(read.Line, plan, i + 1)))
+            {
+                break;
             }
         }
-        catch (ArgumentException)
-        {
-        }
-        catch (COMException)
-        {
-        }
 
-        return OcrEngine.TryCreateFromUserProfileLanguages();
+        return reads[OcrRecognizerSelector.SelectBestIndex(reads.ConvertAll(static read => (read.Word, read.Line)))];
     }
 
-    private static void CaptureUpscaledScreenCropToBmp(
-        int left,
-        int top,
-        int width,
-        int height,
-        Stream destination)
+    // The hovered word decides the winner; the hit line backs it up, as one word is often too short to judge.
+    private static HoverRead ReadAtPoint(OcrResult result, HoverProbe probe, string languageTag, bool isPrimary)
+    {
+        (OcrLine Line, int WordIndex)? hit = FindWordAtPoint(result, probe.Point);
+        if (hit is not (OcrLine line, int wordIndex))
+        {
+            var empty = new OcrCandidate(languageTag, string.Empty, 0, 0, isPrimary);
+            return new HoverRead(result, null, empty, empty);
+        }
+
+        string term = TermTextSanitizer.CleanTerm(StitchCompoundWord(line, wordIndex), probe.AllowSingleCharacter);
+        return new HoverRead(
+            result, hit, BuildWordCandidate(term, languageTag, isPrimary), BuildHoverCandidate(line, languageTag, isPrimary));
+    }
+
+    private static OcrCandidate BuildWordCandidate(string term, string languageTag, bool isPrimary) =>
+        new(languageTag, term, term.Length == 0 ? 0 : 1, OcrRecognizerSelector.IsSingleCharWord(term) ? 1 : 0, isPrimary);
+
+    private static OcrCandidate BuildHoverCandidate(OcrLine line, string languageTag, bool isPrimary)
+    {
+        IReadOnlyList<OcrWord> words = line.Words;
+        int singleCharWords = words.Count(static word => OcrRecognizerSelector.IsSingleCharWord(word.Text));
+        return new OcrCandidate(languageTag, line.Text, words.Count, singleCharWords, isPrimary);
+    }
+
+    private static SoftwareBitmap CaptureUpscaledScreenCrop(
+        int left, int top, int width, int height, ScaledPoint cursorPoint, out bool hasContrastNearCursor)
     {
         using var rawBitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
         using (Graphics rawGraphics = Graphics.FromImage(rawBitmap))
         {
-            rawGraphics.CopyFromScreen(
-                left,
-                top,
-                0,
-                0,
-                new Size(width, height),
-                CopyPixelOperation.SourceCopy);
+            rawGraphics.CopyFromScreen(left, top, 0, 0, new Size(width, height), CopyPixelOperation.SourceCopy);
         }
 
-        int scaledWidth = width * UpscaleFactor;
-        int scaledHeight = height * UpscaleFactor;
-
-        using var scaledBitmap = new Bitmap(scaledWidth, scaledHeight, PixelFormat.Format32bppArgb);
+        var scaledArea = new Rectangle(0, 0, width * UpscaleFactor, height * UpscaleFactor);
+        using var scaledBitmap = new Bitmap(scaledArea.Width, scaledArea.Height, PixelFormat.Format32bppArgb);
         using (Graphics scaledGraphics = Graphics.FromImage(scaledBitmap))
         {
             scaledGraphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
             scaledGraphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            scaledGraphics.DrawImage(
-                rawBitmap,
-                new Rectangle(0, 0, scaledWidth, scaledHeight),
-                new Rectangle(0, 0, width, height),
-                GraphicsUnit.Pixel);
+            scaledGraphics.DrawImage(rawBitmap, scaledArea, new Rectangle(0, 0, width, height), GraphicsUnit.Pixel);
         }
 
-        scaledBitmap.Save(destination, ImageFormat.Bmp);
+        BitmapData data = scaledBitmap.LockBits(scaledArea, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        int length = data.Stride * data.Height;
+        byte[] pixels = ArrayPool<byte>.Shared.Rent(length);
+        try
+        {
+            Marshal.Copy(data.Scan0, pixels, 0, length);
+            // Screen copies leave alpha unreliable; the former BMP decode treated every pixel as opaque.
+            for (int i = 3; i < length; i += 4)
+            {
+                pixels[i] = byte.MaxValue;
+            }
+
+            hasContrastNearCursor = HasVisibleContrastNearPoint(pixels, data.Stride, data.Width, data.Height, cursorPoint);
+            return SoftwareBitmap.CreateCopyFromBuffer(
+                pixels.AsBuffer(0, length),
+                BitmapPixelFormat.Bgra8,
+                data.Width,
+                data.Height,
+                BitmapAlphaMode.Premultiplied);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(pixels);
+            scaledBitmap.UnlockBits(data);
+        }
     }
 
-    private static (OcrLine Line, int WordIndex)? FindWordAtPoint(
-        OcrResult result,
-        double scaledX,
-        double scaledY)
+    // Skips fallback OCR passes over blank whitespace when primary OCR finds no hit near the cursor.
+    private static bool HasVisibleContrastNearPoint(byte[] pixels, int stride, int width, int height, ScaledPoint point)
     {
-        (OcrLine Line, int WordIndex)? exactMatch = null;
-        double exactDistanceSq = double.MaxValue;
+        int centerX = (int)Math.Round(point.X);
+        int centerY = (int)Math.Round(point.Y);
+        int minX = Math.Clamp(centerX - CursorContrastRadiusPx, 0, width - 1);
+        int maxX = Math.Clamp(centerX + CursorContrastRadiusPx, 0, width - 1);
+        int minY = Math.Clamp(centerY - CursorContrastRadiusPx, 0, height - 1);
+        int maxY = Math.Clamp(centerY + CursorContrastRadiusPx, 0, height - 1);
 
-        (OcrLine Line, int WordIndex)? nearMatch = null;
-        double nearDistanceSq = double.MaxValue;
+        int minLuma = 255;
+        int maxLuma = 0;
+        for (int y = minY; y <= maxY; y += CursorContrastStridePx)
+        {
+            int rowStart = y * stride;
+            for (int x = minX; x <= maxX; x += CursorContrastStridePx)
+            {
+                int offset = rowStart + (x * 4);
+                int luma = ((77 * pixels[offset + 2]) + (150 * pixels[offset + 1]) + (29 * pixels[offset])) >> 8;
+                minLuma = Math.Min(minLuma, luma);
+                maxLuma = Math.Max(maxLuma, luma);
+                if (maxLuma - minLuma >= CursorContrastMinDelta)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static (OcrLine Line, int WordIndex)? FindWordAtPoint(OcrResult result, ScaledPoint point)
+    {
+        (OcrLine Line, int WordIndex)? exactMatch = null, sameLineMatch = null, crossLineMatch = null;
+        double exactDistanceSq = double.MaxValue, sameLineDx = double.MaxValue, crossLineDy = double.MaxValue;
 
         foreach (OcrLine line in result.Lines)
         {
             IReadOnlyList<OcrWord> words = line.Words;
+            bool lineCoversY = LineBandCoversY(words, point.Y);
             for (int i = 0; i < words.Count; i++)
             {
                 var rect = words[i].BoundingRect;
 
-                double dx = scaledX < rect.Left
-                    ? rect.Left - scaledX
-                    : (scaledX > rect.Right ? scaledX - rect.Right : 0.0);
-                double dy = scaledY < rect.Top
-                    ? rect.Top - scaledY
-                    : (scaledY > rect.Bottom ? scaledY - rect.Bottom : 0.0);
+                double dx = point.X < rect.Left
+                    ? rect.Left - point.X
+                    : (point.X > rect.Right ? point.X - rect.Right : 0.0);
+                double dy = point.Y < rect.Top
+                    ? rect.Top - point.Y
+                    : (point.Y > rect.Bottom ? point.Y - rect.Bottom : 0.0);
 
                 if (dx == 0.0 && dy == 0.0)
                 {
@@ -312,19 +306,23 @@ public sealed class WinRtOcrCapture : ITextCaptureSource
                     continue;
                 }
 
-                if (dx <= MaxHorizontalDistancePx && dy <= MaxVerticalDistancePx)
+                // Off-center hovers must not jump to a token on another line.
+                if (lineCoversY && dx <= MaxHorizontalDistancePx && dx < sameLineDx)
                 {
-                    if (distanceSq < nearDistanceSq)
-                    {
-                        nearDistanceSq = distanceSq;
-                        nearMatch = (line, i);
-                    }
+                    (sameLineDx, sameLineMatch) = (dx, (line, i));
+                }
+                else if (!lineCoversY && dx <= ExactHitTolerancePx && dy <= MaxVerticalDistancePx && dy < crossLineDy)
+                {
+                    (crossLineDy, crossLineMatch) = (dy, (line, i));
                 }
             }
         }
 
-        return exactMatch ?? nearMatch;
+        return exactMatch ?? sameLineMatch ?? crossLineMatch;
     }
+
+    private static bool LineBandCoversY(IReadOnlyList<OcrWord> words, double y) => words.Any(word =>
+        y >= word.BoundingRect.Top - ExactHitTolerancePx && y <= word.BoundingRect.Bottom + ExactHitTolerancePx);
 
     private static string StitchCompoundWord(OcrLine line, int wordIndex)
     {
@@ -375,4 +373,71 @@ public sealed class WinRtOcrCapture : ITextCaptureSource
     }
 
     private static bool IsCompoundJoiner(char c) => c is '-' or '_' or '.' or '/';
+
+    private static CursorTextSpan? BuildCursorSpan(OcrLine line, int wordIndex, double scaledX)
+    {
+        IReadOnlyList<OcrWord> words = line.Words;
+        OcrWord hitWord = words[wordIndex];
+        string hitText = hitWord.Text;
+        if (hitText.Length == 0)
+        {
+            return null;
+        }
+
+        // Rebuilt from words instead of OcrLine.Text so each word's start offset is known and
+        // WinRT OCR's spurious spaces between adjacent CJK/kana words are dropped.
+        var sb = new StringBuilder();
+        int hitWordStart = 0;
+        for (int i = 0; i < words.Count; i++)
+        {
+            string text = words[i].Text;
+            if (i > 0 && !OcrTextLayout.IsCjkBoundary(words[i - 1].Text, text))
+            {
+                sb.Append(' ');
+            }
+
+            if (i == wordIndex)
+            {
+                hitWordStart = sb.Length;
+            }
+
+            sb.Append(text);
+        }
+
+        var rect = hitWord.BoundingRect;
+        double fraction = rect.Width > 0 ? (scaledX - rect.Left) / rect.Width : 0.0;
+        return new CursorTextSpan(sb.ToString(), hitWordStart + OcrRecognizerSelector.GetRuneStartAtFraction(hitText, fraction));
+    }
+
+    private static string GetLetterOrDigitAtCursor(CursorTextSpan span)
+    {
+        int offset = span.CursorOffset;
+        if (offset < 0 || offset >= span.LineText.Length)
+        {
+            return string.Empty;
+        }
+
+        return Rune.TryGetRuneAt(span.LineText, offset, out Rune rune) && Rune.IsLetterOrDigit(rune)
+            ? rune.ToString()
+            : string.Empty;
+    }
+
+    private static string GetMeaningfulGraphemeAtCursor(CursorTextSpan span)
+    {
+        // The offset may land on a combining mark; start at its cluster's base.
+        int start = Array.FindLast(StringInfo.ParseCombiningCharacters(span.LineText), s => s <= span.CursorOffset);
+        string grapheme = StringInfo.GetNextTextElement(span.LineText, start);
+        return TermTextSanitizer.IsMeaningfulSingleGrapheme(grapheme) ? grapheme : string.Empty;
+    }
+
+    private readonly record struct ScaledPoint(double X, double Y);
+
+    private readonly record struct HoverProbe(ScaledPoint Point, bool AllowSingleCharacter);
+
+    // Word holds the cleaned hovered term, which also becomes the captured term.
+    private readonly record struct HoverRead(
+        OcrResult Result,
+        (OcrLine Line, int WordIndex)? Hit,
+        OcrCandidate Word,
+        OcrCandidate Line);
 }
