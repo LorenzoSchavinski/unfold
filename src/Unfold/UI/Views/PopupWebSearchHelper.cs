@@ -50,6 +50,18 @@ internal static class PopupWebSearchHelper
         }
     }
 
+    public static void RefreshOpenCardsForSettings(
+        List<PopupSlot> slots, AppSettings cfg, KnownWordsStore known, bool translationChanged, Action<PopupSlot> clamp)
+    {
+        for (int i = 0; i < slots.Count; i++)
+        {
+            PopupSlot s = slots[i];
+            if (translationChanged) { s.ResetTranslation(); if (s.Window.IsShowingTranslation) s.Window.ShowOriginalContent(); }
+            s.Window.RefreshForSettings(cfg, known.IsKnown);
+            clamp(s);
+        }
+    }
+
     public static void RefreshOpenChatStates(
         List<PopupSlot> slots, ChatHistoryStore? chatHistory, Action<PopupSlot> clamp)
     {

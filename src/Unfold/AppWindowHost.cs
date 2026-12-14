@@ -1,0 +1,175 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows;
+using Unfold.Models;
+using Unfold.Providers;
+using Unfold.Services;
+using Unfold.Storage;
+using Unfold.UI;
+using Unfold.UI.Views;
+
+namespace Unfold;
+
+/// <summary>
+/// Owns the app's top-level windows: the single settings window and one Ask Deeper chat window per term/topic.
+/// </summary>
+internal sealed class AppWindowHost
+{
+    private readonly HashSet<DeepChatWindow> _openChatWindows = new();
+    private readonly SettingsStore _settingsStore;
+    private readonly KnownWordsStore _knownWordsStore;
+    private readonly DefinitionCacheStore _cacheStore;
+    private readonly ChatHistoryStore _chatHistoryStore;
+    private readonly UnfoldLookupService _lookupService;
+    private readonly DebugLogStore _debugLogStore;
+    private readonly LocalAiRuntimeManager _localAiRuntimeManager;
+    private readonly LocalAiServerClient _localAiServerClient;
+    private readonly DeepChatService _deepChatService;
+    private readonly PopupStackManager _popupStackManager;
+    private readonly Func<bool> _isExiting;
+    private readonly Action<Action> _runOnUi;
+
+    private SettingsWindow? _settingsWindow;
+
+    public AppWindowHost(
+        SettingsStore settingsStore,
+        KnownWordsStore knownWordsStore,
+        DefinitionCacheStore cacheStore,
+        ChatHistoryStore chatHistoryStore,
+        UnfoldLookupService lookupService,
+        DebugLogStore debugLogStore,
+        LocalAiRuntimeManager localAiRuntimeManager,
+        LocalAiServerClient localAiServerClient,
+        DeepChatService deepChatService,
+        PopupStackManager popupStackManager,
+        Func<bool> isExiting,
+        Action<Action> runOnUi)
+    {
+        _settingsStore = settingsStore;
+        _knownWordsStore = knownWordsStore;
+        _cacheStore = cacheStore;
+        _chatHistoryStore = chatHistoryStore;
+        _lookupService = lookupService;
+        _debugLogStore = debugLogStore;
+        _localAiRuntimeManager = localAiRuntimeManager;
+        _localAiServerClient = localAiServerClient;
+        _deepChatService = deepChatService;
+        _popupStackManager = popupStackManager;
+        _isExiting = isExiting;
+        _runOnUi = runOnUi;
+    }
+
+    public void OpenChatWindow(DeepChatContext context, IReadOnlyList<DeepChatTurn>? savedTurns)
+    {
+        if (_isExiting() || context is null) return;
+        _runOnUi(() =>
+        {
+            IReadOnlyList<DeepChatTurn>? turns = savedTurns;
+            if (turns is null && _chatHistoryStore.TryGet(context.Term, context.Topic, out SavedChatThread? saved) && saved is not null)
+            {
+                turns = saved.Turns;
+                if (string.IsNullOrWhiteSpace(context.Topic) && !string.IsNullOrWhiteSpace(saved.Context.Topic))
+                    context = context with { Topic = saved.Context.Topic };
+            }
+
+            string key = ChatHistoryStore.BuildKey(context.Term, context.Topic);
+            foreach (DeepChatWindow existing in _openChatWindows)
+            {
+                if (!string.Equals(existing.ChatKey, key, StringComparison.OrdinalIgnoreCase)) continue;
+                if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
+                existing.Activate();
+                return;
+            }
+
+            var win = new DeepChatWindow(context, _deepChatService, _settingsStore, _chatHistoryStore, turns);
+            _openChatWindows.Add(win);
+            win.Closed += OnChatWindowClosed;
+            win.Show();
+            win.Activate();
+        });
+    }
+
+    public void ShowSettingsWindow(int tabIndex)
+    {
+        if (_isExiting()) return;
+        _runOnUi(() =>
+        {
+            if (_settingsWindow is null)
+            {
+                _settingsWindow = new SettingsWindow(
+                    _settingsStore, _knownWordsStore, _cacheStore, _chatHistoryStore, _lookupService,
+                    _debugLogStore, _localAiRuntimeManager, _localAiServerClient, tabIndex);
+                _settingsWindow.OpenSavedCardRequested += OnOpenSavedCardRequested;
+                _settingsWindow.OpenSavedChatRequested += OnOpenSavedChatRequested;
+                _settingsWindow.Closed += OnSettingsWindowClosed;
+                _settingsWindow.Show();
+            }
+            else
+            {
+                _settingsWindow.SelectTab(tabIndex);
+                if (_settingsWindow.WindowState == WindowState.Minimized)
+                    _settingsWindow.WindowState = WindowState.Normal;
+                if (!_settingsWindow.IsVisible)
+                    _settingsWindow.Show();
+            }
+
+            _settingsWindow.Activate();
+            _settingsWindow.Focus();
+        });
+    }
+
+    public void CloseAll()
+    {
+        if (_openChatWindows.Count > 0)
+        {
+            DeepChatWindow[] chatWindows = _openChatWindows.ToArray();
+            _openChatWindows.Clear();
+            foreach (DeepChatWindow win in chatWindows)
+            {
+                win.Closed -= OnChatWindowClosed;
+                win.Close();
+            }
+        }
+
+        if (_settingsWindow is not null)
+        {
+            _settingsWindow.OpenSavedCardRequested -= OnOpenSavedCardRequested;
+            _settingsWindow.OpenSavedChatRequested -= OnOpenSavedChatRequested;
+            _settingsWindow.Closed -= OnSettingsWindowClosed;
+            _settingsWindow.Close();
+            _settingsWindow = null;
+        }
+    }
+
+    private void OnChatWindowClosed(object? sender, EventArgs e)
+    {
+        if (sender is DeepChatWindow win)
+        {
+            win.Closed -= OnChatWindowClosed;
+            _openChatWindows.Remove(win);
+        }
+    }
+
+    private void OnOpenSavedChatRequested(SavedChatThread thread)
+    {
+        if (thread is not null) OpenChatWindow(thread.Context, thread.Turns);
+    }
+
+    private void OnOpenSavedCardRequested(UnfoldDefinition definition, string? sourceAppTitle, ScreenPoint anchor)
+    {
+        if (_isExiting()) return;
+        _runOnUi(() => _popupStackManager.ShowSavedPinnedCard(definition, sourceAppTitle, anchor));
+    }
+
+    private void OnSettingsWindowClosed(object? sender, EventArgs e)
+    {
+        if (_settingsWindow is not null)
+        {
+            _settingsWindow.OpenSavedCardRequested -= OnOpenSavedCardRequested;
+            _settingsWindow.OpenSavedChatRequested -= OnOpenSavedChatRequested;
+            _settingsWindow.Closed -= OnSettingsWindowClosed;
+            _settingsWindow = null;
+        }
+    }
+}
