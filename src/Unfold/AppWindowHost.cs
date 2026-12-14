@@ -4,6 +4,7 @@ using System.Linq;
 using System.Windows;
 using Unfold.Dictionary;
 using Unfold.Models;
+using Unfold.Overlays;
 using Unfold.Providers;
 using Unfold.Services;
 using Unfold.Storage;
@@ -86,7 +87,10 @@ internal sealed class AppWindowHost
                 return;
             }
 
-            var win = new DeepChatWindow(context, _deepChatService, _settingsStore, _chatHistoryStore, turns);
+            var win = new DeepChatWindow(context, _deepChatService, _settingsStore, _chatHistoryStore, turns)
+            {
+                Icon = ModeIconFactory.CreateWindowIcon(_settingsStore.Current.ActiveMode)
+            };
             _openChatWindows.Add(win);
             win.Closed += OnChatWindowClosed;
             win.Show();
@@ -104,7 +108,10 @@ internal sealed class AppWindowHost
                 _settingsWindow = new SettingsWindow(
                     _settingsStore, _knownWordsStore, _cacheStore, _chatHistoryStore, _lookupService,
                     _debugLogStore, _localAiRuntimeManager, _localAiServerClient, tabIndex,
-                    _dictionaryPackManager);
+                    _dictionaryPackManager)
+                {
+                    Icon = ModeIconFactory.CreateWindowIcon(_settingsStore.Current.ActiveMode)
+                };
                 _settingsWindow.OpenSavedCardRequested += OnOpenSavedCardRequested;
                 _settingsWindow.OpenSavedChatRequested += OnOpenSavedChatRequested;
                 _settingsWindow.Closed += OnSettingsWindowClosed;
@@ -121,6 +128,17 @@ internal sealed class AppWindowHost
 
             _settingsWindow.Activate();
             _settingsWindow.Focus();
+        });
+    }
+
+    public void ApplyModeIcon(UnfoldMode mode)
+    {
+        _runOnUi(() =>
+        {
+            if (_settingsWindow is null && _openChatWindows.Count == 0) return;
+            System.Windows.Media.ImageSource icon = ModeIconFactory.CreateWindowIcon(mode);
+            if (_settingsWindow is not null) _settingsWindow.Icon = icon;
+            foreach (DeepChatWindow win in _openChatWindows) win.Icon = icon;
         });
     }
 

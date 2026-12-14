@@ -8,6 +8,7 @@ using System.Windows.Threading;
 using Unfold.Capture;
 using Unfold.Dictionary;
 using Unfold.Models;
+using Unfold.Overlays;
 using Unfold.Providers;
 using Unfold.Services;
 using Unfold.Storage;
@@ -44,6 +45,7 @@ public partial class App : Application
     private AppWindowHost? _windowHost;
     private GlobalInputMonitor? _inputMonitor;
     private TrayIconService? _trayIconService;
+    private ModeSwitcherHost? _modeSwitcherHost;
     private AppSettings? _lastSettings;
     private bool _exiting;
 
@@ -109,11 +111,13 @@ public partial class App : Application
         _windowHost = windowHost;
         PopupStackManager popupStackManager = _popupStackManager;
         DictionaryPopupManager dictionaryPopupManager = _dictionaryPopupManager;
-        // Both popup families count, otherwise Escape and outside clicks never reach dictionary cards.
+        var modeSwitcherHost = new ModeSwitcherHost(_settingsStore);
+        _modeSwitcherHost = modeSwitcherHost;
+        // Every Unfold overlay counts, otherwise Escape and outside clicks never reach it.
         _inputMonitor = new GlobalInputMonitor(
             _settingsStore,
-            point => popupStackManager.IsPointInsideAnyPopup(point) || dictionaryPopupManager.IsPointInsideAnyPopup(point),
-            () => popupStackManager.HasOpenPopups || dictionaryPopupManager.HasOpenPopups);
+            point => popupStackManager.IsPointInsideAnyPopup(point) || dictionaryPopupManager.IsPointInsideAnyPopup(point) || modeSwitcherHost.ContainsPhysicalPoint(point),
+            () => popupStackManager.HasOpenPopups || dictionaryPopupManager.HasOpenPopups || modeSwitcherHost.IsOpen);
         _trayIconService = new TrayIconService(_settingsStore);
 
         _lastSettings = _settingsStore.Current;
@@ -125,7 +129,10 @@ public partial class App : Application
         _inputMonitor.SelectionLookupRequested += OnSelectionLookupRequested;
         _inputMonitor.EscapePressed += OnEscapePressed;
         _inputMonitor.OutsideClickDetected += OnOutsideClickDetected;
+        _inputMonitor.ModeSwitcherRequested += OnModeSwitcherRequested;
+        _inputMonitor.ModeSwitcherReleased += OnModeSwitcherReleased;
 
+        _trayIconService.ModeSwitcherRequested += OnTrayModeSwitcherRequested;
         _trayIconService.OpenSettingsRequested += () => windowHost.ShowSettingsWindow(0);
         _trayIconService.OpenKnownWordsRequested += () => windowHost.ShowSettingsWindow(2);
         _trayIconService.OpenDebugRequested += () => windowHost.ShowSettingsWindow(3);
@@ -155,9 +162,17 @@ public partial class App : Application
             _inputMonitor.SelectionLookupRequested -= OnSelectionLookupRequested;
             _inputMonitor.EscapePressed -= OnEscapePressed;
             _inputMonitor.OutsideClickDetected -= OnOutsideClickDetected;
+            _inputMonitor.ModeSwitcherRequested -= OnModeSwitcherRequested;
+            _inputMonitor.ModeSwitcherReleased -= OnModeSwitcherReleased;
         }
 
-        if (_trayIconService is not null) _trayIconService.ExitRequested -= OnExitRequested;
+        if (_trayIconService is not null)
+        {
+            _trayIconService.ModeSwitcherRequested -= OnTrayModeSwitcherRequested;
+            _trayIconService.ExitRequested -= OnExitRequested;
+        }
+
+        _modeSwitcherHost?.Close();
 
         CancelSafely(_shutdownCts);
         _captureRunner?.Dispose();
@@ -208,6 +223,8 @@ public partial class App : Application
     private void OnHoverTriggered(ScreenPoint point)
     {
         if (_settingsStore is null) return;
+        // Holding the hover modifier while the switcher is up must never OCR the switcher itself.
+        if (_modeSwitcherHost is not null && _modeSwitcherHost.IsOpen) return;
         UnfoldMode mode = _settingsStore.Current.ActiveMode;
         if (mode == UnfoldMode.Dictionary)
         {
@@ -255,9 +272,31 @@ public partial class App : Application
 
     private void OnAskDeeperRequested(DeepChatContext context) => _windowHost?.OpenChatWindow(context, null);
 
+    // Input monitor and tray events already arrive on the UI thread.
+    private void OnModeSwitcherRequested(ScreenPoint point) => ToggleModeSwitcher(point, openedViaHoldKey: true);
+
+    private void OnModeSwitcherReleased() => _modeSwitcherHost?.HandleTriggerKeyReleased();
+
+    private void OnTrayModeSwitcherRequested()
+    {
+        if (NativeMethods.GetCursorPos(out NativeMethods.POINT c)) ToggleModeSwitcher(new ScreenPoint(c.X, c.Y), openedViaHoldKey: false);
+    }
+
+    private void ToggleModeSwitcher(ScreenPoint anchor, bool openedViaHoldKey)
+    {
+        if (_exiting || _modeSwitcherHost is null) return;
+        if (_modeSwitcherHost.IsOpen) { _modeSwitcherHost.Close(); return; }
+
+        // Managers expose no "close all unpinned" call; Escape semantics are the closest public match.
+        _dictionaryPopupManager?.DismissTopOrAll(false);
+        _popupStackManager?.DismissTopOrAll(false);
+        _modeSwitcherHost.Open(anchor, openedViaHoldKey);
+    }
+
     private void OnEscapePressed()
     {
         if (_exiting) return;
+        if (_modeSwitcherHost is not null && _modeSwitcherHost.IsOpen) { _modeSwitcherHost.Close(); return; }
         _dictionaryPopupManager?.DismissTopOrAll(false);
         _popupStackManager?.DismissTopOrAll(false);
     }
@@ -265,6 +304,7 @@ public partial class App : Application
     private void OnOutsideClickDetected(ScreenPoint point)
     {
         if (_exiting) return;
+        if (_modeSwitcherHost is not null && _modeSwitcherHost.TryHandleOutsideClick(point)) return;
         _dictionaryPopupManager?.HandleOutsideClick(point);
         _popupStackManager?.HandleOutsideClick(point);
     }
@@ -297,6 +337,7 @@ public partial class App : Application
         {
             UnfoldMode leftMode = previous.ActiveMode;
             RunOnUi(() => OnActiveModeLeft(leftMode));
+            _windowHost?.ApplyModeIcon(updated.ActiveMode);
         }
 
         bool warmUpSettingChanged =
