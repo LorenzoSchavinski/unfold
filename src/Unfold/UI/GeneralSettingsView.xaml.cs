@@ -6,10 +6,12 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using Unfold.Capture;
+using Unfold.Dictionary;
 using Unfold.Models;
 using Unfold.Providers;
 using Unfold.Services;
 using Unfold.Storage;
+using Unfold.UI.Dictionary;
 using Unfold.UI.Views;
 using static Unfold.UI.GeneralSettingsHelper;
 
@@ -25,6 +27,7 @@ public partial class GeneralSettingsView : UserControl, IDisposable
     private readonly SettingsStore _settingsStore;
     private readonly UnfoldLookupService _lookupService;
     private readonly LocalAiSettingsPanel _localAiPanel;
+    private readonly DictionarySettingsPanel _dictionaryPanel;
     private readonly DragCompletedEventHandler _sliderDragCompletedHandler;
 
     private bool _isLoading;
@@ -37,7 +40,8 @@ public partial class GeneralSettingsView : UserControl, IDisposable
         SettingsStore settingsStore,
         UnfoldLookupService lookupService,
         LocalAiRuntimeManager localAiRuntimeManager,
-        LocalAiServerClient localAiServerClient)
+        LocalAiServerClient localAiServerClient,
+        DictionaryPackManager dictionaryPackManager)
     {
         _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
         _lookupService = lookupService ?? throw new ArgumentNullException(nameof(lookupService));
@@ -51,6 +55,8 @@ public partial class GeneralSettingsView : UserControl, IDisposable
             InitializeComponent();
             _localAiPanel = new LocalAiSettingsPanel(_settingsStore, localAiRuntimeManager, localAiServerClient);
             LocalAiPanelHost.Content = _localAiPanel;
+            _dictionaryPanel = new DictionarySettingsPanel(_settingsStore, dictionaryPackManager);
+            DictionaryPanelHost.Content = _dictionaryPanel;
             ClaudeModelComboBox.ItemsSource = ProviderModelCatalog.ClaudeModels;
             CodexModelComboBox.ItemsSource = ProviderModelCatalog.CodexModels;
             EffortComboBox.ItemsSource = ProviderModelCatalog.EffortLevels;
@@ -99,6 +105,8 @@ public partial class GeneralSettingsView : UserControl, IDisposable
         HoverLockSpeedSlider.RemoveHandler(Thumb.DragCompletedEvent, _sliderDragCompletedHandler);
         LocalAiPanelHost.Content = null;
         _localAiPanel.Dispose();
+        DictionaryPanelHost.Content = null;
+        _dictionaryPanel.Dispose();
     }
 
     private void PopulateReadingLanguages()
@@ -189,6 +197,7 @@ public partial class GeneralSettingsView : UserControl, IDisposable
             ShowOfficialDocsLinkCheckBox.IsChecked = s.ShowOfficialDocsLink;
             StartWithWindowsCheckBox.IsChecked = StartupRegistrationService.IsEnabled();
             UpdateShortcutsHint(s);
+            _dictionaryPanel.RefreshFromSettings();
         }
         finally
         {

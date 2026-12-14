@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
+using Unfold.Dictionary;
 using Unfold.Models;
 using Unfold.Providers;
 using Unfold.Services;
@@ -27,6 +28,7 @@ internal sealed class AppWindowHost
     private readonly LocalAiServerClient _localAiServerClient;
     private readonly DeepChatService _deepChatService;
     private readonly PopupStackManager _popupStackManager;
+    private readonly DictionaryPackManager _dictionaryPackManager;
     private readonly Func<bool> _isExiting;
     private readonly Action<Action> _runOnUi;
 
@@ -43,6 +45,7 @@ internal sealed class AppWindowHost
         LocalAiServerClient localAiServerClient,
         DeepChatService deepChatService,
         PopupStackManager popupStackManager,
+        DictionaryPackManager dictionaryPackManager,
         Func<bool> isExiting,
         Action<Action> runOnUi)
     {
@@ -56,6 +59,7 @@ internal sealed class AppWindowHost
         _localAiServerClient = localAiServerClient;
         _deepChatService = deepChatService;
         _popupStackManager = popupStackManager;
+        _dictionaryPackManager = dictionaryPackManager;
         _isExiting = isExiting;
         _runOnUi = runOnUi;
     }
@@ -99,7 +103,8 @@ internal sealed class AppWindowHost
             {
                 _settingsWindow = new SettingsWindow(
                     _settingsStore, _knownWordsStore, _cacheStore, _chatHistoryStore, _lookupService,
-                    _debugLogStore, _localAiRuntimeManager, _localAiServerClient, tabIndex);
+                    _debugLogStore, _localAiRuntimeManager, _localAiServerClient, tabIndex,
+                    _dictionaryPackManager);
                 _settingsWindow.OpenSavedCardRequested += OnOpenSavedCardRequested;
                 _settingsWindow.OpenSavedChatRequested += OnOpenSavedChatRequested;
                 _settingsWindow.Closed += OnSettingsWindowClosed;

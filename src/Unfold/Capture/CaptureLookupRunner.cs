@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Threading;
+using Unfold.Models;
 
 namespace Unfold.Capture;
 
@@ -16,7 +17,7 @@ internal sealed class CaptureLookupRunner : IDisposable
     private readonly Func<bool> _isExiting;
     private readonly Dispatcher _dispatcher;
     private readonly Action<string, Exception> _logError;
-    private readonly Action<CaptureAttemptResult, bool> _onCaptureCompleted;
+    private readonly Action<CaptureAttemptResult, bool, UnfoldMode> _onCaptureCompleted;
 
     private CancellationTokenSource? _captureCts;
 
@@ -29,7 +30,7 @@ internal sealed class CaptureLookupRunner : IDisposable
         Func<bool> isExiting,
         Dispatcher dispatcher,
         Action<string, Exception> logError,
-        Action<CaptureAttemptResult, bool> onCaptureCompleted)
+        Action<CaptureAttemptResult, bool, UnfoldMode> onCaptureCompleted)
     {
         _captureService = captureService;
         _shutdownToken = shutdownToken;
@@ -39,17 +40,21 @@ internal sealed class CaptureLookupRunner : IDisposable
         _onCaptureCompleted = onCaptureCompleted;
     }
 
-    public void Start(Func<ScreenCaptureService, CancellationToken, Task<CaptureAttemptResult>> captureFunc, bool isHover)
+    // The mode is fixed at trigger time so a mode switch mid-capture cannot reroute the result.
+    public void Start(
+        Func<ScreenCaptureService, CancellationToken, Task<CaptureAttemptResult>> captureFunc,
+        bool isHover,
+        UnfoldMode mode = UnfoldMode.Explain)
     {
         if (_isExiting()) return;
-        _ = RunAsync(ct => captureFunc(_captureService, ct), isHover);
+        _ = RunAsync(ct => captureFunc(_captureService, ct), isHover, mode);
     }
 
     public void CancelCurrent() => CancelSafely(Interlocked.Exchange(ref _captureCts, null));
 
     public void Dispose() => CancelCurrent();
 
-    private async Task RunAsync(Func<CancellationToken, Task<CaptureAttemptResult>> captureFunc, bool isHover)
+    private async Task RunAsync(Func<CancellationToken, Task<CaptureAttemptResult>> captureFunc, bool isHover, UnfoldMode mode)
     {
         if (_isExiting() || _shutdownToken.IsCancellationRequested) return;
 
@@ -74,7 +79,7 @@ internal sealed class CaptureLookupRunner : IDisposable
             await _dispatcher.InvokeAsync(() =>
             {
                 if (ct.IsCancellationRequested || _isExiting()) return;
-                _onCaptureCompleted(result, isHover);
+                _onCaptureCompleted(result, isHover, mode);
             });
         }
         catch (OperationCanceledException) { }
