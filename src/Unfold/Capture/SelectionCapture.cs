@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -13,20 +14,12 @@ namespace Unfold.Capture;
 public sealed class SelectionCapture
 {
     private const int UiaTimeoutMs = 200;
-    private const int ClipboardWaitMs = 90;
     private const int MaxTermLength = 200;
     private const int MaxUiaParagraphReadChars = 2000;
 
     private static readonly SemaphoreSlim ClipboardGate = new(1, 1);
 
     private int _uiaReadsInFlight;
-
-    public async Task<CaptureContext?> CaptureCurrentSelectionAsync(CancellationToken cancellationToken)
-    {
-        CaptureAttemptResult result = await CaptureSelectionWithFeedbackAsync(cancellationToken)
-            .ConfigureAwait(false);
-        return result.Context;
-    }
 
     public async Task<CaptureAttemptResult> CaptureSelectionWithFeedbackAsync(CancellationToken cancellationToken)
     {
@@ -37,21 +30,15 @@ public sealed class SelectionCapture
         NativeMethods.POINT cursor = NativeMethods.GetCurrentCursorPos();
         var anchorPoint = new ScreenPoint(cursor.X, cursor.Y);
 
-        CaptureContext? uiaContext = await TryCaptureViaUiAutomationAsync(
-            sourceAppTitle,
-            anchorPoint,
-            sw,
-            cancellationToken).ConfigureAwait(false);
+        CaptureContext? uiaContext = await TryCaptureViaUiAutomationAsync(sourceAppTitle, anchorPoint, sw, cancellationToken)
+            .ConfigureAwait(false);
         if (uiaContext is not null)
         {
             return new CaptureAttemptResult(uiaContext, CaptureFailureReason.None, anchorPoint);
         }
 
-        return await TryCaptureViaClipboardAsync(
-            sourceAppTitle,
-            anchorPoint,
-            sw,
-            cancellationToken).ConfigureAwait(false);
+        return await TryCaptureViaClipboardAsync(sourceAppTitle, anchorPoint, sw, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private async Task<CaptureContext?> TryCaptureViaUiAutomationAsync(
@@ -178,54 +165,51 @@ public sealed class SelectionCapture
 
         bool gateAcquired = false;
         string sentinel = "__unfold_selection_" + Guid.NewGuid().ToString("N") + "__";
-        bool hadPreviousText = false;
-        string? previousText = null;
-        bool sentinelWritten = false;
+        ClipboardSnapshot? snapshot = null;
+        // Sequence number of the clipboard state this capture put there; null until the sentinel is written.
+        uint? ownedSeq = null;
 
         try
         {
             await ClipboardGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             gateAcquired = true;
 
-            (hadPreviousText, previousText, sentinelWritten) = await dispatcher.InvokeAsync(() =>
-            {
-                try
-                {
-                    bool hasText = Clipboard.ContainsText();
-                    string? prior = hasText ? Clipboard.GetText() : null;
-                    Clipboard.SetText(sentinel);
-                    return (hasText, prior, true);
-                }
-                catch
-                {
-                    return (false, (string?)null, false);
-                }
-            }).Task.ConfigureAwait(false);
-
-            if (!sentinelWritten)
+            snapshot = await ClipboardSnapshotHelper.RunClipboardAsync(dispatcher, ClipboardSnapshot.Take)
+                .ConfigureAwait(false);
+            if (snapshot is null)
             {
                 return new CaptureAttemptResult(null, CaptureFailureReason.SelectionCopyFailed, anchorPoint);
             }
 
+            uint initialSeq = snapshot.Sequence;
+            uint? afterSentinelSeq = await ClipboardSnapshotHelper.RunClipboardAsync(
+                dispatcher,
+                () => ClipboardSnapshotHelper.WriteSentinel(sentinel, initialSeq)).ConfigureAwait(false);
+            if (afterSentinelSeq is null)
+            {
+                return new CaptureAttemptResult(null, CaptureFailureReason.SelectionCopyFailed, anchorPoint);
+            }
+
+            ownedSeq = afterSentinelSeq;
             NativeMethods.SendCtrlC();
-            await Task.Delay(ClipboardWaitMs, cancellationToken).ConfigureAwait(false);
-
-            (bool readSucceeded, string? captured) = await dispatcher.InvokeAsync(() =>
+            // Once Ctrl+C is sent the bounded wait must finish uncancelled, so the copy it triggered is owned and
+            // restored instead of landing late over the restored clipboard.
+            uint afterCopySeq = await ClipboardSnapshotHelper
+                .WaitForClipboardChangeAsync(afterSentinelSeq.Value, CancellationToken.None)
+                .ConfigureAwait(false);
+            ownedSeq = afterCopySeq;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (afterCopySeq == afterSentinelSeq)
             {
-                try
-                {
-                    return (true, Clipboard.ContainsText() ? Clipboard.GetText() : (string?)null);
-                }
-                catch
-                {
-                    return (false, (string?)null);
-                }
-            }).Task.ConfigureAwait(false);
-
-            if (!readSucceeded)
-            {
-                return new CaptureAttemptResult(null, CaptureFailureReason.SelectionCopyFailed, anchorPoint);
+                return new CaptureAttemptResult(null, CaptureFailureReason.NoSelection, anchorPoint);
             }
+
+            (string? captured, uint readSeq) = await ClipboardSnapshotHelper.RunClipboardAsync(dispatcher, () => (
+                Clipboard.ContainsText() ? Clipboard.GetText() : null,
+                NativeMethods.GetClipboardSequenceNumber())).ConfigureAwait(false);
+            // The source app may finish a multi-step write after the first sequence bump; a successful read means
+            // it has closed the clipboard, so the state seen here is still the copy this capture triggered.
+            ownedSeq = readSeq;
 
             if (string.IsNullOrWhiteSpace(captured) || string.Equals(captured, sentinel, StringComparison.Ordinal))
             {
@@ -268,28 +252,16 @@ public sealed class SelectionCapture
         {
             try
             {
-                if (sentinelWritten)
+                if (ownedSeq is uint owned && snapshot is ClipboardSnapshot restorable)
                 {
-                    await dispatcher.InvokeAsync(() =>
-                    {
-                        try
-                        {
-                            if (hadPreviousText && previousText is not null)
-                            {
-                                Clipboard.SetText(previousText);
-                            }
-                            else if (Clipboard.ContainsText() &&
-                                     string.Equals(Clipboard.GetText(), sentinel, StringComparison.Ordinal))
-                            {
-                                Clipboard.Clear();
-                            }
-                        }
-                        catch
-                        {
-                            // Clipboard may be transiently locked by another process.
-                        }
-                    }).Task.ConfigureAwait(false);
+                    await ClipboardSnapshotHelper.RunClipboardAsync(dispatcher, () => restorable.RestoreIfUnchanged(owned))
+                        .ConfigureAwait(false);
                 }
+            }
+            catch (Exception ex) when (ex is ExternalException or OperationCanceledException)
+            {
+                // Another process kept the clipboard locked through every retry, or the dispatcher shut down;
+                // the capture result still stands.
             }
             finally
             {

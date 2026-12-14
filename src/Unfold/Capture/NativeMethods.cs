@@ -220,6 +220,9 @@ internal static class NativeMethods
         out uint dpiX,
         out uint dpiY);
 
+    [DllImport("user32.dll")]
+    internal static extern uint GetClipboardSequenceNumber();
+
     [DllImport("user32.dll", SetLastError = true)]
     internal static extern uint SendInput(uint nInputs, [In] INPUT[] pInputs, int cbSize);
 
