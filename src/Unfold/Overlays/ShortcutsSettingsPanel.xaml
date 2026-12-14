@@ -1,0 +1,52 @@
+<UserControl x:Class="Unfold.Overlays.ShortcutsSettingsPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             SnapsToDevicePixels="True"
+             UseLayoutRounding="True">
+  <UserControl.Resources>
+    <Style x:Key="HeaderStyle" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="13.5" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+    <Style x:Key="LabelStyle" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style x:Key="HintStyle" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="11.5" />
+      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+  </UserControl.Resources>
+
+  <Border Style="{DynamicResource SectionCardStyle}">
+    <StackPanel>
+      <TextBlock Text="Shortcuts" Style="{StaticResource HeaderStyle}" Margin="0,0,0,12" />
+
+      <DockPanel>
+        <ComboBox x:Name="RegionCaptureComboBox" DockPanel.Dock="Right" Width="180" VerticalAlignment="Center"
+                  Style="{DynamicResource DarkComboBoxStyle}" AutomationProperties.Name="Region capture shortcut"
+                  SelectionChanged="RegionCaptureComboBox_SelectionChanged" />
+        <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+          <TextBlock Text="Region capture (drag box)" Style="{StaticResource LabelStyle}" />
+          <TextBlock Text="Drag a box anywhere on screen to look up text or kanji." Style="{StaticResource HintStyle}" Margin="0,2,0,0" />
+        </StackPanel>
+      </DockPanel>
+
+      <DockPanel Margin="0,12,0,0">
+        <ComboBox x:Name="ModeSwitcherComboBox" DockPanel.Dock="Right" Width="180" VerticalAlignment="Center"
+                  Style="{DynamicResource DarkComboBoxStyle}" AutomationProperties.Name="Mode switcher shortcut"
+                  SelectionChanged="ModeSwitcherComboBox_SelectionChanged" />
+        <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+          <TextBlock Text="Mode switcher" Style="{StaticResource LabelStyle}" />
+          <TextBlock Text="Hold and move up/down, or tap and click to switch modes." Style="{StaticResource HintStyle}" Margin="0,2,0,0" />
+        </StackPanel>
+      </DockPanel>
+
+      <TextBlock x:Name="ConflictText" Margin="0,8,0,0" FontSize="11.5" TextWrapping="Wrap"
+                 Foreground="{DynamicResource DangerBrush}" Visibility="Collapsed" />
+    </StackPanel>
+  </Border>
+</UserControl>

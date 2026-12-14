@@ -98,6 +98,7 @@ public sealed record AppearanceSettings
 public sealed record AppSettings
 {
     public const string DefaultModeSwitcherShortcut = "Alt+M";
+    public const string DefaultSelectionShortcutDisplay = "Alt+S";
 
     private const string DefaultClaudeModel = "claude-haiku-5-5";
     private const string DefaultCodexModel = "gpt-6-luna";
@@ -105,7 +106,6 @@ public sealed record AppSettings
     private const string DefaultReadingLanguage = "Auto";
     private const string DefaultOutputLanguage = "English";
     private const string DefaultTranslateLanguage = "Portuguese (Brazil)";
-    private const string DefaultSelectionShortcutDisplay = "Ctrl+Shift+U";
     private const string DefaultLearningToggleShortcutDisplay = "Ctrl+Shift+L";
 
     public bool LearningModeEnabled { get; init; } = true;

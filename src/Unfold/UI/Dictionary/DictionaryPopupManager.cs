@@ -224,9 +224,7 @@ public sealed class DictionaryPopupManager : IDisposable
 
     private void OnEnter(DictionaryCardWindow w)
     {
-        if (SlotFor(w) is not Slot s || s.IsNotice) return;
-        s.HasPointerEntered = s.IsPointerInside = true;
-        for (Slot? cur = s; cur is not null; cur = cur.Parent) cur.GraceTimer.Stop();
+        if (SlotFor(w) is not Slot s || s.IsNotice || !s.Enter(Cursor())) return;
         if (s.IsLocked || s.IsDragging || _settings.Current.PopupLockMode == LockMode.ClickOrKey) return;
         s.LockWatch.Restart();
         s.LockTimer.Start();
@@ -259,6 +257,7 @@ public sealed class DictionaryPopupManager : IDisposable
         if (s.IsLocked || s.IsNotice || s.IsDragging) return;
 
         ScreenPoint cursor = Cursor();
+        s.UpdatePointerMovement(cursor);
         if (s.IsPointerInside && !s.IsInside(cursor)) s.IsPointerInside = false;
         if (IsEngaged(s, cursor)) return;
 
@@ -281,11 +280,13 @@ public sealed class DictionaryPopupManager : IDisposable
         {
             Slot s = _slots[i];
             bool inside = s.IsInside(cursor);
+            // An unmoved notice child counts as engaged and would hold its parent open.
+            s.UpdatePointerMovement(cursor);
             if (!s.IsLocked && !s.IsNotice)
             {
                 anyUnlocked = true;
                 if (!s.IsDragging && s.IsPointerInside && !inside) s.ClearHover();
-                else if (!s.IsDragging && !s.IsPointerInside && !occluded && s.HitTest(cursor, CardShadowMarginDip) == true) OnEnter(s.Window);
+                else if (!s.IsDragging && s.AwaitsEntry && !occluded && s.HitTest(cursor, CardShadowMarginDip) == true) OnEnter(s.Window);
                 if (IsEngaged(s, cursor)) s.GraceTimer.Stop();
                 else if (!s.GraceTimer.IsEnabled) s.GraceTimer.Start();
             }

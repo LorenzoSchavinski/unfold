@@ -16,8 +16,6 @@ internal sealed class DictionaryPopupSlot : IDisposable
     private const int FailureNoticeDurationMs = 3200;
     private const int NoPacksNoticeDurationMs = 4500;
     private const int NotFoundNoticeDurationMs = 2600;
-    private const double AnchorZoneRadiusDip = 36.0;
-    private const double CorridorPaddingDip = 12.0;
 
     private CancellationTokenSource? _childCts;
     private bool _disposed;
@@ -31,6 +29,7 @@ internal sealed class DictionaryPopupSlot : IDisposable
         Capture = capture;
         Anchor = anchor;
         ClampAnchor = anchor;
+        InitialCursorPoint = PopupSlot.GetCursorPhysicalPoint();
         LockTimer.Tag = GraceTimer.Tag = AutoDismissTimer.Tag = this;
         Window.ContentChanged += OnContentChanged;
     }
@@ -55,6 +54,10 @@ internal sealed class DictionaryPopupSlot : IDisposable
     public bool IsDragging { get; set; }
     public bool IsPointerInside { get; set; }
     public bool HasPointerEntered { get; set; }
+    public ScreenPoint InitialCursorPoint { get; }
+    public bool HasPointerMoved { get; set; }
+    // Covers a card spawned under a still cursor whose entry becomes real once the pointer moves.
+    public bool AwaitsEntry => !IsPointerInside || (HasPointerMoved && !HasPointerEntered);
     public long AutoLockedAtMs { get; set; }
 
     public void ShowLookupResult(DictionaryLookupResult result)
@@ -122,22 +125,33 @@ internal sealed class DictionaryPopupSlot : IDisposable
         return b.Contains(ToPoint(cursor));
     }
 
-    // Before first entry, the anchor zone and corridor hold the card.
+    public void UpdatePointerMovement(ScreenPoint cursor)
+    {
+        if (HasPointerMoved) return;
+        Window.TryGetPhysicalBounds(out _, out double dpi);
+        bool moved = false;
+        PopupHoverTracker.UpdatePointerMovement(cursor, InitialCursorPoint, dpi, ref moved);
+        HasPointerMoved = moved;
+    }
+
+    // A card spawning under a still cursor raises a synthetic MouseEnter; only real movement counts as entry.
+    // Returns whether the entry is real and may start hover locking.
+    public bool Enter(ScreenPoint cursor)
+    {
+        UpdatePointerMovement(cursor);
+        IsPointerInside = true;
+        for (DictionaryPopupSlot? cur = this; cur is not null; cur = cur.Parent) cur.GraceTimer.Stop();
+        if (!HasPointerMoved) return false;
+        HasPointerEntered = true;
+        return true;
+    }
+
     public bool IsSelfEngaged(ScreenPoint cursor)
     {
-        if (IsDragging || IsInside(cursor)) return true;
-        if (HasPointerEntered) return false;
-
         bool hasBounds = Window.TryGetPhysicalBounds(out Rect b, out double dpi);
-        Point p = ToPoint(cursor), a = ToPoint(Anchor);
-        double radius = AnchorZoneRadiusDip * dpi;
-        if ((p - a).LengthSquared <= radius * radius) return true;
-        if (!hasBounds) return false;
-
-        b.Inflate(CorridorPaddingDip * dpi, CorridorPaddingDip * dpi);
-        return b.Contains(p) ||
-               InTriangle(p, a, b.TopLeft, b.TopRight) || InTriangle(p, a, b.TopRight, b.BottomRight) ||
-               InTriangle(p, a, b.BottomRight, b.BottomLeft) || InTriangle(p, a, b.BottomLeft, b.TopLeft);
+        bool isInside = hasBounds ? b.Contains(ToPoint(cursor)) : IsPointerInside;
+        return PopupHoverTracker.IsSelfEngaged(IsDragging, isInside, HasPointerMoved, HasPointerEntered,
+            cursor, Parent is null ? InitialCursorPoint : Anchor, hasBounds ? b : null, dpi);
     }
 
     public bool IsDescendantOf(DictionaryPopupSlot ancestor)
@@ -161,13 +175,6 @@ internal sealed class DictionaryPopupSlot : IDisposable
 
     // Switching candidate surfaces or toggling the Kanji pill resizes the card.
     private void OnContentChanged(DictionaryCardWindow _) => ScheduleClamp();
-
-    private static bool InTriangle(Point p, Point a, Point b, Point c)
-    {
-        double d1 = Vector.CrossProduct(b - a, p - a), d2 = Vector.CrossProduct(c - b, p - b), d3 = Vector.CrossProduct(a - c, p - c);
-        bool hasNeg = d1 < 0 || d2 < 0 || d3 < 0, hasPos = d1 > 0 || d2 > 0 || d3 > 0;
-        return !(hasNeg && hasPos) && (d1 != 0 || d2 != 0 || d3 != 0);
-    }
 
     private static Point ToPoint(ScreenPoint p) => new(p.PhysicalX, p.PhysicalY);
 }

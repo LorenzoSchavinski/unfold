@@ -8,7 +8,8 @@ namespace Unfold.UI;
 
 internal static class PopupHoverTracker
 {
-    private const double AnchorZoneRadiusDip = 36.0;
+    internal const double StationaryMoveThresholdDip = 6.0;
+    private const double OriginZoneRadiusDip = 36.0;
     private const double CorridorPaddingDip = 12.0;
 
     public static bool IsDescendantOf(PopupSlot candidate, PopupSlot ancestor)
@@ -24,10 +25,7 @@ internal static class PopupHoverTracker
     }
 
     internal static bool IsPointerInsideSlot(PopupSlot slot, ScreenPoint cursor) =>
-        slot.Window.TryGetPhysicalBounds(out Rect bounds, out _)
-            ? cursor.PhysicalX >= bounds.Left && cursor.PhysicalX <= bounds.Right &&
-              cursor.PhysicalY >= bounds.Top && cursor.PhysicalY <= bounds.Bottom
-            : slot.IsPointerInside;
+        slot.Window.TryGetPhysicalBounds(out Rect bounds, out _) ? Contains(bounds, cursor) : slot.IsPointerInside;
 
     public static bool HasUnlockedSlot(IReadOnlyList<PopupSlot> slots)
     {
@@ -83,10 +81,13 @@ internal static class PopupHoverTracker
 
     public static void BeginHover(PopupSlot s, LockMode mode)
     {
-        s.HasPointerEntered = true;
+        TrackPointerMovement(s, PopupSlot.GetCursorPhysicalPoint());
         s.IsPointerInside = true;
         for (PopupSlot? cur = s; cur is not null; cur = cur.Parent) cur.StopDismissGrace();
 
+        // A card spawning under a still cursor raises a synthetic MouseEnter; only real movement counts as entry.
+        if (!s.HasPointerMoved) return;
+        s.HasPointerEntered = true;
         if (!s.IsLocked && !s.IsDragging && (mode == LockMode.HoverHold || mode == LockMode.Both)) s.StartHoverLock();
     }
 
@@ -105,10 +106,11 @@ internal static class PopupHoverTracker
             if (!s.IsLocked && !s.IsTransientNotice)
             {
                 anyUnlocked = true;
+                TrackPointerMovement(s, cursor);
                 if (!s.IsDragging)
                 {
                     if (s.IsPointerInside && !inside) ClearHover(s);
-                    else if (!s.IsPointerInside && !occludedByHigherSlot && PopupWebSearchHelper.IsPointerInsideVisibleCard(s, cursor))
+                    else if (s.AwaitsEntry && !occludedByHigherSlot && PopupWebSearchHelper.IsPointerInsideVisibleCard(s, cursor))
                         enterCard(s.Window);
                 }
                 if (IsSlotPointerEngaged(slots, s, cursor)) s.StopDismissGrace();
@@ -128,6 +130,7 @@ internal static class PopupHoverTracker
         if (s.IsLocked || s.IsTransientNotice || s.IsDragging || !slots.Contains(s)) return;
 
         ScreenPoint cursor = PopupSlot.GetCursorPhysicalPoint();
+        TrackPointerMovement(s, cursor);
         if (s.IsPointerInside && !IsPointerInsideSlot(s, cursor)) s.IsPointerInside = false;
         if (IsSlotPointerEngaged(slots, s, cursor)) return;
 
@@ -153,23 +156,61 @@ internal static class PopupHoverTracker
         return false;
     }
 
-    private static bool IsSelfEngaged(PopupSlot slot, ScreenPoint cursor)
+    /// <summary>Latches <paramref name="hasPointerMoved"/> once the cursor leaves the stationary threshold around its spawn position.</summary>
+    internal static void UpdatePointerMovement(
+        ScreenPoint cursor, ScreenPoint initialCursor, double dpiScale, ref bool hasPointerMoved)
     {
-        if (slot.IsDragging || IsPointerInsideSlot(slot, cursor)) return true;
-        if (slot.HasPointerEntered) return false;
-
-        bool hasBounds = slot.Window.TryGetPhysicalBounds(out Rect bounds, out double dpiScale);
-        if (IsWithinAnchorZone(slot.AnchorPoint, cursor, dpiScale)) return true;
-        if (!hasBounds) return false;
-
-        return IsInSafeCorridor(slot.AnchorPoint, bounds, dpiScale, cursor);
+        if (hasPointerMoved) return;
+        double dx = cursor.PhysicalX - initialCursor.PhysicalX;
+        double dy = cursor.PhysicalY - initialCursor.PhysicalY;
+        double threshold = Math.Max(StationaryMoveThresholdDip, StationaryMoveThresholdDip * dpiScale);
+        hasPointerMoved = dx * dx + dy * dy > threshold * threshold;
     }
 
-    private static bool IsWithinAnchorZone(ScreenPoint anchor, ScreenPoint cursor, double dpiScale)
+    /// <summary>
+    /// Shared Explain and Dictionary engagement rule. <paramref name="originPoint"/> is where the pointer
+    /// approaches from: the spawn cursor for root cards, the hovered term anchor for child cards.
+    /// </summary>
+    internal static bool IsSelfEngaged(
+        bool isDragging, bool isInside, bool hasPointerMoved, bool hasPointerEntered,
+        ScreenPoint cursor, ScreenPoint originPoint, Rect? physicalBounds, double dpiScale)
     {
-        double dx = cursor.PhysicalX - anchor.PhysicalX;
-        double dy = cursor.PhysicalY - anchor.PhysicalY;
-        double radius = AnchorZoneRadiusDip * dpiScale;
+        if (isDragging || isInside) return true;
+        // A still pointer never dismisses: spawn clamping, DPI settling, and async content resizes
+        // can all shift the card off a cursor the user has not moved.
+        if (!hasPointerMoved) return true;
+        if (hasPointerEntered) return false;
+        if (IsWithinOriginZone(originPoint, cursor, dpiScale)) return true;
+        return physicalBounds is Rect bounds && IsInSafeCorridor(originPoint, bounds, dpiScale, cursor);
+    }
+
+    private static bool IsSelfEngaged(PopupSlot slot, ScreenPoint cursor)
+    {
+        bool hasBounds = slot.Window.TryGetPhysicalBounds(out Rect bounds, out double dpiScale);
+        bool isInside = hasBounds ? Contains(bounds, cursor) : slot.IsPointerInside;
+        ScreenPoint origin = slot.Parent is null ? slot.InitialCursorPoint : slot.AnchorPoint;
+        return IsSelfEngaged(slot.IsDragging, isInside, slot.HasPointerMoved, slot.HasPointerEntered,
+            cursor, origin, hasBounds ? bounds : null, dpiScale);
+    }
+
+    private static void TrackPointerMovement(PopupSlot s, ScreenPoint cursor)
+    {
+        if (s.HasPointerMoved) return;
+        s.Window.TryGetPhysicalBounds(out _, out double dpiScale);
+        bool moved = false;
+        UpdatePointerMovement(cursor, s.InitialCursorPoint, dpiScale, ref moved);
+        s.HasPointerMoved = moved;
+    }
+
+    private static bool Contains(Rect bounds, ScreenPoint p) =>
+        p.PhysicalX >= bounds.Left && p.PhysicalX <= bounds.Right &&
+        p.PhysicalY >= bounds.Top && p.PhysicalY <= bounds.Bottom;
+
+    private static bool IsWithinOriginZone(ScreenPoint origin, ScreenPoint cursor, double dpiScale)
+    {
+        double dx = cursor.PhysicalX - origin.PhysicalX;
+        double dy = cursor.PhysicalY - origin.PhysicalY;
+        double radius = OriginZoneRadiusDip * dpiScale;
         return dx * dx + dy * dy <= radius * radius;
     }
 
