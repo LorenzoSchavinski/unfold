@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using Unfold.Models;
+using Unfold.Overlays;
 using Unfold.Storage;
 using Drawing = System.Drawing;
 using WinForms = System.Windows.Forms;
@@ -12,15 +13,18 @@ public sealed class TrayIconService : IDisposable
     private readonly SettingsStore _settingsStore;
     private readonly SynchronizationContext? _syncContext;
     private readonly int _uiThreadId;
-    private readonly Drawing.Icon _trayIcon;
+    private readonly WinForms.ToolStripMenuItem _switchModeItem;
     private readonly WinForms.ToolStripMenuItem _settingsItem;
     private readonly WinForms.ToolStripMenuItem _knownWordsItem;
     private readonly WinForms.ToolStripMenuItem _debugInspectorItem;
     private readonly WinForms.ToolStripMenuItem _exitItem;
     private readonly WinForms.ContextMenuStrip _contextMenu;
     private readonly WinForms.NotifyIcon _notifyIcon;
+    private Drawing.Icon _trayIcon;
+    private UnfoldMode _trayIconMode;
     private int _disposed;
 
+    public event Action? ModeSwitcherRequested;
     public event Action? OpenSettingsRequested;
     public event Action? OpenKnownWordsRequested;
     public event Action? OpenDebugRequested;
@@ -32,7 +36,11 @@ public sealed class TrayIconService : IDisposable
         _syncContext = SynchronizationContext.Current;
         _uiThreadId = Environment.CurrentManagedThreadId;
 
-        _trayIcon = CreateTrayIcon();
+        _trayIconMode = _settingsStore.Current.ActiveMode;
+        _trayIcon = ModeIconFactory.CreateTrayIcon(_trayIconMode, WinForms.SystemInformation.SmallIconSize);
+
+        _switchModeItem = new WinForms.ToolStripMenuItem("Switch Mode...");
+        _switchModeItem.Click += OnSwitchModeClick;
 
         _settingsItem = new WinForms.ToolStripMenuItem("Settings");
         _settingsItem.Click += OnSettingsClick;
@@ -47,6 +55,7 @@ public sealed class TrayIconService : IDisposable
         _exitItem.Click += OnExitClick;
 
         _contextMenu = new WinForms.ContextMenuStrip();
+        _contextMenu.Items.Add(_switchModeItem);
         _contextMenu.Items.Add(_settingsItem);
         _contextMenu.Items.Add(_knownWordsItem);
         _contextMenu.Items.Add(_debugInspectorItem);
@@ -56,7 +65,7 @@ public sealed class TrayIconService : IDisposable
         _notifyIcon = new WinForms.NotifyIcon
         {
             Icon = _trayIcon,
-            Text = "Unfold",
+            Text = BuildTooltip(_trayIconMode),
             ContextMenuStrip = _contextMenu
         };
         _notifyIcon.MouseClick += OnNotifyIconMouseClick;
@@ -73,8 +82,22 @@ public sealed class TrayIconService : IDisposable
             return;
         }
 
-        _debugInspectorItem.Visible = _settingsStore.Current.DebugModeEnabled;
+        AppSettings current = _settingsStore.Current;
+        _debugInspectorItem.Visible = current.DebugModeEnabled;
+        if (current.ActiveMode != _trayIconMode) ApplyModeIcon(current.ActiveMode);
     }
+
+    private void ApplyModeIcon(UnfoldMode mode)
+    {
+        Drawing.Icon previous = _trayIcon;
+        _trayIcon = ModeIconFactory.CreateTrayIcon(mode, WinForms.SystemInformation.SmallIconSize);
+        _trayIconMode = mode;
+        _notifyIcon.Icon = _trayIcon;
+        _notifyIcon.Text = BuildTooltip(mode);
+        previous.Dispose();
+    }
+
+    private static string BuildTooltip(UnfoldMode mode) => $"Unfold — {ModeVisuals.Get(mode).Label}";
 
     public void Dispose()
     {
@@ -85,6 +108,7 @@ public sealed class TrayIconService : IDisposable
 
         _settingsStore.SettingsChanged -= OnSettingsChanged;
         _notifyIcon.MouseClick -= OnNotifyIconMouseClick;
+        _switchModeItem.Click -= OnSwitchModeClick;
         _settingsItem.Click -= OnSettingsClick;
         _knownWordsItem.Click -= OnKnownWordsClick;
         _debugInspectorItem.Click -= OnDebugInspectorClick;
@@ -121,6 +145,11 @@ public sealed class TrayIconService : IDisposable
         }
     }
 
+    private void OnSwitchModeClick(object? sender, EventArgs e)
+    {
+        ModeSwitcherRequested?.Invoke();
+    }
+
     private void OnSettingsClick(object? sender, EventArgs e)
     {
         OpenSettingsRequested?.Invoke();
@@ -139,12 +168,5 @@ public sealed class TrayIconService : IDisposable
     private void OnExitClick(object? sender, EventArgs e)
     {
         ExitRequested?.Invoke();
-    }
-
-    private static Drawing.Icon CreateTrayIcon()
-    {
-        var resource = new Uri("Assets/Unfold.ico", UriKind.Relative);
-        using var stream = System.Windows.Application.GetResourceStream(resource).Stream;
-        return new Drawing.Icon(stream, WinForms.SystemInformation.SmallIconSize);
     }
 }

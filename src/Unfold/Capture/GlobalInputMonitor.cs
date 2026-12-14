@@ -1,7 +1,7 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
-using System.Windows.Interop;
 using System.Windows.Threading;
 using Unfold.Models;
 using Unfold.Storage;
@@ -10,18 +10,8 @@ namespace Unfold.Capture;
 
 public sealed class GlobalInputMonitor : IDisposable
 {
-    private const int HotkeyIdSelectionLookup = 1;
-    private const uint VkU = 0x55;
-
     private const int WmKeyUp = 0x0101;
     private const int WmSysKeyUp = 0x0105;
-
-    private const uint VkLShift = 0xA0;
-    private const uint VkRShift = 0xA1;
-    private const uint VkLControl = 0xA2;
-    private const uint VkRControl = 0xA3;
-    private const uint VkLMenu = 0xA4;
-    private const uint VkRMenu = 0xA5;
 
     private const int MoveResetThresholdPx = 6;
     private const int InsidePopupSameSpotThresholdPx = 10;
@@ -30,7 +20,8 @@ public sealed class GlobalInputMonitor : IDisposable
     // Adjacent 14-16 px kanji are closer than the generic thresholds.
     private const int DictionarySameSpotThresholdPx = 10;
 
-    private static readonly IntPtr HwndMessage = new IntPtr(-3);
+    private static readonly HotkeyBinding SelectionLookupBinding =
+        new(NativeMethods.MOD_CONTROL | NativeMethods.MOD_SHIFT, 'U', "Ctrl+Shift+U");
 
     private readonly SettingsStore _settingsStore;
     private readonly Func<ScreenPoint, bool> _isPointInsidePopup;
@@ -39,8 +30,9 @@ public sealed class GlobalInputMonitor : IDisposable
 
     private Dispatcher? _dispatcher;
     private DispatcherTimer? _hoverTimer;
-    private HwndSource? _hotkeySource;
-    private bool _selectionHotkeyRegistered;
+    private GlobalHotkeyHost? _hotkeyHost;
+    // Binding snapshot of the active hold (null when released); boxed so the hook thread never sees a torn struct.
+    private volatile StrongBox<HotkeyBinding>? _heldModeSwitcher;
 
     private Win32HookThread? _hookThread;
 
@@ -50,6 +42,7 @@ public sealed class GlobalInputMonitor : IDisposable
     private int _disposed;
 
     private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+    private bool IsModeSwitcherHeld => _heldModeSwitcher is not null;
 
     public GlobalInputMonitor(
         SettingsStore settingsStore,
@@ -71,6 +64,8 @@ public sealed class GlobalInputMonitor : IDisposable
     public event Action? SelectionLookupRequested;
     public event Action? EscapePressed;
     public event Action<ScreenPoint>? OutsideClickDetected;
+    public event Action<ScreenPoint>? ModeSwitcherRequested;
+    public event Action? ModeSwitcherReleased;
 
     public void Start()
     {
@@ -84,7 +79,9 @@ public sealed class GlobalInputMonitor : IDisposable
         _hoverTimer = new DispatcherTimer(DispatcherPriority.Input, _dispatcher);
         _hoverTimer.Tick += OnHoverTimerTick;
 
-        CreateHotkeyWindow();
+        _hotkeyHost = new GlobalHotkeyHost(HandleSelectionLookupPressed, HandleModeSwitcherPressed);
+        _hotkeyHost.RegisterSelectionLookup(SelectionLookupBinding);
+        RegisterModeSwitcherHotkey(_settingsStore.Current.ModeSwitcherShortcut);
 
         _hookThread = new Win32HookThread(MouseHookCallback, KeyboardHookCallback);
         _hookThread.Start();
@@ -111,60 +108,83 @@ public sealed class GlobalInputMonitor : IDisposable
         _hookThread?.Dispose();
         _hookThread = null;
 
-        if (_hotkeySource is not null)
-        {
-            IntPtr handle = _hotkeySource.Handle;
-            if (_selectionHotkeyRegistered && handle != IntPtr.Zero)
-            {
-                NativeMethods.UnregisterHotKey(handle, HotkeyIdSelectionLookup);
-                _selectionHotkeyRegistered = false;
-            }
+        _hotkeyHost?.Dispose();
+        _hotkeyHost = null;
+    }
 
-            _hotkeySource.RemoveHook(HotkeyWndProc);
-            _hotkeySource.Dispose();
-            _hotkeySource = null;
+    private void RegisterModeSwitcherHotkey(string shortcut)
+    {
+        if (IsDisposed || _hotkeyHost is null)
+        {
+            return;
+        }
+
+        _hotkeyHost.RegisterModeSwitcher(ResolveModeSwitcherBinding(shortcut));
+    }
+
+    private static HotkeyBinding ResolveModeSwitcherBinding(string shortcut)
+    {
+        if (HotkeyParser.TryParse(shortcut, out HotkeyBinding binding) ||
+            HotkeyParser.TryParse(HotkeyParser.DefaultModeSwitcherShortcut, out binding))
+        {
+            return binding;
+        }
+
+        throw new InvalidOperationException("Default mode switcher shortcut must parse.");
+    }
+
+    private void HandleSelectionLookupPressed()
+    {
+        if (!IsDisposed)
+        {
+            SelectionLookupRequested?.Invoke();
         }
     }
 
-    private void CreateHotkeyWindow()
+    private void HandleModeSwitcherPressed(HotkeyBinding binding)
     {
-        var parameters = new HwndSourceParameters("UnfoldGlobalInputMonitor")
+        if (IsDisposed)
         {
-            Width = 0,
-            Height = 0,
-            WindowStyle = 0,
-            ParentWindow = HwndMessage
-        };
-
-        _hotkeySource = new HwndSource(parameters);
-        _hotkeySource.AddHook(HotkeyWndProc);
-
-        uint modifiers = NativeMethods.MOD_CONTROL | NativeMethods.MOD_SHIFT | NativeMethods.MOD_NOREPEAT;
-        _selectionHotkeyRegistered = NativeMethods.RegisterHotKey(
-            _hotkeySource.Handle,
-            HotkeyIdSelectionLookup,
-            modifiers,
-            VkU);
-    }
-
-    private IntPtr HotkeyWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
-    {
-        if (msg == NativeMethods.WM_HOTKEY && !IsDisposed)
-        {
-            int hotkeyId = wParam.ToInt32();
-            if (hotkeyId == HotkeyIdSelectionLookup)
-            {
-                handled = true;
-                SelectionLookupRequested?.Invoke();
-            }
+            return;
         }
 
-        return IntPtr.Zero;
+        // The hover modifier is often part of the combo; drop any lookup its keydown scheduled.
+        ResetHoverTracking();
+        var held = new StrongBox<HotkeyBinding>(binding);
+        _heldModeSwitcher = held;
+        ModeSwitcherRequested?.Invoke(GetCurrentCursorScreenPoint());
+
+        // WM_HOTKEY is posted, so a quick tap can release before the hold was recorded and the hook missed it.
+        if (!IsBindingDown(held.Value))
+        {
+            ReleaseModeSwitcher(held);
+        }
+    }
+
+    private void ReleaseModeSwitcher(StrongBox<HotkeyBinding> held)
+    {
+        if (Interlocked.CompareExchange(ref _heldModeSwitcher, null, held) != held)
+        {
+            return;
+        }
+
+        _dispatcher?.BeginInvoke(DispatcherPriority.Input, new Action(RaiseModeSwitcherReleased));
+    }
+
+    private void RaiseModeSwitcherReleased()
+    {
+        if (!IsDisposed)
+        {
+            ModeSwitcherReleased?.Invoke();
+        }
     }
 
     private void OnSettingsChanged(AppSettings settings)
     {
         _cachedSettings = settings;
+        _dispatcher?.BeginInvoke(
+            DispatcherPriority.Normal,
+            new Action(() => RegisterModeSwitcherHotkey(settings.ModeSwitcherShortcut)));
     }
 
     private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
@@ -178,7 +198,7 @@ public sealed class GlobalInputMonitor : IDisposable
                 if (message == NativeMethods.WM_MOUSEMOVE)
                 {
                     AppSettings settings = _cachedSettings;
-                    if (IsHoverModifierDown(settings.HoverModifier))
+                    if (!IsModeSwitcherHeld && IsHoverModifierDown(settings.HoverModifier))
                     {
                         NativeMethods.MSLLHOOKSTRUCT info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
                         var point = new ScreenPoint(info.pt.X, info.pt.Y);
@@ -219,7 +239,7 @@ public sealed class GlobalInputMonitor : IDisposable
                     else
                     {
                         AppSettings settings = _cachedSettings;
-                        if (MatchesHoverModifier(info.vkCode, settings.HoverModifier))
+                        if (!IsModeSwitcherHeld && MatchesHoverModifier(info.vkCode, settings.HoverModifier))
                         {
                             dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(HandleHoverModifierPressed));
                         }
@@ -228,6 +248,13 @@ public sealed class GlobalInputMonitor : IDisposable
                 else if (message == WmKeyUp || message == WmSysKeyUp)
                 {
                     NativeMethods.KBDLLHOOKSTRUCT info = Marshal.PtrToStructure<NativeMethods.KBDLLHOOKSTRUCT>(lParam);
+                    StrongBox<HotkeyBinding>? held = _heldModeSwitcher;
+                    if (held is not null &&
+                        (info.vkCode == held.Value.VirtualKey || HotkeyParser.IsModifierVk(info.vkCode, held.Value.Modifiers)))
+                    {
+                        ReleaseModeSwitcher(held);
+                    }
+
                     AppSettings settings = _cachedSettings;
                     if (MatchesHoverModifier(info.vkCode, settings.HoverModifier))
                     {
@@ -246,7 +273,7 @@ public sealed class GlobalInputMonitor : IDisposable
 
     private void HandleMouseMoveWithModifier(ScreenPoint point)
     {
-        if (IsDisposed || _hoverTimer is null)
+        if (IsDisposed || _hoverTimer is null || IsModeSwitcherHeld)
         {
             return;
         }
@@ -285,7 +312,7 @@ public sealed class GlobalInputMonitor : IDisposable
 
     private void HandleHoverModifierPressed()
     {
-        if (IsDisposed || _hoverTimer is null)
+        if (IsDisposed || _hoverTimer is null || IsModeSwitcherHeld)
         {
             return;
         }
@@ -321,7 +348,7 @@ public sealed class GlobalInputMonitor : IDisposable
     {
         _hoverTimer?.Stop();
 
-        if (IsDisposed)
+        if (IsDisposed || IsModeSwitcherHeld)
         {
             return;
         }
@@ -405,11 +432,19 @@ public sealed class GlobalInputMonitor : IDisposable
         _ => false
     };
 
+    private static bool IsBindingDown(HotkeyBinding binding)
+    {
+        return NativeMethods.IsKeyDown((int)binding.VirtualKey) &&
+            ((binding.Modifiers & NativeMethods.MOD_ALT) == 0 || NativeMethods.IsKeyDown(NativeMethods.VK_MENU)) &&
+            ((binding.Modifiers & NativeMethods.MOD_CONTROL) == 0 || NativeMethods.IsKeyDown(NativeMethods.VK_CONTROL)) &&
+            ((binding.Modifiers & NativeMethods.MOD_SHIFT) == 0 || NativeMethods.IsKeyDown(NativeMethods.VK_SHIFT));
+    }
+
     private static bool MatchesHoverModifier(uint vkCode, HoverModifierKey modifier) => modifier switch
     {
-        HoverModifierKey.Alt => vkCode == NativeMethods.VK_MENU || vkCode == VkLMenu || vkCode == VkRMenu,
-        HoverModifierKey.Ctrl => vkCode == NativeMethods.VK_CONTROL || vkCode == VkLControl || vkCode == VkRControl,
-        HoverModifierKey.Shift => vkCode == NativeMethods.VK_SHIFT || vkCode == VkLShift || vkCode == VkRShift,
+        HoverModifierKey.Alt => HotkeyParser.IsModifierVk(vkCode, NativeMethods.MOD_ALT),
+        HoverModifierKey.Ctrl => HotkeyParser.IsModifierVk(vkCode, NativeMethods.MOD_CONTROL),
+        HoverModifierKey.Shift => HotkeyParser.IsModifierVk(vkCode, NativeMethods.MOD_SHIFT),
         _ => false
     };
 

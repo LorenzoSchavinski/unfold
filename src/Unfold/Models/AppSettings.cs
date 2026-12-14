@@ -97,6 +97,8 @@ public sealed record AppearanceSettings
 
 public sealed record AppSettings
 {
+    public const string DefaultModeSwitcherShortcut = "Alt+M";
+
     private const string DefaultClaudeModel = "claude-haiku-5-5";
     private const string DefaultCodexModel = "gpt-6-luna";
     private const string DefaultEffortLevel = "low";
@@ -131,6 +133,7 @@ public sealed record AppSettings
     public int MaxPopupDepth { get; init; } = 4;
     public string SelectionShortcutDisplay { get; init; } = DefaultSelectionShortcutDisplay;
     public string LearningToggleShortcutDisplay { get; init; } = DefaultLearningToggleShortcutDisplay;
+    public string ModeSwitcherShortcut { get; init; } = DefaultModeSwitcherShortcut;
     public bool StartWithWindows { get; init; } = false;
     public bool HasCompletedFirstRun { get; init; } = false;
     public LocalAiPresetKind LocalAiPreset { get; init; } = LocalAiPresetKind.Balanced;
@@ -161,6 +164,9 @@ public sealed record AppSettings
         LearningToggleShortcutDisplay = string.IsNullOrWhiteSpace(LearningToggleShortcutDisplay)
             ? DefaultLearningToggleShortcutDisplay
             : LearningToggleShortcutDisplay.Trim(),
+        ModeSwitcherShortcut = string.IsNullOrWhiteSpace(ModeSwitcherShortcut)
+            ? DefaultModeSwitcherShortcut
+            : ModeSwitcherShortcut.Trim(),
         LocalAiPreset = Enum.IsDefined(LocalAiPreset) ? LocalAiPreset : LocalAiPresetKind.Balanced,
         LocalAiCustomModelPath = (LocalAiCustomModelPath ?? string.Empty).Trim(),
         LocalAiIdleUnloadMinutes = LocalAiIdleUnloadMinutes <= 0 ? 30 : Math.Clamp(LocalAiIdleUnloadMinutes, 1, 240),
