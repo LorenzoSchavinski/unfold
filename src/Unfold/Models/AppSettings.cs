@@ -136,6 +136,7 @@ public sealed record AppSettings
     public string ModeSwitcherShortcut { get; init; } = DefaultModeSwitcherShortcut;
     public bool StartWithWindows { get; init; } = false;
     public bool HasCompletedFirstRun { get; init; } = false;
+    public bool RecentHistoryExpirationEnabled { get; init; } = true;
     public LocalAiPresetKind LocalAiPreset { get; init; } = LocalAiPresetKind.Balanced;
     public string LocalAiCustomModelPath { get; init; } = string.Empty;
     public int LocalAiIdleUnloadMinutes { get; init; } = 30;
