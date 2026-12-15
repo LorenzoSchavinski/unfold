@@ -58,20 +58,28 @@ internal static class PopupMotionHelper
         slideTransform.BeginAnimation(TranslateTransform.YProperty, slideAnim);
     }
 
-    internal static void SetLockProgressVisual(UIElement track, ScaleTransform fillScale, double progress)
+    public static void SetLockProgressVisual(Border sweepBorder, Border cardBorder, double progress01)
     {
-        double clamped = Math.Clamp(progress, 0.0, 1.0);
-        if (clamped <= 0.001)
+        double p = Math.Clamp(progress01, 0.0, 1.0);
+        if (p <= 0.001)
         {
-            track.BeginAnimation(UIElement.OpacityProperty, null);
-            fillScale.ScaleX = 0.0;
-            track.Visibility = Visibility.Collapsed;
+            sweepBorder.Visibility = Visibility.Collapsed;
+            sweepBorder.Clip = null;
             return;
         }
 
-        track.Visibility = Visibility.Visible;
-        track.Opacity = 1.0;
-        fillScale.ScaleX = clamped;
+        sweepBorder.Visibility = Visibility.Visible;
+        double width = cardBorder.ActualWidth;
+        double height = cardBorder.ActualHeight;
+        if (width > 0 && height > 0)
+        {
+            var clip = new RectangleGeometry(new Rect(0, 0, width * p, height));
+            clip.Freeze();
+            sweepBorder.Clip = clip;
+            return;
+        }
+
+        sweepBorder.Clip = null;
     }
 
     internal static void PlayLockPulse(Border cardBorder, FrameworkElement lockButton)
