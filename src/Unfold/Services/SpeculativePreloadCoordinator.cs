@@ -14,7 +14,7 @@ namespace Unfold.Services;
 internal sealed class SpeculativePreloadCoordinator : IDisposable
 {
     private readonly SettingsStore _settings;
-    private readonly KnownWordsStore _known;
+    private readonly WordsStore _words;
     private readonly DefinitionCacheStore _cache;
     private readonly object _gate = new();
     private readonly Dictionary<long, (string Term, CancellationTokenSource Cts)> _active = new();
@@ -23,25 +23,25 @@ internal sealed class SpeculativePreloadCoordinator : IDisposable
     private long _nextId;
     private bool _disposed;
 
-    public SpeculativePreloadCoordinator(SettingsStore settings, KnownWordsStore known, DefinitionCacheStore cache)
+    public SpeculativePreloadCoordinator(SettingsStore settings, WordsStore words, DefinitionCacheStore cache)
     {
         _settings = settings;
-        _known = known;
+        _words = words;
         _cache = cache;
         _settings.SettingsChanged += OnSettingsChanged;
-        _known.Changed += OnKnownWordsChanged;
+        _words.Changed += OnWordsChanged;
     }
 
     /// <summary>Callers must pass live settings, never a snapshot taken when the preload was queued.</summary>
     public bool IsEligible(string term, AppSettings cfg) =>
         !Volatile.Read(ref _disposed) && cfg.PreloadNestedTerms
-        && cfg.ActiveMode == UnfoldMode.Explain && !_known.IsKnown(term);
+        && cfg.ActiveMode == UnfoldMode.Explain && !_words.IsExplainTermSaved(term);
 
     public bool ShouldStart(CaptureContext ctx, AppSettings cfg) => IsEligible(ctx.Term, cfg) && !IsCached(ctx, cfg);
 
     public Registration? TryRegister(string term, CancellationToken serviceToken)
     {
-        string normalized = KnownWordsStore.NormalizeTerm(term);
+        string normalized = WordsJournalCodec.NormalizeTerm(term);
         var cts = CancellationTokenSource.CreateLinkedTokenSource(serviceToken);
         lock (_gate)
         {
@@ -61,7 +61,7 @@ internal sealed class SpeculativePreloadCoordinator : IDisposable
 
     public void CancelForTerm(string term)
     {
-        string normalized = KnownWordsStore.NormalizeTerm(term);
+        string normalized = WordsJournalCodec.NormalizeTerm(term);
         CancelForTerms(t => string.Equals(t, normalized, StringComparison.Ordinal));
     }
 
@@ -98,7 +98,7 @@ internal sealed class SpeculativePreloadCoordinator : IDisposable
         }
 
         _settings.SettingsChanged -= OnSettingsChanged;
-        _known.Changed -= OnKnownWordsChanged;
+        _words.Changed -= OnWordsChanged;
         CancelAll();
     }
 
@@ -118,7 +118,11 @@ internal sealed class SpeculativePreloadCoordinator : IDisposable
         if (!cfg.PreloadNestedTerms || cfg.ActiveMode != UnfoldMode.Explain) CancelAll();
     }
 
-    private void OnKnownWordsChanged() => CancelForTerms(_known.IsKnown);
+    private void OnWordsChanged(WordsChangedEventArgs e)
+    {
+        if (e.Collection == WordCollectionKind.Recent || e.Mode == UnfoldMode.Dictionary) return;
+        CancelForTerms(_words.IsExplainTermSaved);
+    }
 
     private void Unregister(long id)
     {

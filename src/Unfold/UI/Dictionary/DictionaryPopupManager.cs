@@ -7,6 +7,8 @@ using System.Windows.Threading;
 using Unfold.Dictionary;
 using Unfold.Models;
 using Unfold.Storage;
+using Unfold.Services;
+using Saving = Unfold.UI.Dictionary.DictionaryCardSaveHelper;
 using Slot = Unfold.UI.Dictionary.DictionaryPopupSlot;
 
 namespace Unfold.UI.Dictionary;
@@ -16,37 +18,31 @@ public sealed class DictionaryPopupManager : IDisposable
     private const int CursorWatchIntervalMs = 60;
     private const long AutoLockClickGraceMs = 450;
     private const double CardShadowMarginDip = 10.0;
-    // Kanji child cards carry no capture, so their nested lookups name Unfold itself as the source.
     private const string PopupSourceAppTitle = "Unfold";
     private const string PopupCaptureSource = "Popup";
-    // A hover notice sits under the cursor and hit tests as a popup, which suppresses hover capture until it closes.
     private static readonly TimeSpan HoverNoticeDuration = TimeSpan.FromMilliseconds(1200);
 
     private readonly SettingsStore _settings;
     private readonly DictionaryLookupService _lookup;
+    private readonly WordsStore _words;
     private readonly List<Slot> _slots = new();
+    private readonly DictionaryReopenedCards _reopened = new();
     private readonly DispatcherTimer _watchTimer = new() { Interval = TimeSpan.FromMilliseconds(CursorWatchIntervalMs) };
     private CancellationTokenSource? _rootCts;
     private Task _rootLookup = Task.CompletedTask;
     private bool _disposed;
 
-    public DictionaryPopupManager(SettingsStore settingsStore, DictionaryLookupService lookupService)
+    public DictionaryPopupManager(SettingsStore settingsStore, DictionaryLookupService lookupService, WordsStore wordsStore)
     {
-        _settings = settingsStore;
-        _lookup = lookupService;
-        _settings.SettingsChanged += OnSettings;
-        _watchTimer.Tick += OnWatchTick;
+        _settings = settingsStore; _lookup = lookupService; _words = wordsStore;
+        _settings.SettingsChanged += OnSettings; _words.Changed += OnWordsChanged; _watchTimer.Tick += OnWatchTick;
     }
 
     public bool HasOpenPopups => _slots.Count > 0;
-
-    // Cancel nulls _rootCts, so a cancelled lookup still finishing in the background does not count.
     private bool IsRootLookupPending => _rootCts is not null && !_rootLookup.IsCompleted;
 
-    public bool IsPointInsideAnyPopup(ScreenPoint physicalPoint) =>
-        _slots.Exists(s => s.Window.ContainsPhysicalPoint(physicalPoint));
+    public bool IsPointInsideAnyPopup(ScreenPoint physicalPoint) => _slots.Exists(s => s.Window.ContainsPhysicalPoint(physicalPoint));
 
-    // Hover inside a card body belongs to that card: it opens a nested lookup for the text under the cursor or does nothing.
     public bool TryLookupWordInPopup(ScreenPoint physicalPoint)
     {
         if (_slots.FindLast(s => s.HitTest(physicalPoint, CardShadowMarginDip) == true) is not Slot slot) return false;
@@ -57,65 +53,88 @@ public sealed class DictionaryPopupManager : IDisposable
 
     public void ShowRootLookup(CaptureContext context)
     {
-        if (_disposed || (context.TriggerKind == CaptureTriggerKind.Hover && HasUnlockedRootFor(context))) return;
-
+        if (_disposed || (context.TriggerKind == CaptureTriggerKind.Hover && _slots.HasUnlockedRootFor(context))) return;
         _rootLookup = RunLookupAsync(() => _lookup.Lookup(context), Restart(ref _rootCts), fill =>
         {
             CloseUnpinnedAll();
-            Present(AddSlot(null, context.Term, context, context.AnchorPoint), fill,
-                s => PopupPositioner.ShowRoot(s.Window, context.AnchorPoint));
-        }, static (s, result) => s.ShowLookupResult(result));
+            Slot root = AddSlot(null, context.Term, context, context.AnchorPoint);
+            Present(root, fill, s => PopupPositioner.ShowRoot(s.Window, context.AnchorPoint));
+            Saving.RecordRecent(_words, root.Window, root.Capture);
+        }, (s, result) => { s.ShowLookupResult(result); if (!s.IsNotice) OnLookupSuccess(s); });
     }
 
-    // A transient hover miss must not replace an open card or cancel a root lookup still in flight.
-    public void ShowCaptureFailureNotice(string title, string guidance, ScreenPoint anchor, bool isHover = false)
+    public void ShowSavedPinnedCard(WordRecordHeader header, DictionarySnapshotPayload payload, ScreenPoint anchorPoint)
     {
         if (_disposed) return;
-        if (isHover && (IsRootLookupPending || _slots.Exists(static s => !s.IsNotice && !s.IsLocked))) return;
+        if (_reopened.TryGet(header.Id, out Slot? open) && _slots.Contains(open))
+        {
+            var active = open.Window.TryBuildSnapshotRequest(WordCollectionKind.Saved, null);
+            if (active is null || _words.ComputeDedupeKey(active) != header.DedupeKey)
+            {
+                open.CancelChildLookup();
+                CloseUnpinnedChildren(open);
+                RestoreSnapshot(open, header, payload);
+                open.ScheduleClamp();
+            }
+            BringToFront(open);
+            return;
+        }
 
-        Cancel(ref _rootCts);
-        CloseUnpinnedAll();
+        Slot slot = AddSlot(null, header.Term, null, anchorPoint);
+        _reopened.Track(header.Id, slot);
+        Present(slot, s => RestoreSnapshot(s, header, payload), s => PopupPositioner.ShowRoot(s.Window, anchorPoint));
+    }
+
+    private void RestoreSnapshot(Slot slot, WordRecordHeader header, DictionarySnapshotPayload payload)
+    {
+        slot.Window.SetSavedSnapshot(payload);
+        slot.SetLocked();
+        Saving.RefreshSavedState(_words, slot.Window, null, header.DedupeKey);
+        if (payload is { Kanji: null, KanjiTab: null }) _ = LoadKanjiTabAsync(slot, payload);
+    }
+
+    private async Task LoadKanjiTabAsync(Slot slot, DictionarySnapshotPayload payload)
+    {
+        try
+        {
+            var match = await Task.Run(() => _lookup.LookupFirstKanji(payload.Expression));
+            if (match is not null && !_disposed && _slots.Contains(slot))
+                slot.Window.AddKanjiTab(payload, DictionaryCardSnapshotHelper.SnapshotKanji(match));
+        }
+        catch (Exception ex) { AppErrorLog.Write("Dictionary.LoadKanjiTab", ex); }
+    }
+
+    public void ShowCaptureFailureNotice(string title, string guidance, ScreenPoint anchor, bool isHover = false)
+    {
+        if (_disposed || (isHover && (IsRootLookupPending || _slots.Exists(static s => !s.IsNotice && !s.IsLocked)))) return;
+        Cancel(ref _rootCts); CloseUnpinnedAll();
         Present(AddSlot(null, title, null, anchor), s =>
         {
-            s.ShowCaptureFailure(title, guidance);
-            if (isHover) s.AutoDismissTimer.Interval = HoverNoticeDuration;
+            s.ShowCaptureFailure(title, guidance); if (isHover) s.AutoDismissTimer.Interval = HoverNoticeDuration;
         }, s => PopupPositioner.ShowRoot(s.Window, anchor));
     }
 
     public void DismissTopOrAll(bool dismissAll = false)
     {
-        CancelPendingLookups();
-        if (_slots.Count == 0) return;
-        if (dismissAll) { CloseSlotsWhere(static _ => true); return; }
-        if (_slots.FindLast(static s => !s.IsLocked) is Slot top) CloseSlotAndUnpinnedDescendants(top);
+        CancelLookups();
+        if (dismissAll) { CloseWhere(static _ => true); return; }
+        if (_slots.FindLast(static s => !s.IsLocked) is Slot top) CloseBranch(top);
     }
 
     public void HandleOutsideClick(ScreenPoint physicalPoint)
-    {
-        if (IsPointInsideAnyPopup(physicalPoint)) return;
-        CancelPendingLookups();
-        CloseUnpinnedAll();
-    }
+    { if (!IsPointInsideAnyPopup(physicalPoint)) { CancelLookups(); CloseUnpinnedAll(); } }
 
     public void Dispose()
     {
         if (_disposed) return;
-        _disposed = true;
-        Cancel(ref _rootCts);
-        _watchTimer.Stop();
-        _watchTimer.Tick -= OnWatchTick;
-        _settings.SettingsChanged -= OnSettings;
-        CloseSlotsWhere(static _ => true);
+        _disposed = true; Cancel(ref _rootCts); _watchTimer.Stop();
+        _settings.SettingsChanged -= OnSettings; _words.Changed -= OnWordsChanged; _watchTimer.Tick -= OnWatchTick;
+        _reopened.Clear(); CloseWhere(static _ => true);
     }
 
-    // A lookup finishing after the user dismissed must not pop up late.
-    private void CancelPendingLookups()
-    {
-        Cancel(ref _rootCts);
-        foreach (Slot s in _slots) s.CancelChildLookup();
-    }
+    private void CancelLookups()
+    { Cancel(ref _rootCts); foreach (Slot s in _slots) s.CancelChildLookup(); }
 
-    // Off the UI thread: first use lazily loads keys.bin.
     private async Task RunLookupAsync<T>(Func<T> work, CancellationToken ct, Action<Action<Slot>> open, Action<Slot, T> fill)
     {
         Action<Slot> apply;
@@ -125,98 +144,40 @@ public sealed class DictionaryPopupManager : IDisposable
         if (!_disposed && !ct.IsCancellationRequested) open(apply);
     }
 
-    // The slot is already in _slots, so a UI failure here would leave an invisible card that blocks later hovers.
     private void Present(Slot s, Action<Slot> fill, Action<Slot> show)
     {
-        try
-        {
-            fill(s);
-            show(s);
-            s.ScheduleClamp();
-        }
-        catch
-        {
-            CloseSlotAndUnpinnedDescendants(s);
-            throw;
-        }
-
+        try { fill(s); show(s); s.ScheduleClamp(); }
+        catch { CloseBranch(s); throw; }
         SyncWatch();
     }
 
-    private void ApplyKanjiResult(Slot s, string kanji, DictionaryKanjiMatch? match, bool hasKanjiPack)
-    {
-        if (match is not null) s.Window.SetKanjiResult(match);
-        else if (hasKanjiPack) s.ShowKanjiNotFound(kanji);
-        else s.ShowNoKanjiPack();
-    }
+    private void OnLookupSuccess(Slot s) => Saving.RefreshSavedState(_words, s.Window, s.Capture);
 
-    // Only notices arm this timer, and notices always close on expiry.
     private void OnAutoDismissTick(object? sender, EventArgs e)
-    {
-        if (SlotOf(sender) is Slot s) CloseSlotAndUnpinnedDescendants(s);
-    }
+    { if (SlotOf(sender) is Slot s) CloseBranch(s); }
 
     private Slot AddSlot(Slot? parent, string query, CaptureContext? capture, ScreenPoint anchor)
     {
-        var w = new DictionaryCardWindow(parent is null ? 0 : parent.Depth + 1);
-        w.ApplyAppearance(_settings.Current.Appearance);
+        var w = new DictionaryCardWindow(parent is null ? 0 : parent.Depth + 1); w.ApplySettings(_settings.Current);
         var s = new Slot(w, parent, query, capture, anchor);
-        s.LockTimer.Tick += OnLockTick;
-        s.GraceTimer.Tick += OnGraceTick;
-        s.AutoDismissTimer.Tick += OnAutoDismissTick;
-
+        s.LockTimer.Tick += OnLockTick; s.GraceTimer.Tick += OnGraceTick; s.AutoDismissTimer.Tick += OnAutoDismissTick;
         s.DragStart = () => { s.IsDragging = true; s.GraceTimer.Stop(); s.ClearHover(); };
         s.DragEnd = pt =>
         {
             s.IsDragging = false; s.ClampAnchor = pt; s.ScheduleClamp(); SyncWatch();
-            if (!s.IsLocked && !s.IsNotice && _settings.Current.AutoPinEnabled &&
-                s.IsInside(Cursor())) OnEnter(w);
+            if (!s.IsLocked && !s.IsNotice && _settings.Current.AutoPinEnabled && s.IsInside(Cursor())) OnEnter(w);
         };
-
-        w.KanjiHovered += OnKanjiHovered;
-        w.KanjiClicked += OnKanjiClicked;
-        w.LockToggleRequested += OnToggleLock;
-        w.PointerEnteredCard += OnEnter;
-        w.PointerLeftCard += OnLeave;
-        w.DragStarted += s.DragStart;
-        w.DragEnded += s.DragEnd;
+        w.ActiveViewChanged += OnActiveViewChanged;
+        w.LockToggleRequested += OnToggleLock; w.SaveToggleRequested += OnSaveToggle; w.RetrySaveRequested += OnRetrySave;
+        w.PointerEnteredCard += OnEnter; w.PointerLeftCard += OnLeave; w.DragStarted += s.DragStart; w.DragEnded += s.DragEnd;
         _slots.Add(s);
         return s;
-    }
-
-    private void OnKanjiHovered(DictionaryCardWindow w, string kanji, ScreenPoint pt)
-    { if (SlotFor(w) is Slot parent) RequestKanjiChild(parent, kanji, pt); }
-
-    private void OnKanjiClicked(DictionaryCardWindow w, string kanji, ScreenPoint pt)
-    {
-        if (SlotFor(w) is not Slot parent) return;
-        if (!parent.IsLocked) { parent.SetLocked(); SyncWatch(); }
-        RequestKanjiChild(parent, kanji, pt);
-    }
-
-    private void RequestKanjiChild(Slot parent, string kanji, ScreenPoint pt)
-    {
-        if (parent.Depth + 1 >= Math.Max(1, _settings.Current.MaxPopupDepth) || HasDirectChild(parent, kanji)) return;
-
-        CloseUnpinnedDescendants(parent);
-        // Pack check runs off the UI thread too, so a miss never triggers a rescan or lock wait there.
-        _ = RunLookupAsync(() =>
-        {
-            var match = _lookup.LookupKanji(kanji);
-            return (Match: match, HasKanjiPack: match is not null || _lookup.HasEnabledKanjiPack());
-        }, parent.RestartChildLookup(), fill =>
-        {
-            if (!_slots.Contains(parent) || HasDirectChild(parent, kanji)) return;
-            Present(AddSlot(parent, kanji, null, pt), fill,
-                s => PopupPositioner.ShowChild(parent.Window, s.Window, pt));
-        }, (s, r) => ApplyKanjiResult(s, kanji, r.Match, r.HasKanjiPack));
     }
 
     private void RequestWordChild(Slot parent, CursorTextSpan span, string term, ScreenPoint anchor)
     {
         if (parent.Window.TryActivateWordTab(term) || parent.Depth + 1 >= Math.Max(1, _settings.Current.MaxPopupDepth) ||
-            string.Equals(term, parent.Query, StringComparison.OrdinalIgnoreCase) || HasDirectChild(parent, term)) return;
-
+            string.Equals(term, parent.Query, StringComparison.OrdinalIgnoreCase) || _slots.HasDirectChild(parent, term)) return;
         parent.GraceTimer.Stop();
         var context = new CaptureContext(term, span.LineText, parent.Capture?.SourceAppTitle ?? PopupSourceAppTitle, anchor,
             CaptureTriggerKind.NestedTerm, CaptureSource: PopupCaptureSource, CursorSpan: span);
@@ -229,115 +190,105 @@ public sealed class DictionaryPopupManager : IDisposable
         try
         {
             DictionaryLookupResult result = await Task.Run(() => _lookup.Lookup(context), ct);
-            if (_disposed || ct.IsCancellationRequested || !_slots.Contains(parent) || IsDuplicateWordChild(parent, term, result))
-                return;
+            if (_disposed || ct.IsCancellationRequested || !_slots.Contains(parent) || _slots.IsDuplicateWordChild(parent, term, result)) return;
             if (result.Matches.Count > 0 && parent.Window.TryActivateWordTab(result.Matches[0].MatchedSurface)) return;
-            apply = s => s.ShowLookupResult(result);
+            apply = s => { s.ShowLookupResult(result); if (!s.IsNotice) OnLookupSuccess(s); };
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
         catch (Exception ex)
         {
-            if (_disposed || ct.IsCancellationRequested || !_slots.Contains(parent) || HasDirectChild(parent, term))
-                return;
+            if (_disposed || ct.IsCancellationRequested || !_slots.Contains(parent) || _slots.HasDirectChild(parent, term)) return;
             apply = s => s.ShowLookupFailure(ex.Message);
         }
-
-        CloseUnpinnedDescendants(parent);
-        Present(AddSlot(parent, term, context, anchor), apply,
-            s => PopupPositioner.ShowChild(parent.Window, s.Window, anchor));
+        CloseUnpinnedChildren(parent);
+        Slot child = AddSlot(parent, term, context, anchor);
+        Present(child, apply, s => PopupPositioner.ShowChild(parent.Window, s.Window, anchor));
+        Saving.RecordRecent(_words, child.Window, child.Capture);
     }
-
-    private bool IsDuplicateWordChild(Slot parent, string term, DictionaryLookupResult result)
-    {
-        if (HasDirectChild(parent, term)) return true;
-        if (result.Matches.Count == 0) return false;
-
-        DictionaryTermMatch primary = result.Matches[0];
-        return IsSameOrDirectChild(parent, primary.MatchedSurface)
-            || IsSameOrDirectChild(parent, primary.Expression);
-    }
-
-    private bool IsSameOrDirectChild(Slot parent, string query) =>
-        query.Length > 0
-        && (string.Equals(query, parent.Query, StringComparison.OrdinalIgnoreCase) || HasDirectChild(parent, query));
 
     private void OnToggleLock(DictionaryCardWindow w)
     {
         if (SlotFor(w) is not Slot s) return;
-        if (s.IsLocked)
-        {
-            if (s.AutoLockedAtMs != 0 && Environment.TickCount64 - s.AutoLockedAtMs < AutoLockClickGraceMs) return;
-            CloseSlotAndUnpinnedDescendants(s);
-            return;
-        }
-        if (!s.IsNotice) { s.SetLocked(); SyncWatch(); }
+        if (s.IsLocked && (s.AutoLockedAtMs == 0 || Environment.TickCount64 - s.AutoLockedAtMs >= AutoLockClickGraceMs)) CloseBranch(s);
+        else if (!s.IsLocked && !s.IsNotice) { s.SetLocked(); SyncWatch(); }
     }
 
-    private void OnSettings(AppSettings cfg)
+    private void OnSaveToggle(DictionaryCardWindow window)
     {
-        if (_disposed || Application.Current?.Dispatcher is not Dispatcher dispatcher) return;
-        dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
-        {
-            if (_disposed) return;
-            foreach (Slot s in _slots) { s.Window.ApplyAppearance(cfg.Appearance); s.ScheduleClamp(); }
-        }));
+        if (SlotFor(window) is { IsNotice: false } slot &&
+            Saving.HandleSaveToggle(_words, window, slot.Capture) is SaveEntryIntent)
+            CloseBranch(slot);
+    }
+
+    private void OnRetrySave(object? sender, EventArgs e)
+    {
+        if (sender is DictionaryCardWindow window && SlotFor(window) is { IsNotice: false } slot &&
+            Saving.HandleRetrySave(_words, window) is SaveEntryIntent)
+            CloseBranch(slot);
+    }
+
+    private void OnActiveViewChanged(DictionaryCardWindow w)
+    { if (SlotFor(w) is Slot s && !s.IsNotice) { w.ShowSaveError(null); Saving.RefreshSavedState(_words, w, s.Capture); } }
+
+    // Recent and Explain writes never change a dictionary card's saved state.
+    private void OnWordsChanged(WordsChangedEventArgs e)
+    {
+        if (e.Collection == WordCollectionKind.Recent || e.Mode == UnfoldMode.Explain) return;
+        DispatchUi(() => { foreach (Slot s in _slots) if (!s.IsNotice) Saving.RefreshSavedState(_words, s.Window, s.Capture); });
+    }
+
+    private void OnSettings(AppSettings cfg) => DispatchUi(() =>
+    { foreach (Slot s in _slots) { s.Window.ApplySettings(cfg); s.ScheduleClamp(); } });
+
+    private void DispatchUi(Action action)
+    {
+        if (_disposed || Application.Current?.Dispatcher is not Dispatcher d) return;
+        d.BeginInvoke(DispatcherPriority.Normal, new Action(() => { if (!_disposed) action(); }));
     }
 
     private void OnEnter(DictionaryCardWindow w)
     {
         if (SlotFor(w) is not Slot s || s.IsNotice || !s.Enter(Cursor())) return;
         if (s.IsLocked || s.IsDragging || !_settings.Current.AutoPinEnabled) return;
-        s.LockWatch.Restart();
-        s.LockTimer.Start();
+        s.LockWatch.Restart(); s.LockTimer.Start();
     }
 
     private void OnLeave(DictionaryCardWindow w)
     {
         if (SlotFor(w) is not Slot s || s.IsNotice) return;
-        s.ClearHover();
-        if (!s.IsLocked && !s.IsDragging) s.RestartGrace();
+        s.ClearHover(); if (!s.IsLocked && !s.IsDragging) s.RestartGrace();
     }
 
     private void OnLockTick(object? sender, EventArgs e)
     {
         if (SlotOf(sender) is not Slot s) return;
-        if (!_settings.Current.AutoPinEnabled) { s.LockTimer.Stop(); s.Window.SetLockProgress(0); return; }
         if (s.IsNotice || s.IsLocked || s.IsDragging || !s.IsPointerInside) { s.LockTimer.Stop(); return; }
+        if (!_settings.Current.AutoPinEnabled) { s.LockTimer.Stop(); s.Window.SetLockProgress(0); return; }
         if (!s.IsInside(Cursor())) { s.ClearHover(); s.RestartGrace(); return; }
-
         double progress = s.LockWatch.Elapsed.TotalMilliseconds / Math.Max(1, _settings.Current.HoverLockDelayMs);
         if (progress < 1.0) { s.Window.SetLockProgress(progress); return; }
-        s.AutoLockedAtMs = Environment.TickCount64;
-        s.SetLocked();
-        SyncWatch();
+        s.AutoLockedAtMs = Environment.TickCount64; s.SetLocked(); SyncWatch();
     }
 
     private void OnGraceTick(object? sender, EventArgs e)
     {
         if (SlotOf(sender) is not Slot s) return;
-        s.GraceTimer.Stop();
-        if (s.IsLocked || s.IsNotice || s.IsDragging) return;
-
+        s.GraceTimer.Stop(); if (s.IsLocked || s.IsNotice || s.IsDragging) return;
         ScreenPoint cursor = Cursor();
         s.UpdatePointerMovement(cursor);
         if (s.IsPointerInside && !s.IsInside(cursor)) s.IsPointerInside = false;
-        if (IsEngaged(s, cursor)) return;
-
-        Slot? parent = s.Parent;
-        CloseSlotAndUnpinnedDescendants(s);
+        if (_slots.IsEngaged(s, cursor)) return;
+        Slot? parent = s.Parent; CloseBranch(s);
         for (Slot? a = parent; a is not null; a = a.Parent)
         {
-            if (!_slots.Contains(a) || a.IsLocked || a.IsNotice || IsEngaged(a, cursor)) continue;
-            a.ClearHover();
-            a.RestartGrace();
+            if (!_slots.Contains(a) || a.IsLocked || a.IsNotice || _slots.IsEngaged(a, cursor)) continue;
+            a.ClearHover(); a.RestartGrace();
         }
     }
 
-    // Top-down so a higher card occludes hover on lower ones.
     private void OnWatchTick(object? sender, EventArgs e)
     {
-        ScreenPoint cursor = Cursor();
-        bool anyUnlocked = false, occluded = false;
+        ScreenPoint cursor = Cursor(); bool anyUnlocked = false, occluded = false;
         for (int i = _slots.Count - 1; i >= 0; i--)
         {
             Slot s = _slots[i];
@@ -349,7 +300,7 @@ public sealed class DictionaryPopupManager : IDisposable
                 anyUnlocked = true;
                 if (!s.IsDragging && s.IsPointerInside && !inside) s.ClearHover();
                 else if (!s.IsDragging && s.AwaitsEntry && !occluded && s.HitTest(cursor, CardShadowMarginDip) == true) OnEnter(s.Window);
-                if (IsEngaged(s, cursor)) s.GraceTimer.Stop();
+                if (_slots.IsEngaged(s, cursor)) s.GraceTimer.Stop();
                 else if (!s.GraceTimer.IsEnabled) s.GraceTimer.Start();
             }
             occluded |= inside;
@@ -363,21 +314,8 @@ public sealed class DictionaryPopupManager : IDisposable
         else if (!_watchTimer.IsEnabled) _watchTimer.Start();
     }
 
-    private bool IsEngaged(Slot slot, ScreenPoint cursor) => slot.IsSelfEngaged(cursor) ||
-        _slots.Exists(c => c.IsDescendantOf(slot) && (c.IsLocked || c.IsSelfEngaged(cursor)));
-
-    private bool HasDirectChild(Slot parent, string query) =>
-        _slots.Exists(s => ReferenceEquals(s.Parent, parent) && s.Query == query);
-
-    // A repeated hover on the same span keeps the open card.
-    private bool HasUnlockedRootFor(CaptureContext c) =>
-        _slots.Exists(s => s is { Parent: null, IsLocked: false, IsNotice: false, Capture: { } e } &&
-            string.Equals(e.SourceAppTitle, c.SourceAppTitle, StringComparison.OrdinalIgnoreCase) &&
-            e.Term == c.Term && e.CursorSpan == c.CursorSpan);
-
     private static ScreenPoint Cursor() => PopupSlot.GetCursorPhysicalPoint();
-
-    // Freed slots leave _slots, so membership is the liveness check.
+    private static void BringToFront(Slot s) { s.Window.Topmost = false; s.Window.Topmost = true; s.Window.Activate(); }
     private Slot? SlotOf(object? timer) => timer is DispatcherTimer { Tag: Slot s } && _slots.Contains(s) ? s : null;
     private Slot? SlotFor(DictionaryCardWindow w) => _slots.Find(c => ReferenceEquals(c.Window, w));
 
@@ -385,21 +323,15 @@ public sealed class DictionaryPopupManager : IDisposable
     { Cancel(ref cts); return (cts = new CancellationTokenSource()).Token; }
 
     private static void Cancel(ref CancellationTokenSource? cts) { cts?.Cancel(); cts?.Dispose(); cts = null; }
+    private void CloseUnpinnedAll() => CloseWhere(static s => !s.IsLocked);
+    private void CloseUnpinnedChildren(Slot parent) => CloseWhere(s => !s.IsLocked && s.IsDescendantOf(parent));
+    private void CloseBranch(Slot target) => CloseWhere(s => ReferenceEquals(s, target) || (!s.IsLocked && s.IsDescendantOf(target)));
 
-    private void CloseUnpinnedAll() => CloseSlotsWhere(static s => !s.IsLocked);
-    private void CloseUnpinnedDescendants(Slot parent) => CloseSlotsWhere(s => !s.IsLocked && s.IsDescendantOf(parent));
-    private void CloseSlotAndUnpinnedDescendants(Slot target) =>
-        CloseSlotsWhere(s => ReferenceEquals(s, target) || (!s.IsLocked && s.IsDescendantOf(target)));
-
-    private void CloseSlotsWhere(Predicate<Slot> shouldClose)
+    private void CloseWhere(Predicate<Slot> shouldClose)
     {
-        List<Slot> toClose = _slots.FindAll(shouldClose);
-        if (toClose.Count == 0) return;
+        List<Slot> toClose = _slots.FindAll(shouldClose); if (toClose.Count == 0) return;
         _slots.RemoveAll(shouldClose);
-
-        // Pinned orphans live on as roots.
-        foreach (Slot s in _slots)
-            if (s.Parent is { } p && !_slots.Contains(p)) { s.Parent = null; s.Depth = 0; }
+        foreach (Slot s in _slots) if (s.Parent is { } p && !_slots.Contains(p)) { s.Parent = null; s.Depth = 0; }
         foreach (Slot s in toClose) FreeSlot(s);
         SyncWatch();
     }
@@ -407,16 +339,10 @@ public sealed class DictionaryPopupManager : IDisposable
     private void FreeSlot(Slot s)
     {
         DictionaryCardWindow w = s.Window;
-        w.KanjiHovered -= OnKanjiHovered;
-        w.KanjiClicked -= OnKanjiClicked;
-        w.LockToggleRequested -= OnToggleLock;
-        w.PointerEnteredCard -= OnEnter;
-        w.PointerLeftCard -= OnLeave;
-        w.DragStarted -= s.DragStart;
-        w.DragEnded -= s.DragEnd;
-        s.LockTimer.Tick -= OnLockTick;
-        s.GraceTimer.Tick -= OnGraceTick;
-        s.AutoDismissTimer.Tick -= OnAutoDismissTick;
-        s.Dispose();
+        w.ActiveViewChanged -= OnActiveViewChanged;
+        w.LockToggleRequested -= OnToggleLock; w.SaveToggleRequested -= OnSaveToggle; w.RetrySaveRequested -= OnRetrySave;
+        w.PointerEnteredCard -= OnEnter; w.PointerLeftCard -= OnLeave; w.DragStarted -= s.DragStart; w.DragEnded -= s.DragEnd;
+        s.LockTimer.Tick -= OnLockTick; s.GraceTimer.Tick -= OnGraceTick; s.AutoDismissTimer.Tick -= OnAutoDismissTick;
+        _reopened.Forget(s); s.Dispose();
     }
 }

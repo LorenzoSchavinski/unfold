@@ -2,127 +2,137 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
-using System.Text;
 using System.Windows;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
-using System.Windows.Media;
-using System.Windows.Threading;
 using Unfold.Capture;
 using Unfold.Dictionary;
 using Unfold.Models;
+using Builder = Unfold.UI.Dictionary.DictionaryCardContentBuilder;
+using Snap = Unfold.UI.Dictionary.DictionaryCardSnapshotHelper;
 
 namespace Unfold.UI.Dictionary;
 
 public partial class DictionaryCardWindow : Window
 {
-    private const int KanjiHoverDelayMs = 180;
     private const int MaxKanjiMeanings = 5;
+    private const string Sep = " · ";
 
-    private const double MaxWidthSlack = 24.0;
-    private const double BodyLineHeightRatio = 1.48;
-    private const double HeadwordLineHeightRatio = 1.38;
-    private const double KanjiGlyphSizeRatio = 2.05;
-
-    private const string Separator = " · ";
-    private const string NoticeFallbackTitle = "Notice";
-    private const string NoMatchMessage = "No dictionary entry found.";
-    private const string NoPacksMessage = "No dictionary packs are enabled.";
-
-    private static string? s_preferredPackId;
-
-    private readonly DispatcherTimer _kanjiHoverTimer;
-    private DictionaryLookupResult? _currentResult;
-    private string? _currentSurface;
-    private IReadOnlyList<DictionaryPackOption>? _currentPacks;
-    private FormattedPackView? _currentPackView;
-    private string _currentCardExpression = string.Empty;
-    private string _currentCardReading = string.Empty;
-    private bool _isExpanded;
-    private string? _kanjiTabCharacter;
-    private string? _pendingHoverKanji;
-    private bool _hasPlayedEntrance;
-    private bool _isNoticeMode;
+    private DictionaryLookupResult? _result;
+    private string? _surface;
+    private IReadOnlyList<DictionaryPackOption>? _packs;
+    private DictionaryPackOption? _activePack;
+    private FormattedPackView? _packView;
+    private DictionaryKanjiMatch? _kanji;
+    private DictionarySnapshotPayload? _snapshot;
+    private string _cardExpr = string.Empty;
+    private string _cardRead = string.Empty;
+    private bool _expanded;
+    private bool _playedEntrance;
+    private bool _isNotice;
 
     public DictionaryCardWindow(int depth)
     {
         Depth = depth;
         InitializeComponent();
-        PopupMotionHelper.PrepareEntrance(CardBorder, CardSlideTransform);
+        SaveErrorBar.Tag = Builder.NonContentTag;
+        PopupMotionHelper.PrepareEntrance(CardShell, CardSlideTransform);
         Loaded += OnWindowLoaded;
-
-        _kanjiHoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(KanjiHoverDelayMs) };
-        _kanjiHoverTimer.Tick += KanjiHoverTimer_Tick;
     }
 
     public int Depth { get; }
     public bool IsLocked { get; private set; }
     public string CurrentQuery { get; private set; } = string.Empty;
+    internal SaveWriteIntent? FailedSaveIntent { get; set; }
 
     public event Action<DictionaryCardWindow>? LockToggleRequested;
+    public event Action<DictionaryCardWindow>? SaveToggleRequested;
+    public event EventHandler? RetrySaveRequested;
+    public event Action<DictionaryCardWindow>? ActiveViewChanged;
     public event Action<DictionaryCardWindow>? PointerEnteredCard;
     public event Action<DictionaryCardWindow>? PointerLeftCard;
     public event Action<DictionaryCardWindow>? ContentChanged;
-    public event Action<DictionaryCardWindow, string, ScreenPoint>? KanjiHovered;
-    public event Action<DictionaryCardWindow, string, ScreenPoint>? KanjiClicked;
     public event Action? DragStarted;
     public event Action<ScreenPoint>? DragEnded;
 
-    public void ApplyAppearance(AppearanceSettings appearance)
+    public void ApplySettings(AppSettings settings)
     {
-        AppearanceSettings clean = appearance.Sanitize();
-        Width = clean.PopupWidth;
-        MaxWidth = clean.PopupWidth + MaxWidthSlack;
-        FontFamily = ThemeApplicator.CreateFontFamily(clean.FontFamily);
-
-        double bodySize = clean.PopupFontSize;
-        double headwordSize = bodySize + 2.0;
-        double readingSize = Math.Max(13.0, bodySize);
-        Resources["BodyFontSize"] = bodySize;
-        Resources["BodyLineHeight"] = Math.Round(bodySize * BodyLineHeightRatio);
-        Resources["BodyFontWeight"] = ThemeApplicator.ParseFontWeight(clean.PopupFontWeight);
-        Resources["HeadwordFontSize"] = headwordSize;
-        Resources["HeadwordLineHeight"] = Math.Round(headwordSize * HeadwordLineHeightRatio);
-        Resources["ReadingFontSize"] = readingSize;
-        Resources["ReadingLineHeight"] = Math.Round(readingSize * BodyLineHeightRatio);
-        Resources["ReadingChipFontSize"] = Math.Max(13.0, bodySize - 0.5);
-        Resources["CandidatePillFontSize"] = Math.Max(12.5, bodySize - 1.0);
-        Resources["HeadingFontSize"] = Math.Max(11.5, bodySize - 2.0);
-        Resources["WarningChipFontSize"] = Math.Max(10.5, bodySize - 2.5);
-        Resources["KanjiGlyphFontSize"] = Math.Round(bodySize * KanjiGlyphSizeRatio);
+        Snap.ApplyAppearance(this, settings.Appearance);
     }
 
     public void SetLookupResult(DictionaryLookupResult result)
     {
         if (!result.HasAnyResult)
         {
-            SetNotice(result.QueryDisplay, result.HasEnabledPacks ? NoMatchMessage : NoPacksMessage);
+            SetNotice(result.QueryDisplay, result.HasEnabledPacks ? "No dictionary entry found." : "No dictionary packs are enabled.");
             return;
         }
 
         CurrentQuery = result.QueryDisplay;
-        if (result.Matches.Count == 0 && result.HoveredKanji is { } kanji)
-        {
-            ShowLookupKanji(result, kanji);
-            return;
-        }
-
+        if (result.Matches.Count == 0 && result.HoveredKanji is { } kanji) { ShowLookupKanji(result, kanji); return; }
         ShowSurface(result, result.Matches[0].MatchedSurface);
     }
 
-    public void SetKanjiResult(DictionaryKanjiMatch match)
+    public void SetSavedSnapshot(DictionarySnapshotPayload payload)
     {
-        CurrentQuery = match.Entry.Character;
-        RenderKanji(match);
+        ArgumentNullException.ThrowIfNull(payload);
+        ResetContent();
+        _snapshot = payload;
+        if (payload.Kanji is { } kanji)
+        {
+            CurrentQuery = kanji.Character;
+            RenderKanjiCore(Snap.HydrateKanjiMatch(kanji));
+            RenderSavedTabs(payload, kanji, showingKanji: true);
+            return;
+        }
+
+        string expr = string.IsNullOrWhiteSpace(payload.Expression) ? payload.Query : payload.Expression;
+        string read = payload.Reading ?? string.Empty;
+        CurrentQuery = string.IsNullOrWhiteSpace(payload.Query) ? expr : payload.Query;
+        if (payload.KanjiTab is { } tab) RenderSavedTabs(payload, tab, showingKanji: false);
+        Snap.RenderHeadword(HeadwordText, ReadingText, expr, read);
+        RenderInflection(string.IsNullOrWhiteSpace(payload.InflectionSurface) ? CurrentQuery : payload.InflectionSurface, payload.InflectionReasons);
+
+        _cardExpr = expr;
+        _cardRead = read;
+        _packView = Snap.HydrateFormattedView(payload);
+        RenderCurrentPackView();
+        EntriesScroll.Visibility = Visibility.Visible;
+        (string footerText, string footerTooltip) = Snap.FormatOfflineFooter(payload);
+        SetFooter(footerText, footerTooltip);
+        EntriesScroll.ScrollToTop();
+    }
+
+    public void SetSavedState(bool isSaved) => Snap.ApplySavedButtonState(SaveButton, isSaved);
+
+    public void ShowSaveError(string? message)
+    {
+        bool show = !string.IsNullOrWhiteSpace(message);
+        bool changed = SaveErrorBar.Visibility != (show ? Visibility.Visible : Visibility.Collapsed);
+        SaveErrorText.Text = show ? message!.Trim() : string.Empty;
+        SaveErrorBar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (changed) ContentChanged?.Invoke(this);
+    }
+
+    public WordUpsertRequest? TryBuildSnapshotRequest(WordCollectionKind collection, CaptureContext? capture)
+    {
+        if (_isNotice) return null;
+        if (_snapshot is not null) return Snap.BuildFromSnapshot(collection, _snapshot, capture);
+        if (_kanji is not null) return Snap.BuildKanjiRequest(collection, _kanji, capture);
+        if (_packView is not null && _activePack is { } active)
+            return Snap.BuildWordRequest(collection, CurrentQuery, _cardExpr, _cardRead,
+                active.PackMatch, _packView, active.Entries[0], _result?.HoveredKanji, capture);
+        return null;
     }
 
     public void SetNotice(string title, string message)
     {
         ResetContent();
-        _isNoticeMode = true;
+        _isNotice = true;
         CurrentQuery = title;
-        HeadwordText.Inlines.Add(new Run(string.IsNullOrWhiteSpace(title) ? NoticeFallbackTitle : title));
+        SaveButton.Visibility = Visibility.Collapsed;
+        HeadwordText.Inlines.Add(new Run(string.IsNullOrWhiteSpace(title) ? "Notice" : title));
         NoticeText.Text = message;
         NoticeText.Visibility = Visibility.Visible;
         PopupCardLayoutHelper.ApplyNoticeChrome(LockButton, LockSweepBorder);
@@ -132,8 +142,7 @@ public partial class DictionaryCardWindow : Window
     {
         bool wasLocked = IsLocked;
         IsLocked = locked;
-        PopupCardLayoutHelper.ApplyLockedChrome(
-            CardBorder, LockButton, LockSweepBorder, locked, wasLocked);
+        PopupCardLayoutHelper.ApplyLockedChrome(CardBorder, CardShadowBorder, LockButton, LockSweepBorder, locked, wasLocked);
     }
 
     public void SetLockProgress(double fraction) =>
@@ -158,291 +167,89 @@ public partial class DictionaryCardWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         Loaded -= OnWindowLoaded;
-        _kanjiHoverTimer.Stop();
-        _kanjiHoverTimer.Tick -= KanjiHoverTimer_Tick;
         base.OnClosed(e);
     }
 
     private void OnWindowLoaded(object sender, RoutedEventArgs e)
     {
-        if (_hasPlayedEntrance) return;
-        _hasPlayedEntrance = true;
-        PopupMotionHelper.PlayEntrance(CardBorder, CardSlideTransform);
+        if (_playedEntrance) return;
+        _playedEntrance = true;
+        PopupMotionHelper.PlayEntrance(CardShell, CardSlideTransform);
     }
 
     private void ResetContent()
     {
-        StopPendingKanjiHover();
-        _isNoticeMode = false;
-        _currentResult = null;
-        _currentSurface = null;
-        _currentPacks = null;
-        _currentPackView = null;
-        _currentCardExpression = string.Empty;
-        _currentCardReading = string.Empty;
-        _isExpanded = false;
-        LockButton.Visibility = Visibility.Visible;
-        WordHeaderPanel.Visibility = Visibility.Visible;
-        KanjiHeaderGrid.Visibility = Visibility.Collapsed;
+        _isNotice = _expanded = false;
+        _result = null; _surface = null; _packs = null; _activePack = null;
+        _packView = null; _kanji = null; _snapshot = null; FailedSaveIntent = null;
+        _cardExpr = _cardRead = SaveErrorText.Text = string.Empty;
+
+        SaveButton.Visibility = LockButton.Visibility = WordHeaderPanel.Visibility = Visibility.Visible;
         HeadwordText.Inlines.Clear();
-        ReadingText.Visibility = Visibility.Collapsed;
-        _kanjiTabCharacter = null;
         CandidateStrip.Children.Clear();
-        CandidateStrip.Visibility = Visibility.Collapsed;
-        InflectionPill.Visibility = Visibility.Collapsed;
-        NoticeText.Visibility = Visibility.Collapsed;
         EntriesPanel.Children.Clear();
-        EntriesScroll.Visibility = Visibility.Collapsed;
-        KanjiPanel.Visibility = Visibility.Collapsed;
         FooterPacksPanel.Children.Clear();
-        FooterPacksPanel.Visibility = Visibility.Collapsed;
-        FooterText.Visibility = Visibility.Collapsed;
-        FooterContainer.Visibility = Visibility.Collapsed;
+        SaveErrorBar.Visibility = KanjiHeaderGrid.Visibility = ReadingText.Visibility =
+            CandidateStrip.Visibility = InflectionPill.Visibility = NoticeText.Visibility =
+            EntriesScroll.Visibility = KanjiPanel.Visibility = FooterPacksPanel.Visibility =
+            FooterText.Visibility = FooterContainer.Visibility = Visibility.Collapsed;
     }
 
-    public bool TryActivateWordTab(string term)
+    private void RenderInflection(string surface, IReadOnlyList<string>? reasons)
     {
-        if (_currentResult is not { } result) return false;
-        string? surface = result.CandidateSurfaces.FirstOrDefault(s => string.Equals(s, term, StringComparison.OrdinalIgnoreCase));
-        if (surface is null) return false;
-        if (surface != _currentSurface) SelectCandidate(() => ShowSurface(result, surface));
-        return true;
-    }
-
-    private void ShowSurface(DictionaryLookupResult result, string surface)
-    {
-        List<DictionaryTermMatch> surfaceMatches = result.Matches
-            .Where(m => string.Equals(m.MatchedSurface, surface, StringComparison.Ordinal))
-            .ToList();
-        IReadOnlyList<DictionaryPackOption> packs = DictionaryCardContentBuilder.BuildPackOptions(surfaceMatches, result.Packs);
-        string activePackId = packs.Count > 1 && s_preferredPackId is not null
-            && packs.Any(p => string.Equals(p.PackId, s_preferredPackId, StringComparison.Ordinal))
-            ? s_preferredPackId
-            : packs[0].PackId;
-        ShowPack(result, surface, packs, activePackId);
-    }
-
-    private void ShowPack(DictionaryLookupResult result, string surface, IReadOnlyList<DictionaryPackOption> packs, string activePackId)
-    {
-        ResetContent();
-        _currentResult = result;
-        _currentSurface = surface;
-        _currentPacks = packs;
-
-        DictionaryPackOption activePack = packs.First(p => string.Equals(p.PackId, activePackId, StringComparison.Ordinal));
-        DictionaryTermMatch primary = activePack.Entries[0];
-
-        RenderHeadword(primary.Expression, primary.Reading);
-        RenderCandidateStrip(result, surface);
-        if (primary.InflectionReasons.Count > 0)
-        {
-            InflectionText.Text = "← " + surface + Separator + string.Join(Separator, primary.InflectionReasons);
-            InflectionPill.Visibility = Visibility.Visible;
-        }
-
-        _currentCardExpression = primary.Expression;
-        _currentCardReading = primary.Reading;
-        _currentPackView = DictionarySenseFormatter.FormatPackView(
-            activePack.Entries, activePack.PackMatch, primary.Expression, primary.Reading);
-        RenderCurrentPackView();
-        EntriesScroll.Visibility = Visibility.Visible;
-
-        DictionaryCardContentBuilder.RenderFooterPacks(
-            FooterPacksPanel, FooterText, packs, activePack.PackId, SelectPack, Resources);
-        FooterContainer.Visibility = packs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        EntriesScroll.ScrollToTop();
+        if (reasons is not { Count: > 0 }) return;
+        InflectionText.Text = "← " + surface + Sep + string.Join(Sep, reasons);
+        InflectionPill.Visibility = Visibility.Visible;
     }
 
     private void RenderCurrentPackView()
     {
-        if (_currentPackView is null) return;
-        DictionaryCardContentBuilder.RenderPackView(
-            EntriesPanel, _currentPackView, _isExpanded, _currentCardExpression, _currentCardReading, ToggleExpand, Resources);
+        if (_packView is null) return;
+        Builder.RenderPackView(EntriesPanel, _packView, _expanded, _cardExpr, _cardRead, ToggleExpand, Resources);
     }
 
     private void ToggleExpand()
     {
-        if (_currentPackView is null) return;
-        _isExpanded = !_isExpanded;
+        if (_packView is null) return;
+        _expanded = !_expanded;
         RenderCurrentPackView();
         ContentChanged?.Invoke(this);
     }
 
-    private void SelectPack(string packId)
+    private void RenderKanjiCore(DictionaryKanjiMatch match)
     {
-        if (_currentResult is null || _currentSurface is null || _currentPacks is null) return;
-        s_preferredPackId = packId;
-        ShowPack(_currentResult, _currentSurface, _currentPacks, packId);
-        ContentChanged?.Invoke(this);
-    }
-
-    private void ShowLookupKanji(DictionaryLookupResult result, DictionaryKanjiMatch kanji)
-    {
-        RenderKanji(kanji);
-        _currentResult = result;
-        RenderCandidateStrip(result, activeSurface: null);
-    }
-
-    private void RenderKanji(DictionaryKanjiMatch match)
-    {
-        ResetContent();
+        _kanji = match;
         DictionaryKanjiEntry entry = match.Entry;
-
         WordHeaderPanel.Visibility = Visibility.Collapsed;
         KanjiHeaderGrid.Visibility = Visibility.Visible;
         KanjiGlyphText.Text = entry.Character;
         KanjiMeaningsText.Text = string.Join(", ", entry.Meanings.Take(MaxKanjiMeanings));
 
-        DictionaryCardContentBuilder.FillReadingRow(OnRow, OnChips, entry.Onyomi, Resources);
-        DictionaryCardContentBuilder.FillReadingRow(KunRow, KunChips, entry.Kunyomi, Resources);
-
-        StatsPanel.Children.Clear();
-        if (entry.Strokes is int strokes) StatsPanel.Children.Add(DictionaryCardContentBuilder.CreateChip($"Strokes {strokes}", "StatChipTextStyle", Resources));
-        if (entry.Grade is int grade) StatsPanel.Children.Add(DictionaryCardContentBuilder.CreateChip($"Grade {grade}", "StatChipTextStyle", Resources));
-        if (entry.Frequency is int frequency) StatsPanel.Children.Add(DictionaryCardContentBuilder.CreateChip($"Freq #{frequency}", "StatChipTextStyle", Resources));
-        bool hasStats = StatsPanel.Children.Count > 0;
-        StatsPanel.Visibility = hasStats ? Visibility.Visible : Visibility.Collapsed;
-
-        bool hasDetails = hasStats || entry.Onyomi.Length > 0 || entry.Kunyomi.Length > 0;
-        KanjiPanel.Visibility = hasDetails ? Visibility.Visible : Visibility.Collapsed;
-        SetFooter(DictionaryCardContentBuilder.FormatKanjiFooter(match.PackTitle, match.PackAttribution));
+        Builder.FillReadingRow(OnRow, OnChips, entry.Onyomi, Resources);
+        Builder.FillReadingRow(KunRow, KunChips, entry.Kunyomi, Resources);
+        Snap.FillKanjiStats(StatsPanel, entry, Resources);
+        KanjiPanel.Visibility = (StatsPanel.Children.Count > 0 || entry.Onyomi.Length > 0 || entry.Kunyomi.Length > 0)
+            ? Visibility.Visible : Visibility.Collapsed;
+        SetFooter(Builder.FormatKanjiFooter(match.PackTitle, match.PackAttribution));
     }
 
-    // A null activeSurface marks the hovered kanji tab as the selected one.
-    private void RenderCandidateStrip(DictionaryLookupResult result, string? activeSurface)
-    {
-        DictionaryKanjiMatch? kanjiTab = result.Matches.Count > 0 ? result.HoveredKanji : null;
-        _kanjiTabCharacter = kanjiTab?.Entry.Character;
-        if (result.CandidateSurfaces.Count <= 1 && kanjiTab is null) return;
-
-        foreach (string surface in result.CandidateSurfaces)
-        {
-            bool isActive = string.Equals(surface, activeSurface, StringComparison.Ordinal);
-            CandidateStrip.Children.Add(DictionaryCardContentBuilder.CreatePill(
-                surface, isActive, () => SelectCandidate(() => ShowSurface(result, surface)), Resources));
-        }
-
-        if (kanjiTab is not null)
-        {
-            CandidateStrip.Children.Add(DictionaryCardContentBuilder.CreatePill(
-                $"Kanji: {kanjiTab.Entry.Character}",
-                activeSurface is null,
-                () => SelectCandidate(() => ShowLookupKanji(result, kanjiTab)),
-                Resources));
-        }
-
-        CandidateStrip.Visibility = Visibility.Visible;
-    }
-
-    // Switching tabs can change card height, so the manager re-clamps the card to the monitor.
-    private void SelectCandidate(Action select)
-    {
-        select();
-        ContentChanged?.Invoke(this);
-    }
-
-    private void RenderHeadword(string expression, string reading)
-    {
-        int plainStart = 0;
-        int index = 0;
-        while (index < expression.Length)
-        {
-            Rune.DecodeFromUtf16(expression.AsSpan(index), out Rune rune, out int length);
-            if (WordScanHelpers.IsCjkIdeograph(rune))
-            {
-                if (index > plainStart) HeadwordText.Inlines.Add(new Run(expression[plainStart..index]));
-                HeadwordText.Inlines.Add(CreateKanjiRun(expression.Substring(index, length)));
-                plainStart = index + length;
-            }
-
-            index += length;
-        }
-
-        if (plainStart < expression.Length) HeadwordText.Inlines.Add(new Run(expression[plainStart..]));
-
-        bool showReading = DictionaryCardContentBuilder.IsDistinctReading(expression, reading);
-        ReadingText.Text = showReading ? reading : string.Empty;
-        ReadingText.Visibility = showReading ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private KanjiRun CreateKanjiRun(string character)
-    {
-        var run = new KanjiRun(character) { Cursor = Cursors.Hand };
-        run.MouseEnter += KanjiRun_MouseEnter;
-        run.MouseLeave += KanjiRun_MouseLeave;
-        run.MouseLeftButtonDown += KanjiRun_MouseLeftButtonDown;
-        return run;
-    }
-
-    private void SetFooter(string text)
+    private void SetFooter(string text, string? tooltip = null)
     {
         FooterPacksPanel.Children.Clear();
         FooterPacksPanel.Visibility = Visibility.Collapsed;
         FooterText.Text = text;
-        FooterText.ToolTip = text;
-        FooterText.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        FooterContainer.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        FooterText.ToolTip = string.IsNullOrWhiteSpace(tooltip) ? text : tooltip;
+        FooterText.Visibility = FooterContainer.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void KanjiRun_MouseEnter(object sender, MouseEventArgs e)
-    {
-        var run = (KanjiRun)sender;
-        TextDecoration underline = TextDecorations.Underline[0].Clone();
-        underline.Pen = new Pen((Brush)FindResource("AccentTermBrush"), 1.0);
-        run.SetResourceReference(TextElement.ForegroundProperty, "AccentTermBrush");
-        run.TextDecorations = new TextDecorationCollection { underline };
-
-        if (run.Character == _kanjiTabCharacter) return;
-        _pendingHoverKanji = run.Character;
-        _kanjiHoverTimer.Stop();
-        _kanjiHoverTimer.Start();
-    }
-
-    private void KanjiRun_MouseLeave(object sender, MouseEventArgs e)
-    {
-        var run = (KanjiRun)sender;
-        run.ClearValue(TextElement.ForegroundProperty);
-        run.ClearValue(Inline.TextDecorationsProperty);
-        StopPendingKanjiHover();
-    }
-
-    private void KanjiRun_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-    {
-        e.Handled = true;
-        StopPendingKanjiHover();
-        KanjiClicked?.Invoke(this, ((KanjiRun)sender).Character, PopupSlot.GetCursorPhysicalPoint());
-    }
-
-    private void KanjiHoverTimer_Tick(object? sender, EventArgs e)
-    {
-        _kanjiHoverTimer.Stop();
-        if (_pendingHoverKanji is not { } character) return;
-        _pendingHoverKanji = null;
-        KanjiHovered?.Invoke(this, character, PopupSlot.GetCursorPhysicalPoint());
-    }
-
-    private void StopPendingKanjiHover()
-    {
-        _kanjiHoverTimer.Stop();
-        _pendingHoverKanji = null;
-    }
-
-    private void CardContentGrid_SizeChanged(object sender, SizeChangedEventArgs e) =>
-        PopupMotionHelper.UpdateRoundedClip(CardContentGrid, 11.0);
-
+    private void CardContentGrid_SizeChanged(object sender, SizeChangedEventArgs e) => PopupMotionHelper.UpdateRoundedClip(CardContentGrid);
     private void CardBorder_MouseEnter(object sender, MouseEventArgs e) => PointerEnteredCard?.Invoke(this);
-
-    private void CardBorder_MouseLeave(object sender, MouseEventArgs e)
-    {
-        StopPendingKanjiHover();
-        PointerLeftCard?.Invoke(this);
-    }
+    private void CardBorder_MouseLeave(object sender, MouseEventArgs e) => PointerLeftCard?.Invoke(this);
 
     private void HeaderDragArea_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (_isNoticeMode || e.OriginalSource is KanjiRun) return;
+        if (_isNotice) return;
         if (PopupCardLayoutHelper.IsInsideButton(e.OriginalSource as DependencyObject)) return;
-        StopPendingKanjiHover();
         DragStarted?.Invoke();
         try { DragMove(); }
         catch (InvalidOperationException) { }
@@ -450,12 +257,6 @@ public partial class DictionaryCardWindow : Window
     }
 
     private void LockButton_Click(object sender, RoutedEventArgs e) => LockToggleRequested?.Invoke(this);
-
-    // Headword runs that open kanji cards; header dragging steps aside for them so clicks land.
-    private sealed class KanjiRun : Run
-    {
-        public KanjiRun(string character) : base(character) => Character = character;
-
-        public string Character { get; }
-    }
+    private void SaveButton_Click(object sender, RoutedEventArgs e) => SaveToggleRequested?.Invoke(this);
+    private void SaveRetryButton_Click(object sender, RoutedEventArgs e) => RetrySaveRequested?.Invoke(this, EventArgs.Empty);
 }

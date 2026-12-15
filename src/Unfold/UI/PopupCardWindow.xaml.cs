@@ -7,7 +7,6 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
-using System.Windows.Media;
 using System.Windows.Threading;
 using Unfold.Capture;
 using Unfold.Models;
@@ -23,7 +22,7 @@ public partial class PopupCardWindow : Window
     private string? _officialDocsUrl;
     private string _followUpPrompt = string.Empty;
     private AppSettings? _lastSettings;
-    private Func<string, bool>? _lastIsKnown;
+    private Func<string, bool>? _isTermSaved;
     private string? _streamingPartialSummary;
     private string? _translatedSummary;
     private string? _translatedExample;
@@ -32,12 +31,13 @@ public partial class PopupCardWindow : Window
     private bool _hasPlayedEntrance;
     private bool _isNoticeMode;
     private bool _hasSavedChat;
+    private bool _isTranslating;
 
     public PopupCardWindow(int depth)
     {
         Depth = depth;
         InitializeComponent();
-        PopupMotionHelper.PrepareEntrance(CardBorder, CardSlideTransform);
+        PopupMotionHelper.PrepareEntrance(CardShell, CardSlideTransform);
         Loaded += OnWindowLoaded;
 
         _nestedHoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(NestedTermHoverDelayMs) };
@@ -54,7 +54,8 @@ public partial class PopupCardWindow : Window
     public event Action<PopupCardWindow, string, ScreenPoint>? NestedTermHovered;
     public event Action<PopupCardWindow, string, ScreenPoint>? NestedTermClicked;
     public event Action<PopupCardWindow>? LockToggleRequested;
-    public event Action<PopupCardWindow>? MarkKnownRequested;
+    public event Action<PopupCardWindow>? SaveToggleRequested;
+    public event EventHandler? RetrySaveRequested;
     public event Action<PopupCardWindow>? TranslateToggleRequested;
     public event Action<PopupCardWindow>? AskDeeperRequested;
     public event Action<PopupCardWindow>? SearchWebRequested;
@@ -69,11 +70,8 @@ public partial class PopupCardWindow : Window
 
     public void SetLoading(string term, bool isWarming = false)
     {
-        ResetToStatus(
-            term,
-            string.Empty,
-            isWarming ? "Warming up AI (first lookup takes longer)..." : "Looking up...",
-            "TextMutedBrush");
+        string message = isWarming ? "Warming up AI (first lookup takes longer)..." : "Looking up...";
+        ResetToStatus(term, string.Empty, message, "TextMutedBrush");
         PopupCardLayoutHelper.StartPulse(SummaryTextBlock);
     }
 
@@ -106,16 +104,12 @@ public partial class PopupCardWindow : Window
     }
 
     public void SetDefinition(
-        UnfoldDefinition definition,
-        AppSettings settings,
-        Func<string, bool> isKnown,
-        bool canSearchWeb = false,
-        bool hasAlternateVersion = false,
-        bool hasSavedChat = false)
+        UnfoldDefinition definition, AppSettings settings, Func<string, bool> isTermSaved,
+        bool isSaved = false, bool canSearchWeb = false, bool hasAlternateVersion = false, bool hasSavedChat = false)
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(settings);
-        ArgumentNullException.ThrowIfNull(isKnown);
+        ArgumentNullException.ThrowIfNull(isTermSaved);
 
         PopupCardLayoutHelper.StopPulse(SummaryTextBlock);
         StopPendingHover();
@@ -125,7 +119,7 @@ public partial class PopupCardWindow : Window
 
         ApplyAppearance(settings.Appearance);
         _lastSettings = settings;
-        _lastIsKnown = isKnown;
+        _isTermSaved = isTermSaved;
         _streamingPartialSummary = null;
 
         CurrentTerm = definition.Term;
@@ -137,10 +131,10 @@ public partial class PopupCardWindow : Window
         TopicText.Text = hasTopic ? definition.Topic.Trim() : string.Empty;
         TopicPill.Visibility = hasTopic ? Visibility.Visible : Visibility.Collapsed;
 
-        RenderSummary(definition.Summary, definition.RelatedTerms, settings, isKnown);
+        RenderSummary(definition.Summary, definition.RelatedTerms, settings, isTermSaved);
         ApplyExtras(definition, settings, definition.QuickExample);
         UpdateTranslateButtonVisibility(settings);
-        UpdateKnownButtonState(isKnown(definition.Term));
+        SetSavedState(isSaved);
 
         PopupCardLayoutHelper.ApplySearchWebButtonForDefinition(
             SearchWebButton, definition, canSearchWeb, hasAlternateVersion);
@@ -154,6 +148,7 @@ public partial class PopupCardWindow : Window
 
     public void SetTranslationLoading()
     {
+        _isTranslating = true;
         TranslateToggleButton.IsEnabled = false;
         TranslateToggleButton.Content = "...";
         TranslateToggleButton.SetResourceReference(ForegroundProperty, "TextPrimaryBrush");
@@ -165,6 +160,7 @@ public partial class PopupCardWindow : Window
         ArgumentNullException.ThrowIfNull(translatedSummary);
 
         StopPendingHover();
+        _isTranslating = false;
         IsShowingTranslation = true;
         _translatedSummary = translatedSummary;
         _translatedExample = translatedExample;
@@ -174,18 +170,19 @@ public partial class PopupCardWindow : Window
         RenderSummary(translatedSummary, Array.Empty<string>(), settings, static _ => false);
         if (CurrentDefinition is UnfoldDefinition def) ApplyExtras(def, settings, translatedExample ?? def.QuickExample);
         PopupCardLayoutHelper.SetTranslateButtonStyle(
-            TranslateToggleButton, _originalShortCode, "TextPrimaryBrush", "Show original");
+            TranslateToggleButton, _originalShortCode, "TextPrimaryBrush", "Show original", Visibility.Visible);
     }
 
     public void ShowOriginalContent()
     {
         StopPendingHover();
+        _isTranslating = false;
         IsShowingTranslation = false;
 
         AppSettings settings = _lastSettings ?? new AppSettings();
         if (CurrentDefinition is UnfoldDefinition def)
         {
-            RenderSummary(def.Summary, def.RelatedTerms, settings, _lastIsKnown ?? (static _ => false));
+            RenderSummary(def.Summary, def.RelatedTerms, settings, _isTermSaved ?? (static _ => false));
             ApplyExtras(def, settings, def.QuickExample);
         }
 
@@ -195,22 +192,21 @@ public partial class PopupCardWindow : Window
 
     public void SetTranslationError(string message)
     {
+        _isTranslating = false;
         IsShowingTranslation = false;
         PopupCardLayoutHelper.SetTranslateButtonStyle(
-            TranslateToggleButton,
-            _targetTranslateShortCode,
-            "DangerBrush",
+            TranslateToggleButton, _targetTranslateShortCode, "DangerBrush",
             string.IsNullOrWhiteSpace(message) ? "Translation failed" : message.Trim());
     }
 
-    public void RefreshForSettings(AppSettings settings, Func<string, bool> isKnown)
+    public void RefreshForSettings(AppSettings settings, Func<string, bool> isTermSaved, bool isSaved)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        ArgumentNullException.ThrowIfNull(isKnown);
+        ArgumentNullException.ThrowIfNull(isTermSaved);
 
         ApplyAppearance(settings.Appearance);
         _lastSettings = settings;
-        _lastIsKnown = isKnown;
+        _isTermSaved = isTermSaved;
 
         if (CurrentDefinition is not UnfoldDefinition def)
         {
@@ -225,16 +221,25 @@ public partial class PopupCardWindow : Window
             RenderSummary(_translatedSummary, Array.Empty<string>(), settings, static _ => false);
             ApplyExtras(def, settings, _translatedExample ?? def.QuickExample);
             PopupCardLayoutHelper.SetTranslateButtonStyle(
-                TranslateToggleButton, _originalShortCode, "TextPrimaryBrush", "Show original");
+                TranslateToggleButton, _originalShortCode, "TextPrimaryBrush", "Show original", Visibility.Visible);
         }
         else
         {
-            RenderSummary(def.Summary, def.RelatedTerms, settings, isKnown);
+            RenderSummary(def.Summary, def.RelatedTerms, settings, isTermSaved);
             ApplyExtras(def, settings, def.QuickExample);
         }
 
-        UpdateKnownButtonState(isKnown(def.Term));
+        SetSavedState(isSaved);
     }
+
+    public void SetSavedState(bool isSaved) =>
+        PopupCardLayoutHelper.ApplySaveButtonState(SaveButton, isSaved);
+
+    public void ShowWriteError(string? message) =>
+        PopupCardLayoutHelper.ApplyWriteError(WriteErrorBar, WriteErrorText, message);
+
+    public void ClearWriteError() =>
+        PopupCardLayoutHelper.ApplyWriteError(WriteErrorBar, WriteErrorText, null);
 
     public void SetHasSavedChat(bool hasSavedChat)
     {
@@ -247,18 +252,15 @@ public partial class PopupCardWindow : Window
     public void SetError(string term, string message)
     {
         PopupCardLayoutHelper.StopPulse(SummaryTextBlock);
-        ResetToStatus(
-            term, "Lookup error",
-            string.IsNullOrWhiteSpace(message) ? "Could not load definition." : message.Trim(),
-            "DangerBrush");
+        ResetToStatus(term, "Lookup error",
+            string.IsNullOrWhiteSpace(message) ? "Could not load definition." : message.Trim(), "DangerBrush");
     }
 
     public void SetLocked(bool locked)
     {
         bool wasLocked = IsLocked;
         IsLocked = locked;
-        PopupCardLayoutHelper.ApplyLockedChrome(
-            CardBorder, LockButton, LockSweepBorder, locked, wasLocked);
+        PopupCardLayoutHelper.ApplyLockedChrome(CardBorder, CardShadowBorder, LockButton, LockSweepBorder, locked, wasLocked);
     }
 
     public void SetLockProgress(double progress01) =>
@@ -294,7 +296,7 @@ public partial class PopupCardWindow : Window
     {
         if (_hasPlayedEntrance) return;
         _hasPlayedEntrance = true;
-        PopupMotionHelper.PlayEntrance(CardBorder, CardSlideTransform);
+        PopupMotionHelper.PlayEntrance(CardShell, CardSlideTransform);
     }
 
     private void ResetToStatus(string term, string fallbackTerm, string message, string brushKey)
@@ -304,6 +306,7 @@ public partial class PopupCardWindow : Window
         PopupCardLayoutHelper.StopPulse(TranslateToggleButton);
         StopPendingHover();
         ResetTranslationState();
+        ClearWriteError();
         _isNoticeMode = false;
         _hasSavedChat = false;
 
@@ -327,14 +330,11 @@ public partial class PopupCardWindow : Window
     }
 
     private void RenderSummary(
-        string summary,
-        IReadOnlyList<string> relatedTerms,
-        AppSettings settings,
-        Func<string, bool> isKnown)
+        string summary, IReadOnlyList<string> relatedTerms, AppSettings settings, Func<string, bool> isTermSaved)
     {
         SummaryTextBlock.SetResourceReference(TextElement.ForegroundProperty, "TextSecondaryBrush");
         SummaryInlineRenderer.Render(
-            SummaryTextBlock, summary, relatedTerms, isKnown, settings.BionicReadingEnabled,
+            SummaryTextBlock, summary, relatedTerms, isTermSaved, settings.BionicReadingEnabled,
             OnNestedTermHoverStart, StopPendingHover, OnNestedTermClick);
     }
 
@@ -343,30 +343,15 @@ public partial class PopupCardWindow : Window
             def, settings, exampleContent, ExampleText, ExampleBorder,
             DocsLinkButton, AskDeeperButton, ExtrasActionsPanel, ExtrasPanel, _hasSavedChat);
 
-    private void UpdateTranslateButtonVisibility(AppSettings settings)
-    {
-        PopupCardLayoutHelper.StopPulse(TranslateToggleButton);
-        bool showTranslate = settings.ShowTranslateToggle &&
-            !string.Equals(settings.OutputLanguage, settings.TranslateLanguage, StringComparison.OrdinalIgnoreCase);
-
-        _targetTranslateShortCode = ProviderModelCatalog.GetLanguageShortCode(settings.TranslateLanguage);
-        _originalShortCode = settings.OutputLanguage.StartsWith("Auto", StringComparison.OrdinalIgnoreCase)
-            ? "Orig" : ProviderModelCatalog.GetLanguageShortCode(settings.OutputLanguage);
-
-        if (!showTranslate && IsShowingTranslation) ShowOriginalContent();
-
-        TranslateToggleButton.Visibility = showTranslate ? Visibility.Visible : Visibility.Collapsed;
-        if (showTranslate && !IsShowingTranslation)
-            PopupCardLayoutHelper.SetTranslateButtonStyle(
-                TranslateToggleButton, _targetTranslateShortCode, "TextPrimaryBrush", $"Translate to {settings.TranslateLanguage}");
-    }
-
-    private void UpdateKnownButtonState(bool alreadyKnown) =>
-        PopupCardLayoutHelper.ApplyKnownButtonState(GotItButton, alreadyKnown);
+    private void UpdateTranslateButtonVisibility(AppSettings settings) =>
+        PopupCardLayoutHelper.UpdateTranslateButton(
+            TranslateToggleButton, settings, IsShowingTranslation, _isTranslating, ShowOriginalContent,
+            out _targetTranslateShortCode, out _originalShortCode);
 
     private void ResetTranslationState()
     {
         PopupCardLayoutHelper.StopPulse(TranslateToggleButton);
+        _isTranslating = false;
         IsShowingTranslation = false;
         _translatedSummary = null;
         _translatedExample = null;
@@ -400,10 +385,9 @@ public partial class PopupCardWindow : Window
     private void StopPendingHover() { _nestedHoverTimer.Stop(); _pendingHoverTerm = null; }
 
     private void CardContentGrid_SizeChanged(object sender, SizeChangedEventArgs e) =>
-        PopupMotionHelper.UpdateRoundedClip(CardContentGrid, 11.0);
+        PopupMotionHelper.UpdateRoundedClip(CardContentGrid);
 
     private void CardBorder_MouseEnter(object sender, MouseEventArgs e) => PointerEnteredCard?.Invoke(this);
-
     private void CardBorder_MouseLeave(object sender, MouseEventArgs e) { StopPendingHover(); PointerLeftCard?.Invoke(this); }
 
     private void HeaderDragArea_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -418,15 +402,9 @@ public partial class PopupCardWindow : Window
     }
 
     private void LockButton_Click(object sender, RoutedEventArgs e) => LockToggleRequested?.Invoke(this);
-
     private void TranslateToggleButton_Click(object sender, RoutedEventArgs e) => TranslateToggleRequested?.Invoke(this);
-
-    private void GotItButton_Click(object sender, RoutedEventArgs e)
-    {
-        UpdateKnownButtonState(alreadyKnown: true);
-        MarkKnownRequested?.Invoke(this);
-    }
-
+    private void SaveButton_Click(object sender, RoutedEventArgs e) => SaveToggleRequested?.Invoke(this);
+    private void RetrySaveButton_Click(object sender, RoutedEventArgs e) => RetrySaveRequested?.Invoke(this, EventArgs.Empty);
     private void SearchWebButton_Click(object sender, RoutedEventArgs e) => SearchWebRequested?.Invoke(this);
 
     private void DocsLinkButton_Click(object sender, RoutedEventArgs e)

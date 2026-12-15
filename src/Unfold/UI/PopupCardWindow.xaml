@@ -20,47 +20,46 @@
             <TranslateTransform x:Name="CardSlideTransform" />
         </Grid.RenderTransform>
 
-        <Border x:Name="CardBorder"
-                CornerRadius="12"
-                Background="{DynamicResource SurfaceBrush}"
-                BorderBrush="{DynamicResource BorderSubtleBrush}"
-                BorderThickness="1"
+        <Border x:Name="CardShadowBorder" Style="{StaticResource CardShadowStyle}" />
+        <Border x:Name="CardBorder" Style="{StaticResource CardFrameStyle}"
+                RenderOptions.ClearTypeHint="Enabled"
                 MouseEnter="CardBorder_MouseEnter"
                 MouseLeave="CardBorder_MouseLeave">
-            <Border.Effect>
-                <DropShadowEffect BlurRadius="18"
-                                  ShadowDepth="4"
-                                  Direction="270"
-                                  Opacity="0.28"
-                                  Color="#000000" />
-            </Border.Effect>
-
             <Grid x:Name="CardContentGrid" SizeChanged="CardContentGrid_SizeChanged">
                 <StackPanel Margin="14,12,14,12">
             <!-- Header row -->
-            <Border x:Name="HeaderDragArea"
-                    Margin="-14,-12,-14,-4"
-                    Padding="14,12,14,4"
-                    Background="Transparent"
-                    PreviewMouseLeftButtonDown="HeaderDragArea_PreviewMouseLeftButtonDown">
+            <Border x:Name="HeaderDragArea" Style="{StaticResource CardDragAreaStyle}" PreviewMouseLeftButtonDown="HeaderDragArea_PreviewMouseLeftButtonDown">
                 <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <WrapPanel Grid.Column="0"
-                           Orientation="Horizontal"
-                           VerticalAlignment="Center"
-                           Margin="0,0,8,0">
+                <!-- Left aligned so the star column hugs short titles and the pill sits beside them. -->
+                <Grid Grid.Column="0"
+                      HorizontalAlignment="Left"
+                      VerticalAlignment="Center"
+                      Margin="0,0,8,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
                     <TextBlock x:Name="TermText"
-                               FontSize="15"
+                               Grid.Column="0"
+                               FontSize="16"
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource TextPrimaryBrush}"
-                               TextWrapping="Wrap"
+                               TextWrapping="NoWrap"
+                               TextTrimming="CharacterEllipsis"
                                VerticalAlignment="Center"
-                               Margin="0,0,8,0" />
+                               AutomationProperties.Name="{Binding Text, RelativeSource={RelativeSource Self}}"
+                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                     <Border x:Name="TopicPill"
+                            Grid.Column="1"
+                            AutomationProperties.Name="{Binding Text, ElementName=TopicText}"
+                            ToolTip="{Binding Text, ElementName=TopicText}"
+                            MaxWidth="120"
+                            Margin="6,0,0,0"
                             CornerRadius="6"
                             Padding="6,2"
                             Background="{DynamicResource SurfaceElevatedBrush}"
@@ -70,9 +69,10 @@
                             Visibility="Collapsed">
                         <TextBlock x:Name="TopicText"
                                    FontSize="11"
+                                   TextTrimming="CharacterEllipsis"
                                    Foreground="{DynamicResource TextMutedBrush}" />
                     </Border>
-                </WrapPanel>
+                </Grid>
 
                 <StackPanel Grid.Column="1"
                             Orientation="Horizontal"
@@ -88,17 +88,7 @@
                             Focusable="False"
                             Visibility="Collapsed"
                             Click="TranslateToggleButton_Click" />
-                    <Button x:Name="LockButton"
-                            Style="{DynamicResource SubtleButtonStyle}"
-                            Content="Pin"
-                            ToolTip="Pin card"
-                            FontSize="11"
-                            Padding="8,3"
-                            VerticalAlignment="Top"
-                            RenderTransformOrigin="0.5,0.5"
-                            Cursor="Hand"
-                            Focusable="False"
-                            Click="LockButton_Click" />
+                    <Button x:Name="LockButton" Style="{StaticResource CardPinButtonStyle}" Click="LockButton_Click" />
                 </StackPanel>
                 </Grid>
             </Border>
@@ -124,7 +114,7 @@
                         Margin="0,0,0,8"
                         Visibility="Collapsed">
                     <TextBlock x:Name="ExampleText"
-                               FontFamily="Consolas"
+                               FontFamily="{DynamicResource AppFontFamily}"
                                FontSize="12"
                                TextWrapping="Wrap"
                                Foreground="{DynamicResource TextPrimaryBrush}" />
@@ -172,14 +162,7 @@
                     <StackPanel Grid.Column="0"
                                 Orientation="Horizontal"
                                 VerticalAlignment="Center">
-                        <Button x:Name="GotItButton"
-                                Style="{DynamicResource SubtleButtonStyle}"
-                                Content="Got it"
-                                FontSize="11.5"
-                                Padding="8,3"
-                                Cursor="Hand"
-                                Focusable="False"
-                                Click="GotItButton_Click" />
+                        <Button x:Name="SaveButton" Style="{StaticResource CardSaveButtonStyle}" ToolTip="Save this explanation" Click="SaveButton_Click" />
                         <Button x:Name="SearchWebButton"
                                 Style="{DynamicResource SubtleButtonStyle}"
                                 Content="Search web"
@@ -203,16 +186,28 @@
                                Margin="8,0,0,0" />
                 </Grid>
             </Border>
+
+            <!-- Inline write error bar -->
+            <Border x:Name="WriteErrorBar" Style="{StaticResource CardErrorStyle}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="WriteErrorText"
+                               Grid.Column="0"
+                               FontSize="11"
+                               Foreground="{DynamicResource DangerBrush}"
+                               TextWrapping="Wrap"
+                               VerticalAlignment="Center"
+                               Margin="0,0,8,0" />
+                    <Button x:Name="RetrySaveButton" Style="{StaticResource CardRetryButtonStyle}" Grid.Column="1" Click="RetrySaveButton_Click" />
+                </Grid>
+            </Border>
             </StackPanel>
             </Grid>
         </Border>
 
-        <Border x:Name="LockSweepBorder"
-                CornerRadius="12"
-                BorderBrush="{DynamicResource BorderLockedBrush}"
-                BorderThickness="1"
-                Background="Transparent"
-                IsHitTestVisible="False"
-                Visibility="Collapsed" />
+        <Border x:Name="LockSweepBorder" Style="{StaticResource CardSweepStyle}" />
     </Grid>
 </Window>

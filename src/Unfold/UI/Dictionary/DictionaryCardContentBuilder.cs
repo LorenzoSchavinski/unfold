@@ -94,9 +94,18 @@ internal static class DictionaryCardContentBuilder
         Action onToggleExpand,
         ResourceDictionary resources)
     {
-        container.Children.Clear();
-        IReadOnlyList<FormattedSenseGroup> groups = isExpanded ? view.AllGroups : view.CompactGroups;
+        RenderGroups(container, isExpanded ? view.AllGroups : view.CompactGroups,
+            cardExpression, cardReading, resources);
+        if (view.RemainingSenseCount > 0)
+        {
+            container.Children.Add(CreateExpandToggleButton(isExpanded, view.RemainingSenseCount, onToggleExpand));
+        }
+    }
 
+    internal static void RenderGroups(Panel container, IReadOnlyList<FormattedSenseGroup> groups,
+        string cardExpression, string cardReading, ResourceDictionary resources)
+    {
+        container.Children.Clear();
         string? lastHeaderExpr = null;
         string? lastHeaderRead = null;
 
@@ -123,14 +132,19 @@ internal static class DictionaryCardContentBuilder
                 lastHeaderRead = null;
             }
 
-            if (!string.IsNullOrWhiteSpace(group.Heading))
+            bool hasHeading = !string.IsNullOrWhiteSpace(group.Heading);
+            if (hasHeading)
             {
-                body.Children.Add(new TextBlock
+                var heading = new DockPanel { Tag = NonContentTag, Margin = new Thickness(0, 0, 0, 4) };
+                heading.Children.Add(new TextBlock
                 {
                     Style = LocalStyle(resources, "SenseHeadingTextStyle"),
-                    Text = group.Heading,
-                    Tag = NonContentTag
+                    Text = group.Heading
                 });
+                var line = new Border { Height = 1, VerticalAlignment = VerticalAlignment.Center };
+                line.SetResourceReference(Border.BackgroundProperty, "BorderSubtleBrush");
+                heading.Children.Add(line);
+                body.Children.Add(heading);
             }
 
             for (int g = 0; g < group.Senses.Count; g++)
@@ -139,13 +153,12 @@ internal static class DictionaryCardContentBuilder
             }
 
             var wrapper = new Border { Child = body };
-            if (i > 0) wrapper.Style = LocalStyle(resources, "EntryDividerStyle");
+            if (i > 0)
+            {
+                if (hasHeading) wrapper.Margin = new Thickness(0, 10, 0, 0);
+                else wrapper.Style = LocalStyle(resources, "EntryDividerStyle");
+            }
             container.Children.Add(wrapper);
-        }
-
-        if (view.RemainingSenseCount > 0)
-        {
-            container.Children.Add(CreateExpandToggleButton(isExpanded, view.RemainingSenseCount, onToggleExpand));
         }
     }
 
@@ -204,13 +217,14 @@ internal static class DictionaryCardContentBuilder
         fallbackText.Visibility = Visibility.Visible;
     }
 
-    public static void FillReadingRow(UIElement row, Panel chips, string[] readings, ResourceDictionary resources)
+    public static void FillReadingRow(
+        UIElement row, Panel chips, string[] readings, ResourceDictionary resources)
     {
         chips.Children.Clear();
         foreach (string reading in readings)
         {
             Border chip = CreateChip(reading, "ReadingChipTextStyle", resources);
-            chip.Padding = new Thickness(7, 2, 7, 2);
+            chip.Padding = new Thickness(8, 3, 8, 3);
             chips.Children.Add(chip);
         }
 
@@ -250,7 +264,7 @@ internal static class DictionaryCardContentBuilder
     public static string FormatKanjiFooter(string title, string attribution) =>
         string.IsNullOrWhiteSpace(attribution) ? title : title + Separator + attribution;
 
-    private static string FormatPackFooter(string label, string title, string? author, string? attribution)
+    internal static string FormatPackFooter(string label, string title, string? author, string? attribution)
     {
         string? detail = !string.IsNullOrWhiteSpace(attribution)
             ? attribution.Trim()
@@ -263,10 +277,10 @@ internal static class DictionaryCardContentBuilder
             return label;
         }
 
-        return label + Separator + detail;
+        return string.IsNullOrWhiteSpace(label) ? detail : label + Separator + detail;
     }
 
-    private static string FormatPackTooltip(string title, string? author, string? attribution, string? sourceHomeUrl)
+    internal static string FormatPackTooltip(string title, string? author, string? attribution, string? sourceHomeUrl)
     {
         var parts = new List<string>(3);
         string cleanTitle = title.Trim();
@@ -298,15 +312,21 @@ internal static class DictionaryCardContentBuilder
         || (IsDistinctReading(expression.Length > 0 ? expression : cardExpression, reading)
             && !string.Equals(reading, cardReading, StringComparison.Ordinal));
 
-    private static TextBlock CreateEntryHeader(string expression, string reading, ResourceDictionary resources)
+    private static TextBlock CreateEntryHeader(
+        string expression, string reading, ResourceDictionary resources)
     {
         var header = new TextBlock { Style = LocalStyle(resources, "EntryHeaderTextStyle") };
+        // Matches the primary reading's line height so the larger reading run never clips.
+        header.SetResourceReference(TextBlock.LineHeightProperty, "ReadingLineHeight");
         if (expression.Length > 0) header.Inlines.Add(new Run(expression));
-        if (!IsDistinctReading(expression, reading)) return header;
+        if (IsDistinctReading(expression, reading))
+        {
+            var readingRun = new Run(expression.Length > 0 ? " " + reading : reading) { FontWeight = FontWeights.Normal };
+            readingRun.SetResourceReference(TextElement.ForegroundProperty, "AccentTermBrush");
+            readingRun.SetResourceReference(TextElement.FontSizeProperty, "ReadingFontSize");
+            header.Inlines.Add(readingRun);
+        }
 
-        var readingRun = new Run(expression.Length > 0 ? " " + reading : reading) { FontWeight = FontWeights.Normal };
-        readingRun.SetResourceReference(TextElement.ForegroundProperty, "AccentTermBrush");
-        header.Inlines.Add(readingRun);
         return header;
     }
 
@@ -369,7 +389,7 @@ internal static class DictionaryCardContentBuilder
         return button;
     }
 
-    private static string CleanPackTitle(string title)
+    internal static string CleanPackTitle(string title)
     {
         string trimmed = title.Trim();
         while (trimmed.EndsWith(']'))

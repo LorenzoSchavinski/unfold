@@ -3,6 +3,8 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using Unfold.Dictionary;
 using Unfold.Models;
 using Unfold.Overlays;
@@ -15,7 +17,14 @@ namespace Unfold.UI;
 
 public partial class SettingsWindow : Window
 {
+    private const double ModeHintGap = 2;
+    private const double ModeHintHoldFraction = 0.68;
+    private static readonly TimeSpan ModeHintVisibleDuration = TimeSpan.FromMilliseconds(900);
+    private static readonly TimeSpan ModeHintHoldDuration = TimeSpan.FromMilliseconds(ModeHintVisibleDuration.TotalMilliseconds * ModeHintHoldFraction);
+    private static readonly TimeSpan ModeHintFadeDuration = ModeHintVisibleDuration - ModeHintHoldDuration;
+
     private readonly SettingsStore _settingsStore;
+    private readonly DispatcherTimer _modeHintTimer = new() { Interval = ModeHintVisibleDuration };
     private readonly GeneralSettingsView _generalView;
     private readonly AppearanceSettingsView _appearanceView;
     private readonly KnownWordsView _knownWordsView;
@@ -26,14 +35,15 @@ public partial class SettingsWindow : Window
     private bool _showingGuide;
     private bool _reopenedGuideFromHelp;
     private int _activeTabIndex;
+    private UnfoldMode _displayedMode;
 
-    public event Action<UnfoldDefinition, string?, ScreenPoint>? OpenSavedCardRequested;
+    public event Action<WordRecordHeader, ExplainSnapshotPayload, ScreenPoint>? OpenSavedExplainCardRequested;
+    public event Action<WordRecordHeader, DictionarySnapshotPayload, ScreenPoint>? OpenSavedDictionaryCardRequested;
     public event Action<SavedChatThread>? OpenSavedChatRequested;
 
     public SettingsWindow(
         SettingsStore settingsStore,
-        KnownWordsStore knownWordsStore,
-        DefinitionCacheStore cacheStore,
+        WordsStore wordsStore,
         ChatHistoryStore chatHistoryStore,
         UnfoldLookupService lookupService,
         DebugLogStore debugLogStore,
@@ -47,14 +57,9 @@ public partial class SettingsWindow : Window
             throw new ArgumentNullException(nameof(settingsStore));
         }
 
-        if (knownWordsStore is null)
+        if (wordsStore is null)
         {
-            throw new ArgumentNullException(nameof(knownWordsStore));
-        }
-
-        if (cacheStore is null)
-        {
-            throw new ArgumentNullException(nameof(cacheStore));
+            throw new ArgumentNullException(nameof(wordsStore));
         }
 
         if (chatHistoryStore is null)
@@ -96,8 +101,9 @@ public partial class SettingsWindow : Window
 
         _generalView = new GeneralSettingsView(settingsStore, lookupService, localAiRuntimeManager, localAiServerClient, dictionaryPackManager);
         _appearanceView = new AppearanceSettingsView(settingsStore);
-        _knownWordsView = new KnownWordsView(knownWordsStore, cacheStore, settingsStore, chatHistoryStore);
-        _knownWordsView.OpenSavedCardRequested += OnKnownWordsOpenSavedCardRequested;
+        _knownWordsView = new KnownWordsView(wordsStore, settingsStore, chatHistoryStore);
+        _knownWordsView.OpenSavedExplainCardRequested += OnKnownWordsOpenSavedExplainCardRequested;
+        _knownWordsView.OpenSavedDictionaryCardRequested += OnKnownWordsOpenSavedDictionaryCardRequested;
         _knownWordsView.OpenSavedChatRequested += OnKnownWordsOpenSavedChatRequested;
         _debugView = new DebugLogView(settingsStore, debugLogStore);
 
@@ -108,6 +114,7 @@ public partial class SettingsWindow : Window
 
         _settingsStore.SettingsChanged += OnSettingsChanged;
         Activated += OnWindowActivated;
+        _modeHintTimer.Tick += OnModeHintTimerTick;
         RefreshModeButton();
 
         _activeTabIndex = initialTabIndex is >= 0 and <= 3 ? initialTabIndex : 0;
@@ -203,10 +210,13 @@ public partial class SettingsWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _isClosed = true;
+        _modeHintTimer.Stop();
+        _modeHintTimer.Tick -= OnModeHintTimerTick;
         Activated -= OnWindowActivated;
         _settingsStore.SettingsChanged -= OnSettingsChanged;
         _firstRunBanner.DismissRequested -= OnGuideDismissRequested;
-        _knownWordsView.OpenSavedCardRequested -= OnKnownWordsOpenSavedCardRequested;
+        _knownWordsView.OpenSavedExplainCardRequested -= OnKnownWordsOpenSavedExplainCardRequested;
+        _knownWordsView.OpenSavedDictionaryCardRequested -= OnKnownWordsOpenSavedDictionaryCardRequested;
         _knownWordsView.OpenSavedChatRequested -= OnKnownWordsOpenSavedChatRequested;
         _generalView.Dispose();
         _appearanceView.Dispose();
@@ -253,7 +263,13 @@ public partial class SettingsWindow : Window
         }
 
         WindowChromeHelper.ApplyThemeTitleBar(this, _settingsStore.Current.Appearance);
+        UnfoldMode previousMode = _displayedMode;
         RefreshModeButton();
+        if (_displayedMode != previousMode)
+        {
+            ShowModeHint();
+        }
+
         if (_showingGuide)
         {
             _firstRunBanner.RefreshState(_reopenedGuideFromHelp);
@@ -286,15 +302,42 @@ public partial class SettingsWindow : Window
     private void RefreshModeButton()
     {
         UnfoldMode mode = _settingsStore.Current.ActiveMode;
-        ModePalette palette = ModeVisuals.Get(mode);
-        UnfoldMode nextMode = mode == UnfoldMode.Explain ? UnfoldMode.Dictionary : UnfoldMode.Explain;
-        ModePalette nextPalette = ModeVisuals.Get(nextMode);
+        string label = ModeVisuals.Get(mode).Label;
 
+        _displayedMode = mode;
         ModeLogoImage.Source = ModeIconFactory.CreateSealIcon(mode);
-        ModeLabelText.Text = palette.Label;
-        string description = $"{palette.Label} mode. Click to switch to {nextPalette.Label}.";
+        ModeHintText.Text = label;
+        string description = $"Switch mode (current: {label})";
         ModeToggleButton.ToolTip = description;
         AutomationProperties.SetName(ModeToggleButton, description);
+    }
+
+    private void ShowModeHint()
+    {
+        _modeHintTimer.Stop();
+        ModeHintText.BeginAnimation(OpacityProperty, null);
+
+        ModeHintText.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        Point buttonBottomCenter = ModeToggleButton.TranslatePoint(
+            new Point(ModeToggleButton.ActualWidth / 2, ModeToggleButton.ActualHeight), ModeHintCanvas);
+        Canvas.SetLeft(ModeHintText, buttonBottomCenter.X - ModeHintText.DesiredSize.Width / 2);
+        Canvas.SetTop(ModeHintText, buttonBottomCenter.Y + ModeHintGap);
+        ModeHintText.Opacity = 1;
+
+        if (!SystemParameters.ClientAreaAnimation)
+        {
+            _modeHintTimer.Start();
+            return;
+        }
+
+        var fadeOut = new DoubleAnimation(0, ModeHintFadeDuration) { BeginTime = ModeHintHoldDuration };
+        ModeHintText.BeginAnimation(OpacityProperty, fadeOut);
+    }
+
+    private void OnModeHintTimerTick(object? sender, EventArgs e)
+    {
+        _modeHintTimer.Stop();
+        ModeHintText.Opacity = 0;
     }
 
     private void ModeToggleButton_Click(object sender, RoutedEventArgs e)
@@ -346,9 +389,14 @@ public partial class SettingsWindow : Window
         SelectTab(_activeTabIndex);
     }
 
-    private void OnKnownWordsOpenSavedCardRequested(UnfoldDefinition definition, string? sourceAppTitle, ScreenPoint anchor)
+    private void OnKnownWordsOpenSavedExplainCardRequested(WordRecordHeader header, ExplainSnapshotPayload payload, ScreenPoint anchor)
     {
-        OpenSavedCardRequested?.Invoke(definition, sourceAppTitle, anchor);
+        OpenSavedExplainCardRequested?.Invoke(header, payload, anchor);
+    }
+
+    private void OnKnownWordsOpenSavedDictionaryCardRequested(WordRecordHeader header, DictionarySnapshotPayload payload, ScreenPoint anchor)
+    {
+        OpenSavedDictionaryCardRequested?.Invoke(header, payload, anchor);
     }
 
     private void OnKnownWordsOpenSavedChatRequested(SavedChatThread thread)

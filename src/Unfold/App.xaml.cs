@@ -27,6 +27,7 @@ public partial class App : Application
     private RegisteredWaitHandle? _activateWaitHandle;
     private CancellationTokenSource? _shutdownCts;
     private SettingsStore? _settingsStore;
+    private WordsStore? _wordsStore;
     private DefinitionCacheStore? _cacheStore;
     private ChatHistoryStore? _chatHistoryStore;
     private LocalAiRuntimeManager? _localAiRuntimeManager;
@@ -86,26 +87,27 @@ public partial class App : Application
 
         if (_settingsStore.Current.StartWithWindows) StartupRegistrationService.RefreshPathIfEnabled();
 
-        var knownWordsStore = new KnownWordsStore();
+        _wordsStore = new WordsStore(isExpirationEnabled: () => _settingsStore.Current.RecentHistoryExpirationEnabled);
         _cacheStore = new DefinitionCacheStore();
         _chatHistoryStore = new ChatHistoryStore();
         _localAiRuntimeManager = new LocalAiRuntimeManager();
         _localAiServerClient = new LocalAiServerClient(_localAiRuntimeManager);
         _providerRouter = ProviderRouter.CreateDefault(_settingsStore, _localAiRuntimeManager, _localAiServerClient);
-        _lookupService = new UnfoldLookupService(_settingsStore, knownWordsStore, _cacheStore, _providerRouter, debugLogStore);
+        _lookupService = new UnfoldLookupService(_settingsStore, _cacheStore, _wordsStore, debugLogStore, _providerRouter);
         var deepChatService = new DeepChatService(_settingsStore, _providerRouter, debugLogStore);
         _translationService = new TranslationService(debugLogStore, _settingsStore, _localAiRuntimeManager, _localAiServerClient);
         _captureService = ScreenCaptureService.CreateDefault(_settingsStore);
         var regionOcrCapture = new RegionOcrCapture(_settingsStore);
         _captureRunner = new CaptureLookupRunner(_captureService, regionOcrCapture, _shutdownCts.Token, () => _exiting, Dispatcher, AppErrorLog.Write, OnCaptureCompleted);
-        _popupStackManager = new PopupStackManager(_settingsStore, knownWordsStore, _lookupService, _translationService, _chatHistoryStore);
+        _popupStackManager = new PopupStackManager(_settingsStore, _lookupService, _wordsStore, _translationService, _chatHistoryStore);
         _dictionaryPackManager = new DictionaryPackManager();
         _dictionaryPackManager.StartBackgroundUpgrades();
         var dictionaryLookupService = new DictionaryLookupService(_dictionaryPackManager);
-        _dictionaryPopupManager = new DictionaryPopupManager(_settingsStore, dictionaryLookupService);
+        _dictionaryPopupManager = new DictionaryPopupManager(_settingsStore, dictionaryLookupService, _wordsStore);
         var windowHost = new AppWindowHost(
-            _settingsStore, knownWordsStore, _cacheStore, _chatHistoryStore, _lookupService, debugLogStore,
-            _localAiRuntimeManager, _localAiServerClient, deepChatService, _popupStackManager, _dictionaryPackManager, () => _exiting, RunOnUi);
+            _settingsStore, _wordsStore, _chatHistoryStore, _lookupService, debugLogStore,
+            _localAiRuntimeManager, _localAiServerClient, deepChatService, _popupStackManager,
+            _dictionaryPopupManager, _dictionaryPackManager, () => _exiting, RunOnUi);
         _windowHost = windowHost;
         PopupStackManager popupStackManager = _popupStackManager;
         DictionaryPopupManager dictionaryPopupManager = _dictionaryPopupManager;
@@ -211,6 +213,7 @@ public partial class App : Application
             catch (Exception ex) { AppErrorLog.Write("Definition cache flush failed", ex); }
             _cacheStore.Dispose();
         }
+        _wordsStore?.Dispose();
         _providerRouter?.Dispose();
         _localAiServerClient?.Dispose();
         _localAiRuntimeManager?.Dispose();

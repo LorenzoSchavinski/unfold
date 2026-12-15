@@ -6,6 +6,7 @@ using System.Windows.Threading;
 using Unfold.Models;
 using Unfold.Services;
 using Unfold.Storage;
+using static Unfold.UI.PopupCardLayoutHelper;
 using static Unfold.UI.PopupHoverTracker;
 using static Unfold.UI.PopupSlot;
 using static Unfold.UI.PopupWebSearchHelper;
@@ -21,37 +22,34 @@ public sealed class PopupStackManager : IDisposable
     private const long AutoLockClickGraceMs = 450;
 
     private readonly SettingsStore _settings;
-    private readonly KnownWordsStore _known;
     private readonly UnfoldLookupService _lookup;
+    private readonly WordsStore _words;
     private readonly TranslationService _translator;
     private readonly ChatHistoryStore? _chatHistory;
     private readonly List<PopupSlot> _slots = new();
     private readonly Dictionary<PopupSlot, CancellationTokenSource> _lookupCts = new();
+    private readonly Dictionary<PopupSlot, HashSet<string>> _recordIds = new();
+    private readonly HashSet<PopupSlot> _openedFromWords = new();
+    private readonly Dictionary<PopupSlot, PendingWrite> _failedWrites = new();
     private readonly LookupHost _lookupHost;
     private readonly DispatcherTimer _watchTimer;
-    private string _transLang;
-    private string _outLang;
-    private bool _showTrans;
+    private AppSettings _applied;
     private bool _disposed;
 
     public PopupStackManager(
-        SettingsStore settingsStore, KnownWordsStore knownWordsStore,
-        UnfoldLookupService lookupService, TranslationService translationService,
-        ChatHistoryStore? chatHistoryStore = null)
+        SettingsStore settingsStore, UnfoldLookupService lookupService, WordsStore wordsStore,
+        TranslationService translationService, ChatHistoryStore? chatHistoryStore = null)
     {
         _settings = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
-        _known = knownWordsStore ?? throw new ArgumentNullException(nameof(knownWordsStore));
         _lookup = lookupService ?? throw new ArgumentNullException(nameof(lookupService));
+        _words = wordsStore ?? throw new ArgumentNullException(nameof(wordsStore));
         _translator = translationService ?? throw new ArgumentNullException(nameof(translationService));
         _chatHistory = chatHistoryStore;
         _lookupHost = new LookupHost(
-            _settings, _known, _lookup, _chatHistory, _lookupCts, () => _disposed, IsLive, Clamp, SyncWatch);
-
-        AppSettings initial = _settings.Current;
-        _transLang = initial.TranslateLanguage;
-        _outLang = initial.OutputLanguage;
-        _showTrans = initial.ShowTranslateToggle;
+            _settings, _words, _lookup, _chatHistory, _lookupCts, _recordIds, _openedFromWords, () => _disposed, IsLive, Clamp, SyncWatch);
+        _applied = _settings.Current;
         _settings.SettingsChanged += OnSettings;
+        _words.Changed += OnWordsChanged;
         if (_chatHistory is not null) _chatHistory.Changed += OnChatHistoryChanged;
 
         _watchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(CursorWatchIntervalMs) };
@@ -76,24 +74,22 @@ public sealed class PopupStackManager : IDisposable
     public void ShowRootLookup(CaptureContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        if (_disposed) return;
-
-        if (context.TriggerKind == CaptureTriggerKind.Hover && HasUnlockedRootFor(_slots, context)) return;
-
+        if (_disposed || (context.TriggerKind == CaptureTriggerKind.Hover && HasUnlockedRootFor(_slots, context))) return;
         CloseUnpinnedAll();
         PopupSlot s = NewSlot(null, 0, context, context.AnchorPoint);
         _slots.Add(s);
         LoadOrApplyCached(_lookupHost, s, () => PopupPositioner.ShowRoot(s.Window, context.AnchorPoint));
     }
 
-    public void ShowSavedPinnedCard(UnfoldDefinition definition, string? sourceAppTitle, ScreenPoint anchor)
+    public void ShowSavedPinnedCard(WordRecordHeader header, ExplainSnapshotPayload payload, ScreenPoint anchorPoint)
     {
-        ArgumentNullException.ThrowIfNull(definition);
-        ArgumentNullException.ThrowIfNull(anchor);
+        ArgumentNullException.ThrowIfNull(header);
+        ArgumentNullException.ThrowIfNull(payload);
+        ArgumentNullException.ThrowIfNull(payload.DisplayedDefinition);
+        ArgumentNullException.ThrowIfNull(anchorPoint);
         if (_disposed) return;
-
         CloseSlotsWhere(static s => s.IsTransientNotice);
-        ShowSavedPinned(_lookupHost, _slots, ctx => NewSlot(null, 0, ctx, anchor), definition, sourceAppTitle, anchor);
+        ShowSavedPinned(_lookupHost, _slots, ctx => NewSlot(null, 0, ctx, anchorPoint), header, payload, anchorPoint);
     }
 
     public void ShowCaptureFailureNotice(string title, string guidance, ScreenPoint anchor, bool isHover = false)
@@ -134,12 +130,12 @@ public sealed class PopupStackManager : IDisposable
         _watchTimer.Stop();
         _watchTimer.Tick -= OnWatchTick;
         _settings.SettingsChanged -= OnSettings;
+        _words.Changed -= OnWordsChanged;
         if (_chatHistory is not null) _chatHistory.Changed -= OnChatHistoryChanged;
         CloseAllSlots();
     }
 
-    private PopupSlot NewSlot(
-        PopupSlot? parent, int depth, CaptureContext ctx, ScreenPoint anchor, bool isTransientNotice = false)
+    private PopupSlot NewSlot(PopupSlot? parent, int depth, CaptureContext ctx, ScreenPoint anchor, bool isTransientNotice = false)
     {
         var w = new PopupCardWindow(depth);
         w.ApplyAppearance(_settings.Current.Appearance);
@@ -157,7 +153,8 @@ public sealed class PopupStackManager : IDisposable
         w.NestedTermHovered += OnHoverTerm;
         w.NestedTermClicked += OnClickTerm;
         w.LockToggleRequested += OnToggleLock;
-        w.MarkKnownRequested += OnMarkKnown;
+        w.SaveToggleRequested += OnSaveToggle;
+        w.RetrySaveRequested += OnRetrySave;
         w.TranslateToggleRequested += OnToggleTranslate;
         w.AskDeeperRequested += OnAskDeeper;
         w.SearchWebRequested += OnSearchWebRequested;
@@ -184,7 +181,6 @@ public sealed class PopupStackManager : IDisposable
     {
         int depth = parent.Depth + 1;
         if (depth >= Math.Max(1, _settings.Current.MaxPopupDepth) || HasDirectChildWithTerm(_slots, parent, term)) return;
-
         CloseUnpinnedDescendants(parent);
         string para = parent.Window.CurrentDefinition?.Summary ?? parent.Context.SurroundingParagraph;
         string? topic = parent.Window.CurrentDefinition?.Topic ?? parent.Context.TopicHint;
@@ -200,24 +196,70 @@ public sealed class PopupStackManager : IDisposable
         if (!TrySlot(w, out PopupSlot s)) return;
         if (s.IsLocked)
         {
-            if (s.AutoLockedAtMs != 0 && Environment.TickCount64 - s.AutoLockedAtMs < AutoLockClickGraceMs) return;
-            CloseSlotAndUnpinnedDescendants(s);
+            if (s.AutoLockedAtMs == 0 || Environment.TickCount64 - s.AutoLockedAtMs >= AutoLockClickGraceMs)
+                CloseSlotAndUnpinnedDescendants(s);
             return;
         }
-        s.SetLocked(true); SyncWatch();
+        s.SetLocked(true);
+        SyncWatch();
     }
 
-    private void OnMarkKnown(PopupCardWindow w)
+    private void OnSaveToggle(PopupCardWindow w)
     {
         if (w.CurrentDefinition is not UnfoldDefinition def || !TrySlot(w, out PopupSlot s)) return;
-        if (!_known.IsKnown(def.Term))
+        WordUpsertRequest request = BuildExplainUpsertRequest(s, def, WordCollectionKind.Saved);
+        string dedupeKey = _words.ComputeDedupeKey(request);
+        PendingWrite write = _words.FindMatchingSave(UnfoldMode.Explain, dedupeKey) is { } existing
+            ? new RemoveWrite(existing.Id, dedupeKey)
+            : new SaveWrite(request, dedupeKey);
+        ExecuteWrite(s, write);
+    }
+
+    // Retry repeats the exact failed intent; it never re-toggles.
+    private void OnRetrySave(object? sender, EventArgs e)
+    {
+        if (sender is PopupCardWindow w && TrySlot(w, out PopupSlot s) && _failedWrites.TryGetValue(s, out PendingWrite? write))
+            ExecuteWrite(s, write);
+    }
+
+    private void ExecuteWrite(PopupSlot s, PendingWrite write)
+    {
+        if (!write.Run(_words).Succeeded)
         {
-            _known.MarkKnown(def.Term, def.Topic);
-            _lookup.SavePreferredDefinition(def, s.Context.TopicHint, s.GetAlternateDefinition());
+            _failedWrites[s] = write;
+            s.Window.ShowWriteError(write.FailureMessage);
+            Clamp(s);
+            return;
         }
 
-        CloseSlotAndUnpinnedDescendants(s);
-        RefreshOpenCardsForKnownChange(_slots, _settings, _known, Clamp);
+        // A save completes the card; a remove keeps it open for re-saving and drops its stale record ids.
+        if (write is SaveWrite) CloseSlotAndUnpinnedDescendants(s);
+        else { _failedWrites.Remove(s); _recordIds.Remove(s); s.Window.ClearWriteError(); }
+        RefreshOpenCardsForWordsChange(_slots, _settings, _words, Clamp);
+    }
+
+    private void OnWordsChanged(WordsChangedEventArgs e)
+    {
+        // Recent and dictionary writes never change Explain saved state.
+        if (e.Collection == WordCollectionKind.Recent || e.Mode == UnfoldMode.Dictionary) return;
+        if (_disposed || Application.Current?.Dispatcher is not Dispatcher d) return;
+        d.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
+        {
+            if (_disposed) return;
+            ClearSatisfiedWrites();
+            RefreshOpenCardsForWordsChange(_slots, _settings, _words, Clamp);
+        }));
+    }
+
+    private void ClearSatisfiedWrites()
+    {
+        // Removing while enumerating is safe since .NET Core 3.0.
+        foreach ((PopupSlot s, PendingWrite write) in _failedWrites)
+        {
+            if (!write.IsSatisfied(_words)) continue;
+            _failedWrites.Remove(s);
+            s.Window.ClearWriteError();
+        }
     }
 
     private void OnChatHistoryChanged()
@@ -232,7 +274,14 @@ public sealed class PopupStackManager : IDisposable
     private void OnToggleTranslate(PopupCardWindow w)
     {
         if (w.CurrentDefinition is not UnfoldDefinition def || !TrySlot(w, out PopupSlot s)) return;
-        PopupTranslationHelper.ToggleTranslate(s, def, _translator, _settings.Current, IsLive, Clamp);
+        PopupTranslationHelper.ToggleTranslate(s, def, _translator, _settings.Current, IsLive, SyncSaveStateAndClamp);
+    }
+
+    private void SyncSaveStateAndClamp(PopupSlot slot)
+    {
+        if (slot.Window.CurrentDefinition is { } def)
+            slot.Window.SetSavedState(IsSlotSaved(_words, slot, def));
+        Clamp(slot);
     }
 
     private void OnAskDeeper(PopupCardWindow w)
@@ -248,24 +297,19 @@ public sealed class PopupStackManager : IDisposable
 
     private void OnSearchWebRequested(PopupCardWindow w)
     {
-        if (!TrySlot(w, out PopupSlot s)) return;
-        HandleSearchWebOrToggle(_lookupHost, s);
+        if (TrySlot(w, out PopupSlot s)) HandleSearchWebOrToggle(_lookupHost, s);
     }
 
     private void OnSettings(AppSettings cfg)
     {
-        if (_disposed || Application.Current?.Dispatcher is not Dispatcher dispatcher) return;
-
-        dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
+        if (_disposed || Application.Current?.Dispatcher is not Dispatcher d) return;
+        d.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
         {
             if (_disposed) return;
-
-            bool transChanged = !Eq(_transLang, cfg.TranslateLanguage) || !Eq(_outLang, cfg.OutputLanguage) || _showTrans != cfg.ShowTranslateToggle;
-
-            _transLang = cfg.TranslateLanguage;
-            _outLang = cfg.OutputLanguage;
-            _showTrans = cfg.ShowTranslateToggle;
-            RefreshOpenCardsForSettings(_slots, cfg, _known, transChanged, Clamp);
+            bool transChanged = !Eq(_applied.TranslateLanguage, cfg.TranslateLanguage) ||
+                !Eq(_applied.OutputLanguage, cfg.OutputLanguage) || _applied.ShowTranslateToggle != cfg.ShowTranslateToggle;
+            _applied = cfg;
+            RefreshOpenCardsForSettings(_slots, cfg, _words, transChanged, Clamp);
         }));
     }
 
@@ -306,8 +350,7 @@ public sealed class PopupStackManager : IDisposable
         if (!_disposed) ProcessDismissGrace(_slots, s, CloseSlotAndUnpinnedDescendants);
     }
 
-    private bool IsLive(PopupSlot s, CancellationToken ct = default) =>
-        !_disposed && !ct.IsCancellationRequested && _slots.Contains(s);
+    private bool IsLive(PopupSlot s, CancellationToken ct = default) => !_disposed && !ct.IsCancellationRequested && _slots.Contains(s);
 
     private static bool Eq(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
@@ -337,9 +380,7 @@ public sealed class PopupStackManager : IDisposable
             _slots.RemoveAt(i);
             (toClose ??= new List<PopupSlot>()).Add(s);
         }
-
         if (toClose is null) return;
-
         DetachOrphans(_slots);
         for (int i = 0; i < toClose.Count; i++) FreeSlot(toClose[i]);
         SyncWatch();
@@ -351,7 +392,8 @@ public sealed class PopupStackManager : IDisposable
         w.NestedTermHovered -= OnHoverTerm;
         w.NestedTermClicked -= OnClickTerm;
         w.LockToggleRequested -= OnToggleLock;
-        w.MarkKnownRequested -= OnMarkKnown;
+        w.SaveToggleRequested -= OnSaveToggle;
+        w.RetrySaveRequested -= OnRetrySave;
         w.TranslateToggleRequested -= OnToggleTranslate;
         w.AskDeeperRequested -= OnAskDeeper;
         w.SearchWebRequested -= OnSearchWebRequested;
@@ -359,7 +401,28 @@ public sealed class PopupStackManager : IDisposable
         w.PointerLeftCard -= OnLeave;
         if (s.DragStartedHandler is not null) w.DragStarted -= s.DragStartedHandler;
         if (s.DragEndedHandler is not null) w.DragEnded -= s.DragEndedHandler;
+        _recordIds.Remove(s);
+        _openedFromWords.Remove(s);
+        _failedWrites.Remove(s);
         CancelLookupCts(_lookupCts, s);
         s.Dispose();
+    }
+
+    private abstract record PendingWrite(string FailureMessage)
+    {
+        public abstract WordsWriteResult Run(WordsStore words);
+        public abstract bool IsSatisfied(WordsStore words);
+    }
+
+    private sealed record SaveWrite(WordUpsertRequest Request, string DedupeKey) : PendingWrite("Could not save word.")
+    {
+        public override WordsWriteResult Run(WordsStore words) => words.TrySave(Request);
+        public override bool IsSatisfied(WordsStore words) => words.HasMatchingSave(UnfoldMode.Explain, DedupeKey);
+    }
+
+    private sealed record RemoveWrite(string RecordId, string DedupeKey) : PendingWrite("Could not remove saved word.")
+    {
+        public override WordsWriteResult Run(WordsStore words) => words.TryRemove(RecordId);
+        public override bool IsSatisfied(WordsStore words) => !words.HasMatchingSave(UnfoldMode.Explain, DedupeKey);
     }
 }

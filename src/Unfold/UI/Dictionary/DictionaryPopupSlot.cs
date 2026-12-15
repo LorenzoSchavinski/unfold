@@ -67,17 +67,9 @@ internal sealed class DictionaryPopupSlot : IDisposable
                 "Open Settings → General → Dictionaries to download a starter pack or add a Yomitan .zip.", NoPacksNoticeDurationMs);
         else if (!result.HasAnyResult)
             ShowNotice(result.QueryDisplay, "No entry found in installed dictionaries.", NotFoundNoticeDurationMs);
-        else if (result is { Matches.Count: 0, HoveredKanji: { } kanji })
-            Window.SetKanjiResult(kanji);
         else
             Window.SetLookupResult(result);
     }
-
-    public void ShowNoKanjiPack() =>
-        ShowNotice("No kanji pack installed", "Open Settings → General → Dictionaries to download KANJIDIC.", NoPacksNoticeDurationMs);
-
-    public void ShowKanjiNotFound(string kanji) =>
-        ShowNotice("Kanji not found", $"No installed kanji pack contains {kanji}.", NotFoundNoticeDurationMs);
 
     public void ShowLookupFailure(string message) => ShowNotice("Dictionary lookup failed", message, FailureNoticeDurationMs);
 
