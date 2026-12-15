@@ -100,6 +100,7 @@ public partial class App : Application
         _captureRunner = new CaptureLookupRunner(_captureService, regionOcrCapture, _shutdownCts.Token, () => _exiting, Dispatcher, AppErrorLog.Write, OnCaptureCompleted);
         _popupStackManager = new PopupStackManager(_settingsStore, knownWordsStore, _lookupService, _translationService, _chatHistoryStore);
         _dictionaryPackManager = new DictionaryPackManager();
+        _dictionaryPackManager.StartBackgroundUpgrades();
         var dictionaryLookupService = new DictionaryLookupService(_dictionaryPackManager);
         _dictionaryPopupManager = new DictionaryPopupManager(_settingsStore, dictionaryLookupService);
         var windowHost = new AppWindowHost(
@@ -241,6 +242,7 @@ public partial class App : Application
         if (mode == UnfoldMode.Dictionary)
         {
             // Hovering inside any open Unfold popup belongs to that popup; never OCR our own windows.
+            if (_dictionaryPopupManager?.TryLookupWordInPopup(point) == true) return;
             if (IsPointInsideDictionaryPopup(point) || (_popupStackManager is not null && _popupStackManager.IsPointInsideAnyPopup(point))) return;
             _captureRunner?.Start((svc, ct) => svc.CaptureHoverWithFeedbackAsync(point, ct, CaptureOptions.Dictionary), isHover: true, mode: UnfoldMode.Dictionary);
             return;

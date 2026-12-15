@@ -16,6 +16,9 @@ public sealed class DictionaryPopupManager : IDisposable
     private const int CursorWatchIntervalMs = 60;
     private const long AutoLockClickGraceMs = 450;
     private const double CardShadowMarginDip = 10.0;
+    // Kanji child cards carry no capture, so their nested lookups name Unfold itself as the source.
+    private const string PopupSourceAppTitle = "Unfold";
+    private const string PopupCaptureSource = "Popup";
     // A hover notice sits under the cursor and hit tests as a popup, which suppresses hover capture until it closes.
     private static readonly TimeSpan HoverNoticeDuration = TimeSpan.FromMilliseconds(1200);
 
@@ -42,6 +45,15 @@ public sealed class DictionaryPopupManager : IDisposable
 
     public bool IsPointInsideAnyPopup(ScreenPoint physicalPoint) =>
         _slots.Exists(s => s.Window.ContainsPhysicalPoint(physicalPoint));
+
+    // Hover inside a card body belongs to that card: it opens a nested lookup for the text under the cursor or does nothing.
+    public bool TryLookupWordInPopup(ScreenPoint physicalPoint)
+    {
+        if (_slots.FindLast(s => s.HitTest(physicalPoint, CardShadowMarginDip) == true) is not Slot slot) return false;
+        if (!slot.IsNotice && slot.Window.TryGetLookupAtPhysicalPoint(physicalPoint, out CursorTextSpan? span, out string term))
+            RequestWordChild(slot, span, term, physicalPoint);
+        return true;
+    }
 
     public void ShowRootLookup(CaptureContext context)
     {
@@ -200,6 +212,55 @@ public sealed class DictionaryPopupManager : IDisposable
         }, (s, r) => ApplyKanjiResult(s, kanji, r.Match, r.HasKanjiPack));
     }
 
+    private void RequestWordChild(Slot parent, CursorTextSpan span, string term, ScreenPoint anchor)
+    {
+        if (parent.Window.TryActivateWordTab(term) || parent.Depth + 1 >= Math.Max(1, _settings.Current.MaxPopupDepth) ||
+            string.Equals(term, parent.Query, StringComparison.OrdinalIgnoreCase) || HasDirectChild(parent, term)) return;
+
+        parent.GraceTimer.Stop();
+        var context = new CaptureContext(term, span.LineText, parent.Capture?.SourceAppTitle ?? PopupSourceAppTitle, anchor,
+            CaptureTriggerKind.NestedTerm, CaptureSource: PopupCaptureSource, CursorSpan: span);
+        _ = RunWordChildAsync(parent, context, term, anchor, parent.RestartChildLookup());
+    }
+
+    private async Task RunWordChildAsync(Slot parent, CaptureContext context, string term, ScreenPoint anchor, CancellationToken ct)
+    {
+        Action<Slot> apply;
+        try
+        {
+            DictionaryLookupResult result = await Task.Run(() => _lookup.Lookup(context), ct);
+            if (_disposed || ct.IsCancellationRequested || !_slots.Contains(parent) || IsDuplicateWordChild(parent, term, result))
+                return;
+            if (result.Matches.Count > 0 && parent.Window.TryActivateWordTab(result.Matches[0].MatchedSurface)) return;
+            apply = s => s.ShowLookupResult(result);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+        catch (Exception ex)
+        {
+            if (_disposed || ct.IsCancellationRequested || !_slots.Contains(parent) || HasDirectChild(parent, term))
+                return;
+            apply = s => s.ShowLookupFailure(ex.Message);
+        }
+
+        CloseUnpinnedDescendants(parent);
+        Present(AddSlot(parent, term, context, anchor), apply,
+            s => PopupPositioner.ShowChild(parent.Window, s.Window, anchor));
+    }
+
+    private bool IsDuplicateWordChild(Slot parent, string term, DictionaryLookupResult result)
+    {
+        if (HasDirectChild(parent, term)) return true;
+        if (result.Matches.Count == 0) return false;
+
+        DictionaryTermMatch primary = result.Matches[0];
+        return IsSameOrDirectChild(parent, primary.MatchedSurface)
+            || IsSameOrDirectChild(parent, primary.Expression);
+    }
+
+    private bool IsSameOrDirectChild(Slot parent, string query) =>
+        query.Length > 0
+        && (string.Equals(query, parent.Query, StringComparison.OrdinalIgnoreCase) || HasDirectChild(parent, query));
+
     private void OnToggleLock(DictionaryCardWindow w)
     {
         if (SlotFor(w) is not Slot s) return;
@@ -304,8 +365,8 @@ public sealed class DictionaryPopupManager : IDisposable
     private bool IsEngaged(Slot slot, ScreenPoint cursor) => slot.IsSelfEngaged(cursor) ||
         _slots.Exists(c => c.IsDescendantOf(slot) && (c.IsLocked || c.IsSelfEngaged(cursor)));
 
-    private bool HasDirectChild(Slot parent, string kanji) =>
-        _slots.Exists(s => ReferenceEquals(s.Parent, parent) && s.Query == kanji);
+    private bool HasDirectChild(Slot parent, string query) =>
+        _slots.Exists(s => ReferenceEquals(s.Parent, parent) && s.Query == query);
 
     // A repeated hover on the same span keeps the open card.
     private bool HasUnlockedRootFor(CaptureContext c) =>

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Media;
 using Unfold.Models;
@@ -16,6 +17,21 @@ public static class ThemeApplicator
     private static readonly Color FallbackLockAccent = Color.FromArgb(0xFF, 0x6E, 0xE7, 0xB7);
     private static readonly Color DangerLight = Color.FromArgb(0xFF, 0xDC, 0x26, 0x26);
     private static readonly Color DangerDark = Color.FromArgb(0xFF, 0xEF, 0x6B, 0x73);
+
+    private static readonly string[] DefaultFontFallbackChain =
+    {
+        "Segoe UI Variable Text",
+        "Segoe UI",
+        "Yu Gothic UI",
+        "Meiryo UI",
+        "Malgun Gothic",
+        "Microsoft YaHei UI",
+        "Microsoft JhengHei UI",
+        "Leelawadee UI",
+        "Nirmala UI",
+    };
+
+    private static readonly string DefaultFontFamilySource = string.Join(", ", DefaultFontFallbackChain);
 
     public static void Apply(AppearanceSettings appearance)
     {
@@ -93,13 +109,40 @@ public static class ThemeApplicator
     {
         if (string.IsNullOrWhiteSpace(familyName))
         {
-            return new FontFamily("Segoe UI Variable Text, Segoe UI");
+            return new FontFamily(DefaultFontFamilySource);
         }
 
         string trimmed = familyName.Trim();
-        return trimmed.Contains(',', StringComparison.Ordinal)
-            ? new FontFamily(trimmed)
-            : new FontFamily($"{trimmed}, Segoe UI Variable Text, Segoe UI");
+        if (string.Equals(trimmed, "Default", StringComparison.OrdinalIgnoreCase))
+        {
+            return new FontFamily(DefaultFontFamilySource);
+        }
+
+        List<string> families = new List<string>(DefaultFontFallbackChain.Length + 1);
+        HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string part in trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (part.Length > 0 && seen.Add(part))
+            {
+                families.Add(part);
+            }
+        }
+
+        if (families.Count == 0)
+        {
+            return new FontFamily(DefaultFontFamilySource);
+        }
+
+        foreach (string fallback in DefaultFontFallbackChain)
+        {
+            if (seen.Add(fallback))
+            {
+                families.Add(fallback);
+            }
+        }
+
+        return new FontFamily(string.Join(", ", families));
     }
 
     private static void SetBrush(ResourceDictionary resources, string key, Color color)

@@ -25,19 +25,33 @@ internal sealed record InstalledPackRow(
     string Badge,
     string Stats,
     string Attribution,
-    bool Enabled)
+    bool Enabled,
+    string UpgradeMessage,
+    bool HasUpgradeStatus,
+    bool IsUpgradeWarning,
+    bool ShowRetryButton,
+    bool ShowReselectButton)
 {
     private const double BytesPerKilobyte = 1024.0;
     private const double BytesPerMegabyte = 1024.0 * 1024.0;
     private const int Thousand = 1000;
 
-    public static InstalledPackRow From(DictionaryPackManifest manifest) => new(
-        manifest.Id,
-        manifest.Title,
-        FormatBadge(manifest),
-        $"{FormatEntryCounts(manifest)} · {FormatBytes(manifest.InstalledBytes)}",
-        manifest.Attribution,
-        manifest.Enabled);
+    public static InstalledPackRow From(DictionaryPackManifest manifest, PackUpgradeState? upgradeState = null)
+    {
+        bool hasUpgradeStatus = upgradeState is { Phase: not PackUpgradePhase.Idle };
+        return new(
+            manifest.Id,
+            manifest.Title,
+            FormatBadge(manifest),
+            $"{FormatEntryCounts(manifest)} · {FormatBytes(manifest.InstalledBytes)}",
+            manifest.Attribution,
+            manifest.Enabled,
+            hasUpgradeStatus ? upgradeState!.Message : string.Empty,
+            hasUpgradeStatus,
+            upgradeState?.Phase is PackUpgradePhase.Failed or PackUpgradePhase.NeedsManualReselect,
+            upgradeState?.CanRetry == true,
+            upgradeState?.CanReselect == true);
+    }
 
     // Yomitan's index.json languages are optional, so custom packs may carry none.
     private static string FormatBadge(DictionaryPackManifest manifest) =>

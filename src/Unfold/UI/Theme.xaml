@@ -23,7 +23,7 @@
   <SolidColorBrush x:Key="DangerBrush" Color="#FFEF6B73" />
 
   <!-- Typography & Layout -->
-  <FontFamily x:Key="AppFontFamily">Segoe UI Variable Text, Segoe UI</FontFamily>
+  <FontFamily x:Key="AppFontFamily">Segoe UI Variable Text, Segoe UI, Yu Gothic UI, Meiryo UI, Malgun Gothic, Microsoft YaHei UI, Microsoft JhengHei UI, Leelawadee UI, Nirmala UI</FontFamily>
   <sys:Double x:Key="PopupBodyFontSize">13.5</sys:Double>
   <FontWeight x:Key="PopupBodyFontWeight">Normal</FontWeight>
   <sys:Double x:Key="PopupCardWidth">356</sys:Double>

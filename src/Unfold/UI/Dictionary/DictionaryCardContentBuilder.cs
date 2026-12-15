@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -14,16 +13,20 @@ internal sealed record DictionaryPackOption(
     string PackId,
     string Label,
     string Tooltip,
-    IReadOnlyList<DictionaryTermMatch> Entries);
+    string FooterSummary,
+    IReadOnlyList<DictionaryTermMatch> Entries,
+    DictionaryPackMatch? PackMatch);
 
 internal static class DictionaryCardContentBuilder
 {
-    private const int MaxEntriesPerPack = 6;
-    private const int MaxGlossesPerEntry = 10;
-    private const int MaxTagsPerEntry = 5;
     private const string Separator = " · ";
 
-    public static IReadOnlyList<DictionaryPackOption> BuildPackOptions(IReadOnlyList<DictionaryTermMatch> surfaceMatches)
+    // Marks rendered elements that are layout decoration, not dictionary text, so hover lookups skip them.
+    public static readonly object NonContentTag = new();
+
+    public static IReadOnlyList<DictionaryPackOption> BuildPackOptions(
+        IReadOnlyList<DictionaryTermMatch> surfaceMatches,
+        IReadOnlyDictionary<string, DictionaryPackMatch>? packs = null)
     {
         var order = new List<string>();
         var grouped = new Dictionary<string, List<DictionaryTermMatch>>(StringComparer.Ordinal);
@@ -62,6 +65,8 @@ internal static class DictionaryCardContentBuilder
             string packId = order[i];
             List<DictionaryTermMatch> entries = grouped[packId];
             DictionaryTermMatch first = entries[0];
+            DictionaryPackMatch? packMatch = null;
+            packs?.TryGetValue(packId, out packMatch);
 
             string label = rawLabels[i].Label;
             if (rawLabels[i].IsLangPair && langPairCounts[label] > 1)
@@ -70,45 +75,77 @@ internal static class DictionaryCardContentBuilder
                 if (cleanedTitle.Length > 0) label = cleanedTitle;
             }
 
-            string tooltip = FormatKanjiFooter(first.PackTitle, first.PackAttribution);
-            options.Add(new DictionaryPackOption(packId, label, tooltip, entries));
+            string title = !string.IsNullOrWhiteSpace(packMatch?.PackTitle) ? packMatch.PackTitle : first.PackTitle;
+            string attribution = !string.IsNullOrWhiteSpace(packMatch?.PackAttribution) ? packMatch.PackAttribution : first.PackAttribution;
+            string tooltip = FormatPackTooltip(title, packMatch?.Author, attribution, packMatch?.SourceHomeUrl);
+            string footerSummary = FormatPackFooter(label, title, packMatch?.Author, attribution);
+            options.Add(new DictionaryPackOption(packId, label, tooltip, footerSummary, entries, packMatch));
         }
 
         return options;
     }
 
-    public static void RenderEntries(
+    public static void RenderPackView(
         Panel container,
-        IReadOnlyList<DictionaryTermMatch> entries,
+        FormattedPackView view,
+        bool isExpanded,
         string cardExpression,
         string cardReading,
+        Action onToggleExpand,
         ResourceDictionary resources)
     {
         container.Children.Clear();
-        int entryCount = Math.Min(entries.Count, MaxEntriesPerPack);
-        for (int i = 0; i < entryCount; i++)
+        IReadOnlyList<FormattedSenseGroup> groups = isExpanded ? view.AllGroups : view.CompactGroups;
+
+        string? lastHeaderExpr = null;
+        string? lastHeaderRead = null;
+
+        for (int i = 0; i < groups.Count; i++)
         {
-            DictionaryTermMatch entry = entries[i];
+            FormattedSenseGroup group = groups[i];
             var body = new StackPanel();
-            if (NeedsEntryHeader(entry, cardExpression, cardReading))
+
+            string expr = group.Expression ?? string.Empty;
+            string read = group.Reading ?? string.Empty;
+            if (NeedsGroupHeader(expr, read, cardExpression, cardReading))
             {
-                body.Children.Add(CreateEntryHeader(entry, resources));
+                if (!string.Equals(expr, lastHeaderExpr, StringComparison.Ordinal)
+                    || !string.Equals(read, lastHeaderRead, StringComparison.Ordinal))
+                {
+                    body.Children.Add(CreateEntryHeader(expr, read, resources));
+                    lastHeaderExpr = expr;
+                    lastHeaderRead = read;
+                }
+            }
+            else
+            {
+                lastHeaderExpr = null;
+                lastHeaderRead = null;
             }
 
-            if (entry.Tags.Count > 0)
+            if (!string.IsNullOrWhiteSpace(group.Heading))
             {
-                body.Children.Add(CreateTagRow(entry.Tags, resources));
+                body.Children.Add(new TextBlock
+                {
+                    Style = LocalStyle(resources, "SenseHeadingTextStyle"),
+                    Text = group.Heading,
+                    Tag = NonContentTag
+                });
             }
 
-            int glossCount = Math.Min(entry.Glosses.Count, MaxGlossesPerEntry);
-            for (int g = 0; g < glossCount; g++)
+            for (int g = 0; g < group.Senses.Count; g++)
             {
-                body.Children.Add(CreateGlossRow(g + 1, entry.Glosses[g], resources));
+                body.Children.Add(CreateSenseRow(g + 1, group.Senses[g], resources));
             }
 
             var wrapper = new Border { Child = body };
             if (i > 0) wrapper.Style = LocalStyle(resources, "EntryDividerStyle");
             container.Children.Add(wrapper);
+        }
+
+        if (view.RemainingSenseCount > 0)
+        {
+            container.Children.Add(CreateExpandToggleButton(isExpanded, view.RemainingSenseCount, onToggleExpand));
         }
     }
 
@@ -162,13 +199,7 @@ internal static class DictionaryCardContentBuilder
 
         packsPanel.Visibility = Visibility.Collapsed;
         DictionaryPackOption single = packs[0];
-        DictionaryTermMatch first = single.Entries[0];
-        string shortAttribution = !string.IsNullOrWhiteSpace(first.PackAttribution)
-            ? first.PackAttribution.Trim()
-            : CleanPackTitle(first.PackTitle);
-        fallbackText.Text = shortAttribution.Length > 0 && !string.Equals(shortAttribution, single.Label, StringComparison.Ordinal)
-            ? single.Label + Separator + shortAttribution
-            : single.Label;
+        fallbackText.Text = single.FooterSummary;
         fallbackText.ToolTip = single.Tooltip;
         fallbackText.Visibility = Visibility.Visible;
     }
@@ -178,7 +209,9 @@ internal static class DictionaryCardContentBuilder
         chips.Children.Clear();
         foreach (string reading in readings)
         {
-            chips.Children.Add(CreateChip(reading, "ReadingChipTextStyle", resources));
+            Border chip = CreateChip(reading, "ReadingChipTextStyle", resources);
+            chip.Padding = new Thickness(7, 2, 7, 2);
+            chips.Children.Add(chip);
         }
 
         row.Visibility = readings.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -217,44 +250,123 @@ internal static class DictionaryCardContentBuilder
     public static string FormatKanjiFooter(string title, string attribution) =>
         string.IsNullOrWhiteSpace(attribution) ? title : title + Separator + attribution;
 
-    private static bool NeedsEntryHeader(DictionaryTermMatch entry, string cardExpression, string cardReading) =>
-        !string.Equals(entry.Expression, cardExpression, StringComparison.Ordinal)
-        || (IsDistinctReading(entry.Expression, entry.Reading)
-            && !string.Equals(entry.Reading, cardReading, StringComparison.Ordinal));
+    private static string FormatPackFooter(string label, string title, string? author, string? attribution)
+    {
+        string? detail = !string.IsNullOrWhiteSpace(attribution)
+            ? attribution.Trim()
+            : !string.IsNullOrWhiteSpace(author)
+                ? author.Trim()
+                : CleanPackTitle(title);
 
-    private static TextBlock CreateEntryHeader(DictionaryTermMatch entry, ResourceDictionary resources)
+        if (string.IsNullOrWhiteSpace(detail) || string.Equals(detail, label, StringComparison.OrdinalIgnoreCase))
+        {
+            return label;
+        }
+
+        return label + Separator + detail;
+    }
+
+    private static string FormatPackTooltip(string title, string? author, string? attribution, string? sourceHomeUrl)
+    {
+        var parts = new List<string>(3);
+        string cleanTitle = title.Trim();
+        if (cleanTitle.Length > 0) parts.Add(cleanTitle);
+
+        string cleanAuthor = author?.Trim() ?? string.Empty;
+        string cleanAttribution = attribution?.Trim() ?? string.Empty;
+        if (cleanAuthor.Length > 0
+            && !cleanTitle.Contains(cleanAuthor, StringComparison.OrdinalIgnoreCase)
+            && !cleanAttribution.Contains(cleanAuthor, StringComparison.OrdinalIgnoreCase))
+        {
+            parts.Add(cleanAuthor);
+        }
+
+        if (cleanAttribution.Length > 0
+            && !string.Equals(cleanAttribution, cleanTitle, StringComparison.OrdinalIgnoreCase))
+        {
+            parts.Add(cleanAttribution);
+        }
+
+        string header = string.Join(Separator, parts);
+        string cleanUrl = sourceHomeUrl?.Trim() ?? string.Empty;
+        if (cleanUrl.Length == 0) return header;
+        return header.Length > 0 ? header + "\n" + cleanUrl : cleanUrl;
+    }
+
+    private static bool NeedsGroupHeader(string expression, string reading, string cardExpression, string cardReading) =>
+        (expression.Length > 0 && !string.Equals(expression, cardExpression, StringComparison.Ordinal))
+        || (IsDistinctReading(expression.Length > 0 ? expression : cardExpression, reading)
+            && !string.Equals(reading, cardReading, StringComparison.Ordinal));
+
+    private static TextBlock CreateEntryHeader(string expression, string reading, ResourceDictionary resources)
     {
         var header = new TextBlock { Style = LocalStyle(resources, "EntryHeaderTextStyle") };
-        header.Inlines.Add(new Run(entry.Expression));
-        if (!IsDistinctReading(entry.Expression, entry.Reading)) return header;
+        if (expression.Length > 0) header.Inlines.Add(new Run(expression));
+        if (!IsDistinctReading(expression, reading)) return header;
 
-        var reading = new Run(" " + entry.Reading) { FontWeight = FontWeights.Normal };
-        reading.SetResourceReference(TextElement.ForegroundProperty, "AccentTermBrush");
-        header.Inlines.Add(reading);
+        var readingRun = new Run(expression.Length > 0 ? " " + reading : reading) { FontWeight = FontWeights.Normal };
+        readingRun.SetResourceReference(TextElement.ForegroundProperty, "AccentTermBrush");
+        header.Inlines.Add(readingRun);
         return header;
     }
 
-    private static WrapPanel CreateTagRow(IReadOnlyList<string> tags, ResourceDictionary resources)
+    private static Grid CreateSenseRow(int number, FormattedSense sense, ResourceDictionary resources)
     {
-        var row = new WrapPanel { Style = LocalStyle(resources, "TagRowStyle") };
-        foreach (string tag in tags.Take(MaxTagsPerEntry))
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.Children.Add(new TextBlock
         {
-            row.Children.Add(CreateChip(tag, "TagChipTextStyle", resources));
+            Style = LocalStyle(resources, "GlossNumberTextStyle"),
+            Text = $"{number}.",
+            Tag = NonContentTag
+        });
+
+        var glossText = new TextBlock { Style = LocalStyle(resources, "GlossTextStyle"), Text = sense.Gloss };
+        if (sense.Warnings.Count == 0)
+        {
+            Grid.SetColumn(glossText, 1);
+            row.Children.Add(glossText);
+            return row;
+        }
+
+        var content = new StackPanel();
+        content.Children.Add(glossText);
+        content.Children.Add(CreateWarningRow(sense.Warnings, resources));
+        Grid.SetColumn(content, 1);
+        row.Children.Add(content);
+        return row;
+    }
+
+    private static WrapPanel CreateWarningRow(IReadOnlyList<string> warnings, ResourceDictionary resources)
+    {
+        var row = new WrapPanel { Style = LocalStyle(resources, "WarningRowStyle"), Tag = NonContentTag };
+        foreach (string warning in warnings)
+        {
+            Border chip = CreateChip(warning, "WarningChipTextStyle", resources);
+            chip.Tag = NonContentTag;
+            row.Children.Add(chip);
         }
 
         return row;
     }
 
-    private static Grid CreateGlossRow(int number, string gloss, ResourceDictionary resources)
+    private static Button CreateExpandToggleButton(bool isExpanded, int remainingCount, Action onToggleExpand)
     {
-        var row = new Grid();
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition());
-        var glossText = new TextBlock { Style = LocalStyle(resources, "GlossTextStyle"), Text = gloss };
-        Grid.SetColumn(glossText, 1);
-        row.Children.Add(new TextBlock { Style = LocalStyle(resources, "GlossNumberTextStyle"), Text = $"{number}." });
-        row.Children.Add(glossText);
-        return row;
+        var button = new Button
+        {
+            Content = isExpanded ? "Show less" : $"Show more (+{remainingCount})",
+            Margin = new Thickness(0, 8, 0, 0),
+            Padding = new Thickness(8, 3, 8, 3),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Cursor = Cursors.Hand,
+            Focusable = true,
+            Tag = NonContentTag
+        };
+        button.SetResourceReference(FrameworkElement.StyleProperty, "SubtleButtonStyle");
+        button.SetResourceReference(Control.FontSizeProperty, "HeadingFontSize");
+        button.Click += (_, _) => onToggleExpand();
+        return button;
     }
 
     private static string CleanPackTitle(string title)
