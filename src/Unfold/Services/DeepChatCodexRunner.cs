@@ -121,7 +121,7 @@ internal static class DeepChatCodexRunner
         if (end > start)
         {
             si.Arguments = string.Concat(
-                si.Arguments.AsSpan(0, start + 17),
+                si.Arguments.AsSpan(0, start + marker.Length - 1),
                 SanitizeCmdPrompt(systemPrompt),
                 si.Arguments.AsSpan(end + 1));
         }
