@@ -177,9 +177,9 @@
     <!-- List + Inspector -->
     <Grid x:Name="ContentSplitGrid" Grid.Row="2">
       <Grid.RowDefinitions>
-        <RowDefinition Height="*" MinHeight="140" />
+        <RowDefinition Height="*" MinHeight="80" />
         <RowDefinition Height="10" />
-        <RowDefinition Height="215" MinHeight="140" />
+        <RowDefinition Height="1.2*" MinHeight="100" />
       </Grid.RowDefinitions>
 
       <ListBox x:Name="RequestsListBox" Grid.Row="0" Style="{StaticResource LogListBoxStyle}"

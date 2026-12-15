@@ -33,6 +33,8 @@ public static class ThemeApplicator
 
     private static readonly string DefaultFontFamilySource = string.Join(", ", DefaultFontFallbackChain);
 
+    public static FontFamily DefaultFontFamily { get; } = new(DefaultFontFamilySource);
+
     public static void Apply(AppearanceSettings appearance)
     {
         ArgumentNullException.ThrowIfNull(appearance);
@@ -109,13 +111,13 @@ public static class ThemeApplicator
     {
         if (string.IsNullOrWhiteSpace(familyName))
         {
-            return new FontFamily(DefaultFontFamilySource);
+            return DefaultFontFamily;
         }
 
         string trimmed = familyName.Trim();
         if (string.Equals(trimmed, "Default", StringComparison.OrdinalIgnoreCase))
         {
-            return new FontFamily(DefaultFontFamilySource);
+            return DefaultFontFamily;
         }
 
         List<string> families = new List<string>(DefaultFontFallbackChain.Length + 1);
@@ -131,7 +133,7 @@ public static class ThemeApplicator
 
         if (families.Count == 0)
         {
-            return new FontFamily(DefaultFontFamilySource);
+            return DefaultFontFamily;
         }
 
         foreach (string fallback in DefaultFontFallbackChain)

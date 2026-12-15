@@ -3,73 +3,6 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              SnapsToDevicePixels="True">
   <UserControl.Resources>
-    <Style x:Key="CardHeaderTextStyle" TargetType="TextBlock">
-      <Setter Property="FontSize" Value="13.5" />
-      <Setter Property="FontWeight" Value="SemiBold" />
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-    </Style>
-    <Style x:Key="SettingLabelTextStyle" TargetType="TextBlock">
-      <Setter Property="FontSize" Value="13" />
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-    </Style>
-    <Style x:Key="HintTextStyle" TargetType="TextBlock">
-      <Setter Property="FontSize" Value="11.5" />
-      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-      <Setter Property="TextWrapping" Value="Wrap" />
-    </Style>
-    <Style x:Key="RowDividerStyle" TargetType="Border">
-      <Setter Property="Height" Value="1" />
-      <Setter Property="Background" Value="{DynamicResource BorderSubtleBrush}" />
-      <Setter Property="Margin" Value="0,12,0,12" />
-    </Style>
-    <Style x:Key="SliderTrackButtonStyle" TargetType="RepeatButton">
-      <Setter Property="OverridesDefaultStyle" Value="True" />
-      <Setter Property="Focusable" Value="False" />
-      <Setter Property="IsTabStop" Value="False" />
-      <Setter Property="Cursor" Value="Hand" />
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="RepeatButton">
-            <Border Height="{TemplateBinding Height}" CornerRadius="2" Background="{TemplateBinding Background}" />
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-    <Style x:Key="DarkSliderStyle" TargetType="Slider">
-      <Setter Property="OverridesDefaultStyle" Value="True" />
-      <Setter Property="Focusable" Value="True" />
-      <Setter Property="MinHeight" Value="22" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="Slider">
-            <Grid VerticalAlignment="Center">
-              <Track x:Name="PART_Track">
-                <Track.DecreaseRepeatButton>
-                  <RepeatButton Command="{x:Static Slider.DecreaseLarge}" Style="{StaticResource SliderTrackButtonStyle}"
-                                Height="4" Background="{DynamicResource AccentMintBrush}" />
-                </Track.DecreaseRepeatButton>
-                <Track.IncreaseRepeatButton>
-                  <RepeatButton Command="{x:Static Slider.IncreaseLarge}" Style="{StaticResource SliderTrackButtonStyle}"
-                                Height="4" Background="{DynamicResource BorderSubtleBrush}" />
-                </Track.IncreaseRepeatButton>
-                <Track.Thumb>
-                  <Thumb Width="15" Height="15" Cursor="Hand">
-                    <Thumb.Template>
-                      <ControlTemplate TargetType="Thumb">
-                        <Border CornerRadius="7.5" Background="{DynamicResource TextPrimaryBrush}"
-                                BorderBrush="{DynamicResource AccentMintBrush}" BorderThickness="2" />
-                      </ControlTemplate>
-                    </Thumb.Template>
-                  </Thumb>
-                </Track.Thumb>
-              </Track>
-            </Grid>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
     <Style x:Key="ColorSwatchStyle" TargetType="Border">
       <Setter Property="Width" Value="18" />
       <Setter Property="Height" Value="18" />
@@ -88,7 +21,7 @@
     </Style>
   </UserControl.Resources>
 
-  <ScrollViewer VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled" Padding="{StaticResource PageScrollPadding}">
+  <ScrollViewer Focusable="False" VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled" Padding="{StaticResource PageScrollPadding}">
     <StackPanel>
       <Border Style="{StaticResource SectionCardStyle}">
         <StackPanel>
@@ -97,8 +30,8 @@
                     Style="{DynamicResource SubtleButtonStyle}" Padding="10,5" FontSize="12"
                     VerticalAlignment="Top" Click="ResetAppearanceButton_Click" />
             <StackPanel VerticalAlignment="Center">
-              <TextBlock Text="Theme Presets" Style="{StaticResource CardHeaderTextStyle}" />
-              <TextBlock x:Name="ActivePresetText" Style="{StaticResource HintTextStyle}" Margin="0,2,0,0" />
+              <TextBlock Text="Theme Presets" Style="{StaticResource SettingsHeaderStyle}" />
+              <TextBlock x:Name="ActivePresetText" Style="{StaticResource SettingsHintStyle}" Margin="0,2,0,0" />
             </StackPanel>
           </DockPanel>
           <WrapPanel x:Name="PresetButtonsPanel" Orientation="Horizontal">
@@ -113,23 +46,23 @@
 
       <Border Style="{StaticResource SectionCardStyle}">
         <StackPanel>
-          <TextBlock Text="Typography &amp; Size" Style="{StaticResource CardHeaderTextStyle}" Margin="0,0,0,12" />
+          <TextBlock Text="Typography &amp; Size" Style="{StaticResource SettingsHeaderStyle}" Margin="0,0,0,12" />
           <DockPanel>
             <ComboBox x:Name="FontFamilyComboBox" DockPanel.Dock="Right" Width="210"
                       Style="{DynamicResource DarkComboBoxStyle}" IsEditable="True"
                       SelectionChanged="FontFamilyComboBox_SelectionChanged"
                       PreviewKeyDown="FontFamilyComboBox_PreviewKeyDown"
                       LostKeyboardFocus="FontFamilyComboBox_LostKeyboardFocus" />
-            <TextBlock Text="Font family" Style="{StaticResource SettingLabelTextStyle}" />
+            <TextBlock Text="Font family" Style="{StaticResource SettingsLabelStyle}" />
           </DockPanel>
 
           <DockPanel Margin="0,12,0,4">
             <TextBlock x:Name="FontSizeValueText" DockPanel.Dock="Right" FontSize="12.5" FontWeight="SemiBold"
                        Foreground="{DynamicResource AccentMintBrush}" VerticalAlignment="Center" />
-            <TextBlock Text="Popup font size" Style="{StaticResource SettingLabelTextStyle}" />
+            <TextBlock Text="Popup font size" Style="{StaticResource SettingsLabelStyle}" />
           </DockPanel>
           <Slider x:Name="FontSizeSlider" Minimum="11" Maximum="22" TickFrequency="0.5" IsSnapToTickEnabled="True"
-                  SmallChange="0.5" LargeChange="1" Style="{StaticResource DarkSliderStyle}"
+                  SmallChange="0.5" LargeChange="1" Style="{StaticResource SettingsDarkSliderStyle}"
                   ValueChanged="FontSizeSlider_ValueChanged"
                   PreviewMouseLeftButtonUp="FontSizeSlider_Commit"
                   PreviewKeyUp="FontSizeSlider_Commit" />
@@ -137,29 +70,29 @@
           <DockPanel Margin="0,10,0,0">
             <ComboBox x:Name="FontWeightComboBox" DockPanel.Dock="Right" Width="180"
                       Style="{DynamicResource DarkComboBoxStyle}" SelectionChanged="FontWeightComboBox_SelectionChanged" />
-            <TextBlock Text="Font weight" Style="{StaticResource SettingLabelTextStyle}" />
+            <TextBlock Text="Font weight" Style="{StaticResource SettingsLabelStyle}" />
           </DockPanel>
 
           <DockPanel Margin="0,12,0,4">
             <TextBlock x:Name="PopupWidthValueText" DockPanel.Dock="Right" FontSize="12.5" FontWeight="SemiBold"
                        Foreground="{DynamicResource AccentMintBrush}" VerticalAlignment="Center" />
-            <TextBlock Text="Popup width" Style="{StaticResource SettingLabelTextStyle}" />
+            <TextBlock Text="Popup width" Style="{StaticResource SettingsLabelStyle}" />
           </DockPanel>
           <Slider x:Name="PopupWidthSlider" Minimum="280" Maximum="560" TickFrequency="8" IsSnapToTickEnabled="True"
-                  SmallChange="8" LargeChange="32" Style="{StaticResource DarkSliderStyle}"
+                  SmallChange="8" LargeChange="32" Style="{StaticResource SettingsDarkSliderStyle}"
                   ValueChanged="PopupWidthSlider_ValueChanged"
                   PreviewMouseLeftButtonUp="PopupWidthSlider_Commit"
                   PreviewKeyUp="PopupWidthSlider_Commit" />
 
-          <Border Style="{StaticResource RowDividerStyle}" />
+          <Border Style="{StaticResource SettingsDividerStyle}" />
 
           <DockPanel>
             <CheckBox x:Name="BionicReadingCheckBox" DockPanel.Dock="Right" AutomationProperties.Name="Bionic Reading Mode"
                       Style="{DynamicResource ToggleCheckBoxStyle}" VerticalAlignment="Center"
                       Checked="BionicReadingCheckBox_Changed" Unchecked="BionicReadingCheckBox_Changed" />
             <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-              <TextBlock Text="Bionic Reading Mode" Style="{StaticResource SettingLabelTextStyle}" />
-              <TextBlock Text="Emphasize word beginnings for faster scanning" Style="{StaticResource HintTextStyle}" Margin="0,2,0,0" />
+              <TextBlock Text="Bionic Reading Mode" Style="{StaticResource SettingsLabelStyle}" />
+              <TextBlock Text="Emphasize word beginnings for faster scanning" Style="{StaticResource SettingsHintStyle}" Margin="0,2,0,0" />
             </StackPanel>
           </DockPanel>
         </StackPanel>
@@ -167,33 +100,33 @@
 
       <Border Style="{StaticResource SectionCardStyle}">
         <StackPanel>
-          <TextBlock Text="Custom Colors" Style="{StaticResource CardHeaderTextStyle}" />
-          <TextBlock Text="Accepts #RRGGBB or #AARRGGBB hex values" Style="{StaticResource HintTextStyle}" Margin="0,2,0,12" />
+          <TextBlock Text="Custom Colors" Style="{StaticResource SettingsHeaderStyle}" />
+          <TextBlock Text="Accepts #RRGGBB or #AARRGGBB hex values" Style="{StaticResource SettingsHintStyle}" Margin="0,2,0,12" />
 
           <DockPanel Margin="0,0,0,8">
             <TextBox x:Name="SurfaceHexBox" DockPanel.Dock="Right" Style="{StaticResource ColorHexBoxStyle}" TextChanged="ColorHexBox_TextChanged" />
             <Border x:Name="SurfaceSwatch" DockPanel.Dock="Right" Style="{StaticResource ColorSwatchStyle}" />
-            <TextBlock Text="Surface" Style="{StaticResource SettingLabelTextStyle}" />
+            <TextBlock Text="Surface" Style="{StaticResource SettingsLabelStyle}" />
           </DockPanel>
           <DockPanel Margin="0,0,0,8">
             <TextBox x:Name="AccentHexBox" DockPanel.Dock="Right" Style="{StaticResource ColorHexBoxStyle}" TextChanged="ColorHexBox_TextChanged" />
             <Border x:Name="AccentSwatch" DockPanel.Dock="Right" Style="{StaticResource ColorSwatchStyle}" />
-            <TextBlock Text="Accent (underlined terms)" Style="{StaticResource SettingLabelTextStyle}" />
+            <TextBlock Text="Accent (underlined terms)" Style="{StaticResource SettingsLabelStyle}" />
           </DockPanel>
           <DockPanel Margin="0,0,0,8">
             <TextBox x:Name="LockAccentHexBox" DockPanel.Dock="Right" Style="{StaticResource ColorHexBoxStyle}" TextChanged="ColorHexBox_TextChanged" />
             <Border x:Name="LockAccentSwatch" DockPanel.Dock="Right" Style="{StaticResource ColorSwatchStyle}" />
-            <TextBlock Text="Lock Accent" Style="{StaticResource SettingLabelTextStyle}" />
+            <TextBlock Text="Lock Accent" Style="{StaticResource SettingsLabelStyle}" />
           </DockPanel>
           <DockPanel Margin="0,0,0,8">
             <TextBox x:Name="TextHexBox" DockPanel.Dock="Right" Style="{StaticResource ColorHexBoxStyle}" TextChanged="ColorHexBox_TextChanged" />
             <Border x:Name="TextSwatch" DockPanel.Dock="Right" Style="{StaticResource ColorSwatchStyle}" />
-            <TextBlock Text="Text" Style="{StaticResource SettingLabelTextStyle}" />
+            <TextBlock Text="Text" Style="{StaticResource SettingsLabelStyle}" />
           </DockPanel>
           <DockPanel>
             <TextBox x:Name="BorderHexBox" DockPanel.Dock="Right" Style="{StaticResource ColorHexBoxStyle}" TextChanged="ColorHexBox_TextChanged" />
             <Border x:Name="BorderSwatch" DockPanel.Dock="Right" Style="{StaticResource ColorSwatchStyle}" />
-            <TextBlock Text="Border" Style="{StaticResource SettingLabelTextStyle}" />
+            <TextBlock Text="Border" Style="{StaticResource SettingsLabelStyle}" />
           </DockPanel>
         </StackPanel>
       </Border>
@@ -201,8 +134,8 @@
       <Border Style="{StaticResource SectionCardStyle}" Margin="0">
         <StackPanel>
           <DockPanel Margin="0,0,0,10">
-            <TextBlock x:Name="PreviewMetaText" DockPanel.Dock="Right" Style="{StaticResource HintTextStyle}" VerticalAlignment="Center" />
-            <TextBlock Text="Live Mini Preview" Style="{StaticResource CardHeaderTextStyle}" />
+            <TextBlock x:Name="PreviewMetaText" DockPanel.Dock="Right" Style="{StaticResource SettingsHintStyle}" VerticalAlignment="Center" />
+            <TextBlock Text="Live Mini Preview" Style="{StaticResource SettingsHeaderStyle}" />
           </DockPanel>
           <Border x:Name="PreviewCard" CornerRadius="11" BorderThickness="1" Padding="14,11" HorizontalAlignment="Left">
             <StackPanel>

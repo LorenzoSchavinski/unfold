@@ -57,47 +57,6 @@
       </Setter>
     </Style>
 
-    <Style x:Key="LocalAiProgressBarStyle" TargetType="ProgressBar">
-      <Setter Property="Height" Value="6" />
-      <Setter Property="Minimum" Value="0" />
-      <Setter Property="Maximum" Value="100" />
-      <Setter Property="Background" Value="{DynamicResource BorderSubtleBrush}" />
-      <Setter Property="Foreground" Value="{DynamicResource AccentMintBrush}" />
-      <Setter Property="SnapsToDevicePixels" Value="True" />
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="ProgressBar">
-            <Border x:Name="PART_Track"
-                    Background="{TemplateBinding Background}"
-                    CornerRadius="3"
-                    ClipToBounds="True"
-                    SnapsToDevicePixels="True">
-              <Grid x:Name="PART_Indicator"
-                    HorizontalAlignment="Left"
-                    ClipToBounds="True">
-                <Border x:Name="IndicatorFill"
-                        Background="{TemplateBinding Foreground}"
-                        CornerRadius="3"
-                        SnapsToDevicePixels="True" />
-                <Border x:Name="PART_GlowRect"
-                        Width="64"
-                        HorizontalAlignment="Left"
-                        Background="{DynamicResource AccentMintBrush}"
-                        CornerRadius="3"
-                        Visibility="Collapsed"
-                        SnapsToDevicePixels="True" />
-              </Grid>
-            </Border>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsIndeterminate" Value="True">
-                <Setter TargetName="IndicatorFill" Property="Opacity" Value="0.25" />
-                <Setter TargetName="PART_GlowRect" Property="Visibility" Value="Visible" />
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
   </UserControl.Resources>
 
   <Border Padding="12,10"
@@ -256,7 +215,7 @@
         </DockPanel>
         <ProgressBar x:Name="DownloadProgressBar"
                      Margin="0,6,0,0"
-                     Style="{StaticResource LocalAiProgressBarStyle}" />
+                     Style="{StaticResource SettingsOperationProgressBarStyle}" />
       </StackPanel>
 
       <!-- Action buttons row -->
