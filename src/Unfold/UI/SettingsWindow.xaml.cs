@@ -1,9 +1,11 @@
 using System;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Unfold.Dictionary;
 using Unfold.Models;
+using Unfold.Overlays;
 using Unfold.Providers;
 using Unfold.Services;
 using Unfold.Storage;
@@ -106,6 +108,7 @@ public partial class SettingsWindow : Window
 
         _settingsStore.SettingsChanged += OnSettingsChanged;
         Activated += OnWindowActivated;
+        RefreshModeButton();
 
         _activeTabIndex = initialTabIndex is >= 0 and <= 3 ? initialTabIndex : 0;
         if ((!settingsStore.Current.HasCompletedFirstRun || !_firstRunBanner.HasAnyProviderReady())
@@ -250,6 +253,7 @@ public partial class SettingsWindow : Window
         }
 
         WindowChromeHelper.ApplyThemeTitleBar(this, _settingsStore.Current.Appearance);
+        RefreshModeButton();
         if (_showingGuide)
         {
             _firstRunBanner.RefreshState(_reopenedGuideFromHelp);
@@ -277,6 +281,33 @@ public partial class SettingsWindow : Window
 
         button.SetResourceReference(ForegroundProperty, "TextSecondaryBrush");
         button.FontWeight = FontWeights.Normal;
+    }
+
+    private void RefreshModeButton()
+    {
+        UnfoldMode mode = _settingsStore.Current.ActiveMode;
+        ModePalette palette = ModeVisuals.Get(mode);
+        UnfoldMode nextMode = mode == UnfoldMode.Explain ? UnfoldMode.Dictionary : UnfoldMode.Explain;
+        ModePalette nextPalette = ModeVisuals.Get(nextMode);
+
+        ModeLogoImage.Source = ModeIconFactory.CreateSealIcon(mode);
+        ModeLabelText.Text = palette.Label;
+        string description = $"{palette.Label} mode. Click to switch to {nextPalette.Label}.";
+        ModeToggleButton.ToolTip = description;
+        AutomationProperties.SetName(ModeToggleButton, description);
+    }
+
+    private void ModeToggleButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        _settingsStore.Update(static s => s with
+        {
+            ActiveMode = s.ActiveMode == UnfoldMode.Explain ? UnfoldMode.Dictionary : UnfoldMode.Explain,
+        });
     }
 
     private void GeneralTabButton_Click(object sender, RoutedEventArgs e)

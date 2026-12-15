@@ -11,7 +11,6 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using Microsoft.Win32;
 using Unfold.Dictionary;
-using Unfold.Models;
 using Unfold.Storage;
 
 namespace Unfold.UI.Dictionary;
@@ -23,7 +22,6 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
     private const string DefaultSourceCode = "en";
     private const string DefaultTargetCode = "pt";
 
-    private readonly SettingsStore _settingsStore;
     private readonly DictionaryPackManager _packManager;
 
     // Apart from _operationCts so closing Settings stops the fetch independently of installs.
@@ -41,15 +39,14 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
 
     public DictionarySettingsPanel(SettingsStore settingsStore, DictionaryPackManager packManager)
     {
-        _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
+        ArgumentNullException.ThrowIfNull(settingsStore);
         _packManager = packManager ?? throw new ArgumentNullException(nameof(packManager));
 
         InitializeComponent();
 
-        _settingsStore.SettingsChanged += OnSettingsChanged;
         _packManager.PacksChanged += OnPacksChanged;
+        _packManager.UpgradeStatesChanged += OnUpgradeStatesChanged;
 
-        RefreshFromSettings();
         RefreshPacks();
         PopulateWiktionaryLanguages(DefaultSourceCode, DefaultTargetCode);
 
@@ -59,23 +56,6 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
 
     public void RefreshFromSettings()
     {
-        if (_isDisposed)
-        {
-            return;
-        }
-
-        UnfoldMode mode = _settingsStore.Current.ActiveMode;
-        _isLoading = true;
-        try
-        {
-            ModeComboBox.SelectedItem = ModeComboBox.Items
-                .OfType<ComboBoxItem>()
-                .FirstOrDefault(item => item.Tag is UnfoldMode itemMode && itemMode == mode);
-        }
-        finally
-        {
-            _isLoading = false;
-        }
     }
 
     public void Dispose()
@@ -86,8 +66,8 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
         }
 
         _isDisposed = true;
-        _settingsStore.SettingsChanged -= OnSettingsChanged;
         _packManager.PacksChanged -= OnPacksChanged;
+        _packManager.UpgradeStatesChanged -= OnUpgradeStatesChanged;
 
         _catalogCts.Cancel();
         _catalogCts.Dispose();
@@ -103,11 +83,11 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
         cts.Dispose();
     }
 
-    private void OnSettingsChanged(AppSettings _) => ScheduleOnUiThread(RefreshFromSettings);
-
     private void OnPacksChanged() => ScheduleOnUiThread(RefreshPacks);
 
-    // Both events can be raised from background threads (pack installs finish off the UI thread).
+    private void OnUpgradeStatesChanged() => ScheduleOnUiThread(RefreshInstalledPacks);
+
+    // PacksChanged can be raised from background threads (pack installs finish off the UI thread).
     private void ScheduleOnUiThread(Action action)
     {
         if (_isDisposed || Dispatcher.HasShutdownStarted)
@@ -134,11 +114,27 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
                     && string.Equals(manifest.Id, pack.Id, StringComparison.OrdinalIgnoreCase))))
             .ToArray();
 
-        InstalledPacksList.ItemsSource = installed.Select(InstalledPackRow.From).ToArray();
+        InstalledPacksList.ItemsSource = installed
+            .Select(pack => InstalledPackRow.From(pack, _packManager.GetUpgradeState(pack.Id)))
+            .ToArray();
         InstalledSection.Visibility = installed.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         _installedPackIds = installed.Select(manifest => manifest.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         RefreshSelectedPair();
         ApplyOperationState();
+    }
+
+    private void RefreshInstalledPacks()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        IReadOnlyList<DictionaryPackManifest> installed = _packManager.GetInstalledPacks();
+        InstalledPacksList.ItemsSource = installed
+            .Select(pack => InstalledPackRow.From(pack, _packManager.GetUpgradeState(pack.Id)))
+            .ToArray();
+        InstalledSection.Visibility = installed.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async Task LoadWiktionaryCatalogAsync(CancellationToken cancellationToken)
@@ -249,8 +245,8 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
         }
 
         string packId = WiktionaryCatalogClient.BuildPackId(pair.SourceCode, pair.TargetCode);
-        await RunOperationAsync(new PackOperation("Preparing download...", "Installed", (progress, token) =>
-            _packManager.InstallRemotePackAsync(packId, pair.DownloadUrl, null, isStarterPack: false, progress, token)));
+        await RunOperationAsync(new PackOperation("Preparing download...", "Installed", async (progress, token) =>
+            await _packManager.InstallRemotePackAsync(packId, pair.DownloadUrl, null, isStarterPack: false, progress, token)));
     }
 
     private void ApplyOperationState()
@@ -260,19 +256,6 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
         WiktionaryCard.IsEnabled = !isBusy;
         AddDictionaryButton.IsEnabled = !isBusy;
         OperationPanel.Visibility = isBusy ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void ModeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_isLoading || _isDisposed || ModeComboBox.SelectedItem is not ComboBoxItem { Tag: UnfoldMode mode })
-        {
-            return;
-        }
-
-        if (_settingsStore.Current.ActiveMode != mode)
-        {
-            _settingsStore.Update(s => s with { ActiveMode = mode });
-        }
     }
 
     private async void InstallStarterButton_Click(object sender, RoutedEventArgs e)
@@ -286,7 +269,7 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
             new PackOperation(
                 "Preparing download...",
                 "Installed",
-                (progress, token) => _packManager.InstallStarterPackAsync(packId, progress, token)));
+                async (progress, token) => await _packManager.InstallStarterPackAsync(packId, progress, token)));
     }
 
     private async void AddDictionaryButton_Click(object sender, RoutedEventArgs e)
@@ -304,7 +287,12 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
             Multiselect = false,
         };
 
-        if (dialog.ShowDialog() != true || string.IsNullOrWhiteSpace(dialog.FileName))
+        if (dialog.ShowDialog(Window.GetWindow(this)) != true || string.IsNullOrWhiteSpace(dialog.FileName))
+        {
+            return;
+        }
+
+        if (_isDisposed || _operationCts is not null)
         {
             return;
         }
@@ -314,7 +302,7 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
             new PackOperation(
                 "Reading dictionary...",
                 "Imported",
-                (progress, token) => _packManager.ImportCustomZipAsync(zipPath, progress, token)));
+                async (progress, token) => await _packManager.ImportCustomZipAsync(zipPath, progress, token)));
     }
 
     private async Task RunOperationAsync(PackOperation operation)
@@ -333,10 +321,10 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
         try
         {
             // Progress<T> captures the UI synchronization context, so reports arrive on the UI thread.
-            DictionaryPackManifest manifest = await operation.Run(
+            DictionaryPackManifest? manifest = await operation.Run(
                 new Progress<DictionaryDownloadProgress>(OnOperationProgress),
                 cts.Token);
-            if (!_isDisposed)
+            if (!_isDisposed && manifest is not null)
             {
                 ShowInfo($"{operation.SuccessVerb} {manifest.Title}.");
             }
@@ -419,6 +407,53 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
         RefreshPacks();
     }
 
+    private async void RetryPackUpgrade_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isDisposed || _operationCts is not null || sender is not Button { Tag: string packId })
+        {
+            return;
+        }
+
+        await RunOperationAsync(
+            new PackOperation(
+                "Upgrading dictionary...",
+                "Upgraded",
+                (progress, token) => _packManager.RetryUpgradeAsync(packId, progress, token)));
+    }
+
+    private async void ReselectPackArchive_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isDisposed || _operationCts is not null || sender is not Button { Tag: string packId })
+        {
+            return;
+        }
+
+        var dialog = new OpenFileDialog
+        {
+            Title = "Reselect Yomitan Dictionary Archive",
+            Filter = "Yomitan dictionary archives (*.zip)|*.zip",
+            CheckFileExists = true,
+            Multiselect = false,
+        };
+
+        if (dialog.ShowDialog(Window.GetWindow(this)) != true || string.IsNullOrWhiteSpace(dialog.FileName))
+        {
+            return;
+        }
+
+        if (_isDisposed || _operationCts is not null)
+        {
+            return;
+        }
+
+        string zipPath = dialog.FileName;
+        await RunOperationAsync(
+            new PackOperation(
+                "Upgrading dictionary...",
+                "Upgraded",
+                async (progress, token) => await _packManager.UpgradeManualPackFromZipAsync(packId, zipPath, progress, token)));
+    }
+
     private void RemovePackButton_Click(object sender, RoutedEventArgs e)
     {
         if (_isDisposed || sender is not Button { Tag: string packId })
@@ -474,5 +509,5 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
     private sealed record PackOperation(
         string InitialStage,
         string SuccessVerb,
-        Func<IProgress<DictionaryDownloadProgress>, CancellationToken, Task<DictionaryPackManifest>> Run);
+        Func<IProgress<DictionaryDownloadProgress>, CancellationToken, Task<DictionaryPackManifest?>> Run);
 }

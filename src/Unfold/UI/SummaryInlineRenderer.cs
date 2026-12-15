@@ -101,16 +101,8 @@ internal static class SummaryInlineRenderer
         }
     }
 
-    public static string? TryExtractWordAtPoint(TextBlock textBlock, Point localPoint)
+    public static string? TryExtractWordAtPosition(TextPointer position)
     {
-        ArgumentNullException.ThrowIfNull(textBlock);
-
-        TextPointer? position = textBlock.GetPositionFromPoint(localPoint, snapToText: false);
-        if (position is null)
-        {
-            return null;
-        }
-
         // Bionic Reading splits words across adjacent Runs and related terms live inside Spans,
         // so walk across inline boundaries to reconstruct the full word under the pointer.
         string prefix = CollectWordChars(position, LogicalDirection.Backward);

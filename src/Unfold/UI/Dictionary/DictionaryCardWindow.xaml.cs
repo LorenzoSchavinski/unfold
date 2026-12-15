@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Text;
 using System.Windows;
@@ -19,10 +20,9 @@ public partial class DictionaryCardWindow : Window
     private const int KanjiHoverDelayMs = 180;
     private const int MaxKanjiMeanings = 5;
 
-    // Same appearance scaling PopupCardLayoutHelper.ApplyAppearance gives PopupCardWindow.
     private const double MaxWidthSlack = 24.0;
     private const double BodyLineHeightRatio = 1.48;
-    private const double HeadwordSizeBoost = 1.5;
+    private const double HeadwordLineHeightRatio = 1.38;
     private const double KanjiGlyphSizeRatio = 2.05;
 
     private const string Separator = " · ";
@@ -36,6 +36,10 @@ public partial class DictionaryCardWindow : Window
     private DictionaryLookupResult? _currentResult;
     private string? _currentSurface;
     private IReadOnlyList<DictionaryPackOption>? _currentPacks;
+    private FormattedPackView? _currentPackView;
+    private string _currentCardExpression = string.Empty;
+    private string _currentCardReading = string.Empty;
+    private bool _isExpanded;
     private string? _kanjiTabCharacter;
     private string? _pendingHoverKanji;
     private bool _hasPlayedEntrance;
@@ -72,12 +76,21 @@ public partial class DictionaryCardWindow : Window
         MaxWidth = clean.PopupWidth + MaxWidthSlack;
         FontFamily = ThemeApplicator.CreateFontFamily(clean.FontFamily);
 
-        // Body styles read these keys through DynamicResource, so rendered entries restyle in place.
-        Resources["BodyFontSize"] = clean.PopupFontSize;
-        Resources["BodyLineHeight"] = Math.Round(clean.PopupFontSize * BodyLineHeightRatio);
+        double bodySize = clean.PopupFontSize;
+        double headwordSize = bodySize + 2.0;
+        double readingSize = Math.Max(13.0, bodySize);
+        Resources["BodyFontSize"] = bodySize;
+        Resources["BodyLineHeight"] = Math.Round(bodySize * BodyLineHeightRatio);
         Resources["BodyFontWeight"] = ThemeApplicator.ParseFontWeight(clean.PopupFontWeight);
-        Resources["HeadwordFontSize"] = clean.PopupFontSize + HeadwordSizeBoost;
-        Resources["KanjiGlyphFontSize"] = Math.Round(clean.PopupFontSize * KanjiGlyphSizeRatio);
+        Resources["HeadwordFontSize"] = headwordSize;
+        Resources["HeadwordLineHeight"] = Math.Round(headwordSize * HeadwordLineHeightRatio);
+        Resources["ReadingFontSize"] = readingSize;
+        Resources["ReadingLineHeight"] = Math.Round(readingSize * BodyLineHeightRatio);
+        Resources["ReadingChipFontSize"] = Math.Max(13.0, bodySize - 0.5);
+        Resources["CandidatePillFontSize"] = Math.Max(12.5, bodySize - 1.0);
+        Resources["HeadingFontSize"] = Math.Max(11.5, bodySize - 2.0);
+        Resources["WarningChipFontSize"] = Math.Max(10.5, bodySize - 2.5);
+        Resources["KanjiGlyphFontSize"] = Math.Round(bodySize * KanjiGlyphSizeRatio);
     }
 
     public void SetLookupResult(DictionaryLookupResult result)
@@ -132,6 +145,10 @@ public partial class DictionaryCardWindow : Window
     public bool ContainsPhysicalPoint(ScreenPoint physicalPoint) =>
         PopupCardLayoutHelper.ContainsPhysicalPoint(this, physicalPoint);
 
+    internal bool TryGetLookupAtPhysicalPoint(
+        ScreenPoint physicalPoint, [NotNullWhen(true)] out CursorTextSpan? span, out string term) =>
+        DictionaryCardHitTester.TryGetLookupAtPhysicalPoint(this, physicalPoint, out span, out term);
+
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
@@ -160,6 +177,10 @@ public partial class DictionaryCardWindow : Window
         _currentResult = null;
         _currentSurface = null;
         _currentPacks = null;
+        _currentPackView = null;
+        _currentCardExpression = string.Empty;
+        _currentCardReading = string.Empty;
+        _isExpanded = false;
         LockButton.Visibility = Visibility.Visible;
         WordHeaderPanel.Visibility = Visibility.Visible;
         KanjiHeaderGrid.Visibility = Visibility.Collapsed;
@@ -179,34 +200,36 @@ public partial class DictionaryCardWindow : Window
         FooterContainer.Visibility = Visibility.Collapsed;
     }
 
+    public bool TryActivateWordTab(string term)
+    {
+        if (_currentResult is not { } result) return false;
+        string? surface = result.CandidateSurfaces.FirstOrDefault(s => string.Equals(s, term, StringComparison.OrdinalIgnoreCase));
+        if (surface is null) return false;
+        if (surface != _currentSurface) SelectCandidate(() => ShowSurface(result, surface));
+        return true;
+    }
+
     private void ShowSurface(DictionaryLookupResult result, string surface)
     {
-        // Every candidate surface comes from at least one match, so the list is never empty.
         List<DictionaryTermMatch> surfaceMatches = result.Matches
-            .Where(match => string.Equals(match.MatchedSurface, surface, StringComparison.Ordinal))
+            .Where(m => string.Equals(m.MatchedSurface, surface, StringComparison.Ordinal))
             .ToList();
-        IReadOnlyList<DictionaryPackOption> packs = DictionaryCardContentBuilder.BuildPackOptions(surfaceMatches);
-        string activePackId = packs.Count > 1
-            && s_preferredPackId is not null
-            && packs.Any(pack => string.Equals(pack.PackId, s_preferredPackId, StringComparison.Ordinal))
+        IReadOnlyList<DictionaryPackOption> packs = DictionaryCardContentBuilder.BuildPackOptions(surfaceMatches, result.Packs);
+        string activePackId = packs.Count > 1 && s_preferredPackId is not null
+            && packs.Any(p => string.Equals(p.PackId, s_preferredPackId, StringComparison.Ordinal))
             ? s_preferredPackId
             : packs[0].PackId;
         ShowPack(result, surface, packs, activePackId);
     }
 
-    private void ShowPack(
-        DictionaryLookupResult result,
-        string surface,
-        IReadOnlyList<DictionaryPackOption> packs,
-        string activePackId)
+    private void ShowPack(DictionaryLookupResult result, string surface, IReadOnlyList<DictionaryPackOption> packs, string activePackId)
     {
         ResetContent();
         _currentResult = result;
         _currentSurface = surface;
         _currentPacks = packs;
 
-        DictionaryPackOption activePack = packs.First(
-            pack => string.Equals(pack.PackId, activePackId, StringComparison.Ordinal));
+        DictionaryPackOption activePack = packs.First(p => string.Equals(p.PackId, activePackId, StringComparison.Ordinal));
         DictionaryTermMatch primary = activePack.Entries[0];
 
         RenderHeadword(primary.Expression, primary.Reading);
@@ -217,14 +240,32 @@ public partial class DictionaryCardWindow : Window
             InflectionPill.Visibility = Visibility.Visible;
         }
 
-        DictionaryCardContentBuilder.RenderEntries(
-            EntriesPanel, activePack.Entries, primary.Expression, primary.Reading, Resources);
+        _currentCardExpression = primary.Expression;
+        _currentCardReading = primary.Reading;
+        _currentPackView = DictionarySenseFormatter.FormatPackView(
+            activePack.Entries, activePack.PackMatch, primary.Expression, primary.Reading);
+        RenderCurrentPackView();
         EntriesScroll.Visibility = Visibility.Visible;
 
         DictionaryCardContentBuilder.RenderFooterPacks(
             FooterPacksPanel, FooterText, packs, activePack.PackId, SelectPack, Resources);
         FooterContainer.Visibility = packs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         EntriesScroll.ScrollToTop();
+    }
+
+    private void RenderCurrentPackView()
+    {
+        if (_currentPackView is null) return;
+        DictionaryCardContentBuilder.RenderPackView(
+            EntriesPanel, _currentPackView, _isExpanded, _currentCardExpression, _currentCardReading, ToggleExpand, Resources);
+    }
+
+    private void ToggleExpand()
+    {
+        if (_currentPackView is null) return;
+        _isExpanded = !_isExpanded;
+        RenderCurrentPackView();
+        ContentChanged?.Invoke(this);
     }
 
     private void SelectPack(string packId)
@@ -238,6 +279,7 @@ public partial class DictionaryCardWindow : Window
     private void ShowLookupKanji(DictionaryLookupResult result, DictionaryKanjiMatch kanji)
     {
         RenderKanji(kanji);
+        _currentResult = result;
         RenderCandidateStrip(result, activeSurface: null);
     }
 

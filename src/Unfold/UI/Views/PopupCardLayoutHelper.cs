@@ -1,6 +1,7 @@
 using System;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -105,22 +106,24 @@ internal static class PopupCardLayoutHelper
     private static bool TryExtractWordFromTextBlock(TextBlock textBlock, Point screenPoint, out string word)
     {
         word = string.Empty;
+        if (TextPositionAt(textBlock, screenPoint) is not TextPointer position ||
+            SummaryInlineRenderer.TryExtractWordAtPosition(position) is not { } extracted) return false;
+        word = extracted;
+        return true;
+    }
+
+    internal static TextPointer? TextPositionAt(TextBlock textBlock, Point screenPoint)
+    {
         if (!textBlock.IsVisible || textBlock.ActualWidth <= 0 || textBlock.ActualHeight <= 0 ||
             PresentationSource.FromVisual(textBlock) is null)
-            return false;
+            return null;
 
         Point localPoint = textBlock.PointFromScreen(screenPoint);
         if (localPoint.X < 0 || localPoint.Y < 0 ||
             localPoint.X > textBlock.ActualWidth || localPoint.Y > textBlock.ActualHeight)
-            return false;
+            return null;
 
-        if (SummaryInlineRenderer.TryExtractWordAtPoint(textBlock, localPoint) is { } extracted)
-        {
-            word = extracted;
-            return true;
-        }
-
-        return false;
+        return textBlock.GetPositionFromPoint(localPoint, snapToText: false);
     }
 
     internal static void StartPulse(UIElement element)
