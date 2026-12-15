@@ -3,8 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -19,9 +17,6 @@ namespace Unfold.UI.Dictionary;
 public partial class DictionaryCardWindow : Window
 {
     private const int KanjiHoverDelayMs = 180;
-    private const int MaxEntries = 4;
-    private const int MaxTagsPerEntry = 4;
-    private const int MaxGlossesPerEntry = 6;
     private const int MaxKanjiMeanings = 5;
 
     // Same appearance scaling PopupCardLayoutHelper.ApplyAppearance gives PopupCardWindow.
@@ -31,12 +26,16 @@ public partial class DictionaryCardWindow : Window
     private const double KanjiGlyphSizeRatio = 2.05;
 
     private const string Separator = " · ";
-    private const string PackSeparator = "; ";
     private const string NoticeFallbackTitle = "Notice";
     private const string NoMatchMessage = "No dictionary entry found.";
     private const string NoPacksMessage = "No dictionary packs are enabled.";
 
+    private static string? s_preferredPackId;
+
     private readonly DispatcherTimer _kanjiHoverTimer;
+    private DictionaryLookupResult? _currentResult;
+    private string? _currentSurface;
+    private IReadOnlyList<DictionaryPackOption>? _currentPacks;
     private string? _kanjiTabCharacter;
     private string? _pendingHoverKanji;
     private bool _hasPlayedEntrance;
@@ -113,7 +112,7 @@ public partial class DictionaryCardWindow : Window
         HeadwordText.Inlines.Add(new Run(string.IsNullOrWhiteSpace(title) ? NoticeFallbackTitle : title));
         NoticeText.Text = message;
         NoticeText.Visibility = Visibility.Visible;
-        PopupCardLayoutHelper.ApplyNoticeChrome(LockButton, LockProgressTrack, LockProgressScale);
+        PopupCardLayoutHelper.ApplyNoticeChrome(LockButton, LockSweepBorder);
     }
 
     public void SetLocked(bool locked)
@@ -121,11 +120,11 @@ public partial class DictionaryCardWindow : Window
         bool wasLocked = IsLocked;
         IsLocked = locked;
         PopupCardLayoutHelper.ApplyLockedChrome(
-            CardBorder, LockButton, LockProgressTrack, LockProgressScale, locked, wasLocked);
+            CardBorder, LockButton, LockSweepBorder, locked, wasLocked);
     }
 
     public void SetLockProgress(double fraction) =>
-        PopupMotionHelper.SetLockProgressVisual(LockProgressTrack, LockProgressScale, IsLocked ? 0.0 : fraction);
+        PopupMotionHelper.SetLockProgressVisual(LockSweepBorder, CardBorder, IsLocked ? 0.0 : fraction);
 
     public bool TryGetPhysicalBounds(out Rect physicalBounds, out double dpiScale) =>
         PopupCardLayoutHelper.TryGetPhysicalBounds(this, out physicalBounds, out dpiScale);
@@ -158,6 +157,9 @@ public partial class DictionaryCardWindow : Window
     {
         StopPendingKanjiHover();
         _isNoticeMode = false;
+        _currentResult = null;
+        _currentSurface = null;
+        _currentPacks = null;
         LockButton.Visibility = Visibility.Visible;
         WordHeaderPanel.Visibility = Visibility.Visible;
         KanjiHeaderGrid.Visibility = Visibility.Collapsed;
@@ -171,19 +173,41 @@ public partial class DictionaryCardWindow : Window
         EntriesPanel.Children.Clear();
         EntriesScroll.Visibility = Visibility.Collapsed;
         KanjiPanel.Visibility = Visibility.Collapsed;
+        FooterPacksPanel.Children.Clear();
+        FooterPacksPanel.Visibility = Visibility.Collapsed;
+        FooterText.Visibility = Visibility.Collapsed;
         FooterContainer.Visibility = Visibility.Collapsed;
     }
 
     private void ShowSurface(DictionaryLookupResult result, string surface)
     {
-        ResetContent();
-
         // Every candidate surface comes from at least one match, so the list is never empty.
-        List<DictionaryTermMatch> entries = result.Matches
+        List<DictionaryTermMatch> surfaceMatches = result.Matches
             .Where(match => string.Equals(match.MatchedSurface, surface, StringComparison.Ordinal))
-            .Take(MaxEntries)
             .ToList();
-        DictionaryTermMatch primary = entries[0];
+        IReadOnlyList<DictionaryPackOption> packs = DictionaryCardContentBuilder.BuildPackOptions(surfaceMatches);
+        string activePackId = packs.Count > 1
+            && s_preferredPackId is not null
+            && packs.Any(pack => string.Equals(pack.PackId, s_preferredPackId, StringComparison.Ordinal))
+            ? s_preferredPackId
+            : packs[0].PackId;
+        ShowPack(result, surface, packs, activePackId);
+    }
+
+    private void ShowPack(
+        DictionaryLookupResult result,
+        string surface,
+        IReadOnlyList<DictionaryPackOption> packs,
+        string activePackId)
+    {
+        ResetContent();
+        _currentResult = result;
+        _currentSurface = surface;
+        _currentPacks = packs;
+
+        DictionaryPackOption activePack = packs.First(
+            pack => string.Equals(pack.PackId, activePackId, StringComparison.Ordinal));
+        DictionaryTermMatch primary = activePack.Entries[0];
 
         RenderHeadword(primary.Expression, primary.Reading);
         RenderCandidateStrip(result, surface);
@@ -193,11 +217,22 @@ public partial class DictionaryCardWindow : Window
             InflectionPill.Visibility = Visibility.Visible;
         }
 
-        RenderEntries(entries);
-        SetFooter(string.Join(
-            PackSeparator,
-            entries.DistinctBy(entry => entry.PackId).Select(entry => FormatPack(entry.PackTitle, entry.PackAttribution))));
+        DictionaryCardContentBuilder.RenderEntries(
+            EntriesPanel, activePack.Entries, primary.Expression, primary.Reading, Resources);
+        EntriesScroll.Visibility = Visibility.Visible;
+
+        DictionaryCardContentBuilder.RenderFooterPacks(
+            FooterPacksPanel, FooterText, packs, activePack.PackId, SelectPack, Resources);
+        FooterContainer.Visibility = packs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         EntriesScroll.ScrollToTop();
+    }
+
+    private void SelectPack(string packId)
+    {
+        if (_currentResult is null || _currentSurface is null || _currentPacks is null) return;
+        s_preferredPackId = packId;
+        ShowPack(_currentResult, _currentSurface, _currentPacks, packId);
+        ContentChanged?.Invoke(this);
     }
 
     private void ShowLookupKanji(DictionaryLookupResult result, DictionaryKanjiMatch kanji)
@@ -216,19 +251,19 @@ public partial class DictionaryCardWindow : Window
         KanjiGlyphText.Text = entry.Character;
         KanjiMeaningsText.Text = string.Join(", ", entry.Meanings.Take(MaxKanjiMeanings));
 
-        FillReadingRow(OnRow, OnChips, entry.Onyomi);
-        FillReadingRow(KunRow, KunChips, entry.Kunyomi);
+        DictionaryCardContentBuilder.FillReadingRow(OnRow, OnChips, entry.Onyomi, Resources);
+        DictionaryCardContentBuilder.FillReadingRow(KunRow, KunChips, entry.Kunyomi, Resources);
 
         StatsPanel.Children.Clear();
-        if (entry.Strokes is int strokes) StatsPanel.Children.Add(CreateChip($"Strokes {strokes}", "StatChipTextStyle"));
-        if (entry.Grade is int grade) StatsPanel.Children.Add(CreateChip($"Grade {grade}", "StatChipTextStyle"));
-        if (entry.Frequency is int frequency) StatsPanel.Children.Add(CreateChip($"Freq #{frequency}", "StatChipTextStyle"));
+        if (entry.Strokes is int strokes) StatsPanel.Children.Add(DictionaryCardContentBuilder.CreateChip($"Strokes {strokes}", "StatChipTextStyle", Resources));
+        if (entry.Grade is int grade) StatsPanel.Children.Add(DictionaryCardContentBuilder.CreateChip($"Grade {grade}", "StatChipTextStyle", Resources));
+        if (entry.Frequency is int frequency) StatsPanel.Children.Add(DictionaryCardContentBuilder.CreateChip($"Freq #{frequency}", "StatChipTextStyle", Resources));
         bool hasStats = StatsPanel.Children.Count > 0;
         StatsPanel.Visibility = hasStats ? Visibility.Visible : Visibility.Collapsed;
 
         bool hasDetails = hasStats || entry.Onyomi.Length > 0 || entry.Kunyomi.Length > 0;
         KanjiPanel.Visibility = hasDetails ? Visibility.Visible : Visibility.Collapsed;
-        SetFooter(FormatPack(match.PackTitle, match.PackAttribution));
+        SetFooter(DictionaryCardContentBuilder.FormatKanjiFooter(match.PackTitle, match.PackAttribution));
     }
 
     // A null activeSurface marks the hovered kanji tab as the selected one.
@@ -241,28 +276,27 @@ public partial class DictionaryCardWindow : Window
         foreach (string surface in result.CandidateSurfaces)
         {
             bool isActive = string.Equals(surface, activeSurface, StringComparison.Ordinal);
-            CandidateStrip.Children.Add(CreatePill(surface, isActive, () => ShowSurface(result, surface)));
+            CandidateStrip.Children.Add(DictionaryCardContentBuilder.CreatePill(
+                surface, isActive, () => SelectCandidate(() => ShowSurface(result, surface)), Resources));
         }
 
         if (kanjiTab is not null)
         {
-            CandidateStrip.Children.Add(CreatePill(
-                $"Kanji: {kanjiTab.Entry.Character}", activeSurface is null, () => ShowLookupKanji(result, kanjiTab)));
+            CandidateStrip.Children.Add(DictionaryCardContentBuilder.CreatePill(
+                $"Kanji: {kanjiTab.Entry.Character}",
+                activeSurface is null,
+                () => SelectCandidate(() => ShowLookupKanji(result, kanjiTab)),
+                Resources));
         }
 
         CandidateStrip.Visibility = Visibility.Visible;
     }
 
-    private ToggleButton CreatePill(string label, bool isActive, Action select)
+    // Switching tabs can change card height, so the manager re-clamps the card to the monitor.
+    private void SelectCandidate(Action select)
     {
-        var pill = new ToggleButton { Style = LocalStyle("CandidatePillStyle"), Content = label, IsChecked = isActive };
-        // Switching tabs can change card height, so the manager re-clamps the card to the monitor.
-        pill.Click += (_, _) =>
-        {
-            select();
-            ContentChanged?.Invoke(this);
-        };
-        return pill;
+        select();
+        ContentChanged?.Invoke(this);
     }
 
     private void RenderHeadword(string expression, string reading)
@@ -284,7 +318,7 @@ public partial class DictionaryCardWindow : Window
 
         if (plainStart < expression.Length) HeadwordText.Inlines.Add(new Run(expression[plainStart..]));
 
-        bool showReading = IsDistinctReading(expression, reading);
+        bool showReading = DictionaryCardContentBuilder.IsDistinctReading(expression, reading);
         ReadingText.Text = showReading ? reading : string.Empty;
         ReadingText.Visibility = showReading ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -298,85 +332,15 @@ public partial class DictionaryCardWindow : Window
         return run;
     }
 
-    private void RenderEntries(List<DictionaryTermMatch> entries)
-    {
-        bool showEntryHeaders = entries.Count > 1;
-        for (int i = 0; i < entries.Count; i++)
-        {
-            DictionaryTermMatch entry = entries[i];
-            var body = new StackPanel();
-            if (showEntryHeaders) body.Children.Add(CreateEntryHeader(entry));
-            if (entry.Tags.Count > 0) body.Children.Add(CreateTagRow(entry.Tags));
-
-            int glossCount = Math.Min(entry.Glosses.Count, MaxGlossesPerEntry);
-            for (int g = 0; g < glossCount; g++) body.Children.Add(CreateGlossRow(g + 1, entry.Glosses[g]));
-
-            var container = new Border { Child = body };
-            if (i > 0) container.Style = LocalStyle("EntryDividerStyle");
-            EntriesPanel.Children.Add(container);
-        }
-
-        EntriesScroll.Visibility = Visibility.Visible;
-    }
-
-    private TextBlock CreateEntryHeader(DictionaryTermMatch entry)
-    {
-        var header = new TextBlock { Style = LocalStyle("EntryHeaderTextStyle") };
-        header.Inlines.Add(new Run(entry.Expression));
-        if (!IsDistinctReading(entry.Expression, entry.Reading)) return header;
-
-        var reading = new Run(" " + entry.Reading) { FontWeight = FontWeights.Normal };
-        reading.SetResourceReference(TextElement.ForegroundProperty, "AccentTermBrush");
-        header.Inlines.Add(reading);
-        return header;
-    }
-
-    private WrapPanel CreateTagRow(IReadOnlyList<string> tags)
-    {
-        var row = new WrapPanel { Style = LocalStyle("TagRowStyle") };
-        foreach (string tag in tags.Take(MaxTagsPerEntry)) row.Children.Add(CreateChip(tag, "TagChipTextStyle"));
-        return row;
-    }
-
-    private Grid CreateGlossRow(int number, string gloss)
-    {
-        var row = new Grid();
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition());
-        var glossText = new TextBlock { Style = LocalStyle("GlossTextStyle"), Text = gloss };
-        Grid.SetColumn(glossText, 1);
-        row.Children.Add(new TextBlock { Style = LocalStyle("GlossNumberTextStyle"), Text = $"{number}." });
-        row.Children.Add(glossText);
-        return row;
-    }
-
-    private void FillReadingRow(UIElement row, Panel chips, string[] readings)
-    {
-        chips.Children.Clear();
-        foreach (string reading in readings) chips.Children.Add(CreateChip(reading, "ReadingChipTextStyle"));
-        row.Visibility = readings.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private Border CreateChip(string text, string textStyleKey) => new()
-    {
-        Style = LocalStyle("ChipStyle"),
-        Child = new TextBlock { Style = LocalStyle(textStyleKey), Text = text }
-    };
-
-    private Style LocalStyle(string key) => (Style)Resources[key];
-
     private void SetFooter(string text)
     {
+        FooterPacksPanel.Children.Clear();
+        FooterPacksPanel.Visibility = Visibility.Collapsed;
         FooterText.Text = text;
         FooterText.ToolTip = text;
+        FooterText.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         FooterContainer.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
-
-    private static string FormatPack(string title, string attribution) =>
-        string.IsNullOrWhiteSpace(attribution) ? title : title + Separator + attribution;
-
-    private static bool IsDistinctReading(string expression, string reading) =>
-        reading.Length > 0 && !string.Equals(reading, expression, StringComparison.Ordinal);
 
     private void KanjiRun_MouseEnter(object sender, MouseEventArgs e)
     {

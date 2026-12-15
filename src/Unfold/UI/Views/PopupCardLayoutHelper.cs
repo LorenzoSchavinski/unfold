@@ -222,24 +222,21 @@ internal static class PopupCardLayoutHelper
             : "Mark as known and close";
     }
 
-    internal static void ApplyNoticeChrome(
+    public static void ApplyNoticeChrome(
         Button lockButton,
-        UIElement lockProgressTrack,
-        ScaleTransform lockProgressScale)
+        Border lockSweepBorder)
     {
         ArgumentNullException.ThrowIfNull(lockButton);
-        ArgumentNullException.ThrowIfNull(lockProgressTrack);
-        ArgumentNullException.ThrowIfNull(lockProgressScale);
+        ArgumentNullException.ThrowIfNull(lockSweepBorder);
 
         lockButton.Visibility = Visibility.Collapsed;
-        PopupMotionHelper.SetLockProgressVisual(lockProgressTrack, lockProgressScale, 0.0);
+        PopupMotionHelper.SetLockProgressVisual(lockSweepBorder, lockSweepBorder, 0.0);
     }
 
-    internal static void ApplyLockedChrome(
+    public static void ApplyLockedChrome(
         Border cardBorder,
         Button lockButton,
-        UIElement lockProgressTrack,
-        ScaleTransform lockProgressScale,
+        Border lockSweepBorder,
         bool locked,
         bool wasLocked)
     {
@@ -251,7 +248,7 @@ internal static class PopupCardLayoutHelper
         lockButton.SetResourceReference(Control.ForegroundProperty, locked ? "AccentMintBrush" : "TextPrimaryBrush");
         if (locked)
         {
-            PopupMotionHelper.SetLockProgressVisual(lockProgressTrack, lockProgressScale, 0.0);
+            PopupMotionHelper.SetLockProgressVisual(lockSweepBorder, cardBorder, 0.0);
             if (!wasLocked) PopupMotionHelper.PlayLockPulse(cardBorder, lockButton);
         }
     }

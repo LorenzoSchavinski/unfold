@@ -87,7 +87,7 @@ public partial class PopupCardWindow : Window
     {
         ResetToStatus(title, "Notice", guidance ?? string.Empty, "TextSecondaryBrush");
         _isNoticeMode = true;
-        PopupCardLayoutHelper.ApplyNoticeChrome(LockButton, LockProgressTrack, LockProgressScale);
+        PopupCardLayoutHelper.ApplyNoticeChrome(LockButton, LockSweepBorder);
     }
 
     public void SetStreamingSummary(string term, string partialSummary, AppSettings settings)
@@ -258,11 +258,11 @@ public partial class PopupCardWindow : Window
         bool wasLocked = IsLocked;
         IsLocked = locked;
         PopupCardLayoutHelper.ApplyLockedChrome(
-            CardBorder, LockButton, LockProgressTrack, LockProgressScale, locked, wasLocked);
+            CardBorder, LockButton, LockSweepBorder, locked, wasLocked);
     }
 
     public void SetLockProgress(double progress01) =>
-        PopupMotionHelper.SetLockProgressVisual(LockProgressTrack, LockProgressScale, IsLocked ? 0.0 : progress01);
+        PopupMotionHelper.SetLockProgressVisual(LockSweepBorder, CardBorder, IsLocked ? 0.0 : progress01);
 
     internal bool TryGetPhysicalBounds(out Rect bounds, out double dpiScale) =>
         PopupCardLayoutHelper.TryGetPhysicalBounds(this, out bounds, out dpiScale);
