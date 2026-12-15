@@ -150,7 +150,7 @@ public sealed class PopupStackManager : IDisposable
         s.DragEndedHandler = pt =>
         {
             s.IsDragging = false; s.ClampAnchorPoint = pt; Clamp(s); SyncWatch();
-            if (!s.IsLocked && !s.IsTransientNotice && _settings.Current.PopupLockMode != LockMode.ClickOrKey &&
+            if (!s.IsLocked && !s.IsTransientNotice && _settings.Current.AutoPinEnabled &&
                 IsPointerInsideSlot(s, GetCursorPhysicalPoint())) OnEnter(s.Window);
         };
 
@@ -204,8 +204,7 @@ public sealed class PopupStackManager : IDisposable
             CloseSlotAndUnpinnedDescendants(s);
             return;
         }
-        LockMode mode = _settings.Current.PopupLockMode;
-        if (mode == LockMode.ClickOrKey || mode == LockMode.Both) { s.SetLocked(true); SyncWatch(); }
+        s.SetLocked(true); SyncWatch();
     }
 
     private void OnMarkKnown(PopupCardWindow w)
@@ -273,7 +272,7 @@ public sealed class PopupStackManager : IDisposable
     private void OnEnter(PopupCardWindow w)
     {
         if (!TrySlot(w, out PopupSlot s) || s.IsTransientNotice) return;
-        BeginHover(s, _settings.Current.PopupLockMode);
+        BeginHover(s, _settings.Current.AutoPinEnabled);
     }
 
     private void OnLeave(PopupCardWindow w)
@@ -286,6 +285,7 @@ public sealed class PopupStackManager : IDisposable
     private void OnLockTick(PopupSlot s)
     {
         if (!IsLive(s)) { s.StopHoverLock(); return; }
+        if (!_settings.Current.AutoPinEnabled) { s.StopHoverLock(); s.Window.SetLockProgress(0); return; }
         if (AdvanceHoverLock(s, _settings.Current.HoverLockDelayMs)) SyncWatch();
     }
 

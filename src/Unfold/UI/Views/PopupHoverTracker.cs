@@ -11,6 +11,10 @@ internal static class PopupHoverTracker
     internal const double StationaryMoveThresholdDip = 6.0;
     private const double OriginZoneRadiusDip = 36.0;
     private const double CorridorPaddingDip = 12.0;
+    // Overshooting a card edge briefly should not start the dismiss grace.
+    // Window bounds already include the 10 DIP shadow inset around the visible card,
+    // so this adds on top of it for ~66 DIP of slack from the visible edge.
+    private const double LeaveMarginDip = 56.0;
 
     public static bool IsDescendantOf(PopupSlot candidate, PopupSlot ancestor)
     {
@@ -79,7 +83,7 @@ internal static class PopupHoverTracker
             if (slots[i].Parent is { } p && !slots.Contains(p)) slots[i].DetachFromParent();
     }
 
-    public static void BeginHover(PopupSlot s, LockMode mode)
+    public static void BeginHover(PopupSlot s, bool autoPinEnabled)
     {
         TrackPointerMovement(s, PopupSlot.GetCursorPhysicalPoint());
         s.IsPointerInside = true;
@@ -88,7 +92,7 @@ internal static class PopupHoverTracker
         // A card spawning under a still cursor raises a synthetic MouseEnter; only real movement counts as entry.
         if (!s.HasPointerMoved) return;
         s.HasPointerEntered = true;
-        if (!s.IsLocked && !s.IsDragging && (mode == LockMode.HoverHold || mode == LockMode.Both)) s.StartHoverLock();
+        if (!s.IsLocked && !s.IsDragging && autoPinEnabled) s.StartHoverLock();
     }
 
     public static void ClearHover(PopupSlot s) { s.IsPointerInside = false; s.StopHoverLock(); s.Window.SetLockProgress(0); }
@@ -179,6 +183,7 @@ internal static class PopupHoverTracker
         // A still pointer never dismisses: spawn clamping, DPI settling, and async content resizes
         // can all shift the card off a cursor the user has not moved.
         if (!hasPointerMoved) return true;
+        if (physicalBounds is Rect marginBounds && IsWithinLeaveMargin(marginBounds, dpiScale, cursor)) return true;
         if (hasPointerEntered) return false;
         if (IsWithinOriginZone(originPoint, cursor, dpiScale)) return true;
         return physicalBounds is Rect bounds && IsInSafeCorridor(originPoint, bounds, dpiScale, cursor);
@@ -205,6 +210,13 @@ internal static class PopupHoverTracker
     private static bool Contains(Rect bounds, ScreenPoint p) =>
         p.PhysicalX >= bounds.Left && p.PhysicalX <= bounds.Right &&
         p.PhysicalY >= bounds.Top && p.PhysicalY <= bounds.Bottom;
+
+    private static bool IsWithinLeaveMargin(Rect bounds, double dpiScale, ScreenPoint cursor)
+    {
+        double margin = Math.Max(LeaveMarginDip, LeaveMarginDip * dpiScale);
+        return cursor.PhysicalX >= bounds.Left - margin && cursor.PhysicalX <= bounds.Right + margin &&
+               cursor.PhysicalY >= bounds.Top - margin && cursor.PhysicalY <= bounds.Bottom + margin;
+    }
 
     private static bool IsWithinOriginZone(ScreenPoint origin, ScreenPoint cursor, double dpiScale)
     {

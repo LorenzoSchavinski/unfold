@@ -42,13 +42,6 @@ internal static class GeneralSettingsHelper
         HoverModifierKey.Shift
     ];
 
-    internal static readonly LockMode[] LockModes =
-    [
-        LockMode.HoverHold,
-        LockMode.ClickOrKey,
-        LockMode.Both
-    ];
-
     internal static string BuildOcrLanguagesHint(IReadOnlyList<(string Tag, string DisplayName)> installed)
     {
         if (installed.Count == 0)
