@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -21,9 +20,6 @@ public partial class App : Application
 {
     private const string SingleInstanceMutexName = "Local\\Unfold_SingleInstance_Mutex";
     private const string ActivateSettingsEventName = "Local\\Unfold_ActivateSettings_Event";
-    private static readonly string ErrorLogPath = Path.Combine(JsonFileStore.AppDataDirectory, "error.log");
-
-    private readonly object _logLock = new object();
 
     private Mutex? _singleInstanceMutex;
     private bool _ownsMutex;
@@ -31,6 +27,7 @@ public partial class App : Application
     private RegisteredWaitHandle? _activateWaitHandle;
     private CancellationTokenSource? _shutdownCts;
     private SettingsStore? _settingsStore;
+    private DefinitionCacheStore? _cacheStore;
     private ChatHistoryStore? _chatHistoryStore;
     private LocalAiRuntimeManager? _localAiRuntimeManager;
     private LocalAiServerClient? _localAiServerClient;
@@ -90,23 +87,23 @@ public partial class App : Application
         if (_settingsStore.Current.StartWithWindows) StartupRegistrationService.RefreshPathIfEnabled();
 
         var knownWordsStore = new KnownWordsStore();
-        var cacheStore = new DefinitionCacheStore();
+        _cacheStore = new DefinitionCacheStore();
         _chatHistoryStore = new ChatHistoryStore();
         _localAiRuntimeManager = new LocalAiRuntimeManager();
         _localAiServerClient = new LocalAiServerClient(_localAiRuntimeManager);
         _providerRouter = ProviderRouter.CreateDefault(_settingsStore, _localAiRuntimeManager, _localAiServerClient);
-        _lookupService = new UnfoldLookupService(_settingsStore, knownWordsStore, cacheStore, _providerRouter, debugLogStore);
+        _lookupService = new UnfoldLookupService(_settingsStore, knownWordsStore, _cacheStore, _providerRouter, debugLogStore);
         var deepChatService = new DeepChatService(_settingsStore, _providerRouter, debugLogStore);
         _translationService = new TranslationService(debugLogStore, _settingsStore, _localAiRuntimeManager, _localAiServerClient);
         _captureService = ScreenCaptureService.CreateDefault(_settingsStore);
         var regionOcrCapture = new RegionOcrCapture(_settingsStore);
-        _captureRunner = new CaptureLookupRunner(_captureService, regionOcrCapture, _shutdownCts.Token, () => _exiting, Dispatcher, LogError, OnCaptureCompleted);
+        _captureRunner = new CaptureLookupRunner(_captureService, regionOcrCapture, _shutdownCts.Token, () => _exiting, Dispatcher, AppErrorLog.Write, OnCaptureCompleted);
         _popupStackManager = new PopupStackManager(_settingsStore, knownWordsStore, _lookupService, _translationService, _chatHistoryStore);
         _dictionaryPackManager = new DictionaryPackManager();
         var dictionaryLookupService = new DictionaryLookupService(_dictionaryPackManager);
         _dictionaryPopupManager = new DictionaryPopupManager(_settingsStore, dictionaryLookupService);
         var windowHost = new AppWindowHost(
-            _settingsStore, knownWordsStore, cacheStore, _chatHistoryStore, _lookupService, debugLogStore,
+            _settingsStore, knownWordsStore, _cacheStore, _chatHistoryStore, _lookupService, debugLogStore,
             _localAiRuntimeManager, _localAiServerClient, deepChatService, _popupStackManager, _dictionaryPackManager, () => _exiting, RunOnUi);
         _windowHost = windowHost;
         PopupStackManager popupStackManager = _popupStackManager;
@@ -190,13 +187,13 @@ public partial class App : Application
         if (_settingsStore is not null)
         {
             try { _settingsStore.Flush(); }
-            catch (Exception ex) { LogError("Settings flush failed", ex); }
+            catch (Exception ex) { AppErrorLog.Write("Settings flush failed", ex); }
         }
 
         if (_chatHistoryStore is not null)
         {
             try { _chatHistoryStore.Flush(); }
-            catch (Exception ex) { LogError("Chat history flush failed", ex); }
+            catch (Exception ex) { AppErrorLog.Write("Chat history flush failed", ex); }
         }
 
         _inputMonitor?.Dispose();
@@ -207,6 +204,12 @@ public partial class App : Application
         _captureService?.Dispose();
         _translationService?.Dispose();
         _lookupService?.Dispose();
+        if (_cacheStore is not null)
+        {
+            try { _cacheStore.Flush(); }
+            catch (Exception ex) { AppErrorLog.Write("Definition cache flush failed", ex); }
+            _cacheStore.Dispose();
+        }
         _providerRouter?.Dispose();
         _localAiServerClient?.Dispose();
         _localAiRuntimeManager?.Dispose();
@@ -396,20 +399,8 @@ public partial class App : Application
 
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
-        LogError("Unhandled UI exception", e.Exception);
+        AppErrorLog.Write("Unhandled UI exception", e.Exception);
         e.Handled = true;
-    }
-
-    private void LogError(string context, Exception exception)
-    {
-        try
-        {
-            string? directory = Path.GetDirectoryName(ErrorLogPath);
-            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-            string entry = $"[{DateTimeOffset.Now:O}] {context}: {exception}{Environment.NewLine}{Environment.NewLine}";
-            lock (_logLock) File.AppendAllText(ErrorLogPath, entry);
-        }
-        catch { }
     }
 
     private void RunOnUi(Action action)
