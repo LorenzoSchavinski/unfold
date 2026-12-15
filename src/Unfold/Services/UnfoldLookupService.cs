@@ -12,7 +12,6 @@ namespace Unfold.Services;
 
 public sealed class UnfoldLookupService : IDisposable
 {
-    private const int MaxPreloadConcurrency = 1;
     private const int MaxPreloadTerms = 2;
 
     private readonly SettingsStore _settings;
@@ -23,7 +22,7 @@ public sealed class UnfoldLookupService : IDisposable
     private readonly CliRateLimiter _limiter = new();
     private readonly ConcurrentDictionary<string, InFlightLookupEntry> _inFlight = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<InFlightLookupEntry, Action<string>> _status = new();
-    private readonly SemaphoreSlim _preloadGate = new(MaxPreloadConcurrency, MaxPreloadConcurrency);
+    private readonly SpeculativePreloadCoordinator _preloads;
     private readonly CancellationTokenSource _disposeCts = new();
     private int _disposed;
 
@@ -36,6 +35,7 @@ public sealed class UnfoldLookupService : IDisposable
         _cache = cacheStore ?? throw new ArgumentNullException(nameof(cacheStore));
         _router = providerRouter ?? throw new ArgumentNullException(nameof(providerRouter));
         _debug = debugLogStore ?? throw new ArgumentNullException(nameof(debugLogStore));
+        _preloads = new SpeculativePreloadCoordinator(_settings, _known, _cache);
     }
 
     public Task WarmUpAsync(CancellationToken cancellationToken)
@@ -102,33 +102,31 @@ public sealed class UnfoldLookupService : IDisposable
     public void PreloadRelatedTerms(UnfoldDefinition parentDefinition, string sourceAppTitle)
     {
         ArgumentNullException.ThrowIfNull(parentDefinition);
-        if (Volatile.Read(ref _disposed) != 0) return;
-
         var cfg = _settings.Current;
         var rel = parentDefinition.RelatedTerms;
-        if (!cfg.PreloadNestedTerms || rel is null || rel.Count == 0) return;
-        if (!TryGetServiceToken(out CancellationToken svcCt) || svcCt.IsCancellationRequested || !_limiter.HasPreloadBudget())
+        if (rel is null || rel.Count == 0 || !TryGetServiceToken(out CancellationToken svcCt) || !_limiter.HasPreloadBudget())
             return;
 
-        var terms = new List<string>(MaxPreloadTerms);
+        int queued = 0;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         string app = sourceAppTitle ?? "", topic = parentDefinition.Topic;
 
         foreach (string raw in rel)
         {
             string norm = KnownWordsStore.NormalizeTerm(raw);
-            if (norm.Length == 0 || !seen.Add(norm) || _known.IsKnown(raw)) continue;
-            if (TryGetCached(raw, topic, cfg) is not null) continue;
-            terms.Add(raw.Trim());
-            if (terms.Count >= MaxPreloadTerms) break;
-        }
-
-        foreach (string term in terms)
-        {
-            var ctx = new CaptureContext(term, parentDefinition.Summary, app, new ScreenPoint(0, 0), CaptureTriggerKind.NestedTerm, topic);
-            _ = Task.Run(() => PreloadTermAsync(ctx, cfg, svcCt), svcCt);
+            if (norm.Length == 0 || !seen.Add(norm)) continue;
+            var ctx = new CaptureContext(raw.Trim(), parentDefinition.Summary, app, new ScreenPoint(0, 0), CaptureTriggerKind.NestedTerm, topic);
+            if (!_preloads.ShouldStart(ctx, cfg)) continue;
+            if (_preloads.TryRegister(ctx.Term, svcCt) is not { } reg) return;
+            // Untokened Task.Run: the task must start to dispose its registration.
+            _ = Task.Run(() => PreloadTermAsync(ctx, reg, svcCt));
+            if (++queued >= MaxPreloadTerms) break;
         }
     }
+
+    public void CancelSpeculativePreloads() => _preloads.CancelAll();
+
+    public void CancelSpeculativePreloadsForTerm(string term) => _preloads.CancelForTerm(term);
 
     public IReadOnlyList<ProviderAvailability> GetProviderAvailabilities() => _router.GetAvailabilities();
     public bool IsCurrentEngineWarm() => _router.IsEngineWarm(_settings.Current);
@@ -141,6 +139,7 @@ public sealed class UnfoldLookupService : IDisposable
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _disposeCts.Cancel();
+        _preloads.Dispose();
         _disposeCts.Dispose();
     }
 
@@ -226,7 +225,11 @@ public sealed class UnfoldLookupService : IDisposable
 
         if (!shouldAutoSearch)
         {
-            LookupContextKeyHelper.CacheResult(_cache, pass1Def, ctx.TopicHint, contextKey, cfg, ctx.Term);
+            // Obsolete speculative results must not overwrite the cache, including under the AI's
+            // normalized term (e.g. "LLMs" -> saved "LLM").
+            if (!entry.IsPreloadOnly
+                || (_preloads.IsEligible(ctx.Term, _settings.Current) && _preloads.IsEligible(term, _settings.Current)))
+                LookupContextKeyHelper.CacheResult(_cache, pass1Def, ctx.TopicHint, contextKey, cfg, ctx.Term);
             return pass1Def;
         }
 
@@ -328,35 +331,36 @@ public sealed class UnfoldLookupService : IDisposable
         }
     }
 
-    private UnfoldDefinition? TryGetCached(string term, string topic, AppSettings cfg) =>
-        _cache.TryGet(term, topic, cfg.ShowQuickExample, cfg.ShowOfficialDocsLink, cfg.ShowAskDeeperButton, cfg.OutputLanguage);
-
     private void NotifyStatus(InFlightLookupEntry entry, string status)
     {
         if (string.IsNullOrEmpty(status) || !_status.TryGetValue(entry, out Action<string>? cb)) return;
         try { cb(status); } catch (Exception) { }
     }
 
-    private async Task PreloadTermAsync(CaptureContext ctx, AppSettings cfg, CancellationToken svcCt)
+    // specCt only detaches this preload's waiter; svcCt owns the entry so a sharing user keeps running.
+    private async Task PreloadTermAsync(CaptureContext ctx, SpeculativePreloadCoordinator.Registration reg, CancellationToken svcCt)
     {
+        CancellationToken specCt = reg.Token;
         bool held = false;
         try
         {
-            await _preloadGate.WaitAsync(svcCt).ConfigureAwait(false);
+            await _preloads.WaitTurnAsync(specCt).ConfigureAwait(false);
             held = true;
-            if (svcCt.IsCancellationRequested) return;
-            if (!string.IsNullOrWhiteSpace(ctx.TopicHint) && TryGetCached(ctx.Term, ctx.TopicHint, cfg) is not null) return;
-            if (!_limiter.HasPreloadBudget()) return;
+            var cfg = _settings.Current;
+            if (specCt.IsCancellationRequested || !_preloads.ShouldStart(ctx, cfg) || !_limiter.HasPreloadBudget()) return;
 
             var entry = GetOrStartInFlight(
                 LookupContextKeyHelper.BuildInFlightKey(ctx, cfg),
                 svcCt, preload: true, null, null, null,
                 (e, ct) => ExecuteLookupAsync(ctx, cfg, e, ct));
-            await entry.WaitAsync(null, null, svcCt, isPreload: true).ConfigureAwait(false);
+            await entry.WaitAsync(null, null, specCt, isPreload: true).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) { }
         catch (Exception) { }
-        finally { if (held) _preloadGate.Release(); }
+        finally
+        {
+            if (held) _preloads.ReleaseTurn();
+            reg.Dispose();
+        }
     }
 
     private void DetachStatus(InFlightLookupEntry entry, Action<string>? cb)
