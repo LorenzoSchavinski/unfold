@@ -302,7 +302,7 @@ public partial class DebugLogView : UserControl, IDisposable
         DebugRequestRecord record = row.Record;
         string capture = string.IsNullOrWhiteSpace(record.CaptureSource) ? "Unknown" : record.CaptureSource.Trim();
         string app = string.IsNullOrWhiteSpace(record.SourceApp) ? "Unknown app" : record.SourceApp.Trim();
-        InspectorMetaText.Text = $"{app} \u00B7 {capture} \u00B7 {DebugUsageFormatter.FormatInspectorTokenSummary(record)}";
+        InspectorMetaText.Text = $"{app} \u00B7 {capture}";
 
         if (!record.Succeeded && !string.IsNullOrWhiteSpace(record.ErrorMessage))
         {
