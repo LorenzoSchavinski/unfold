@@ -80,6 +80,22 @@ public sealed class ChatHistoryStore
 
     public bool HasChat(string term, string topic) => TryGet(term, topic, out _);
 
+    public ChatPresenceSnapshot GetChatPresenceSnapshot()
+    {
+        lock (_gate)
+        {
+            var keys = new HashSet<string>(_threads.Count, StringComparer.Ordinal);
+            var terms = new HashSet<string>(_threads.Count, StringComparer.Ordinal);
+            foreach (SavedChatThread item in _threads)
+            {
+                keys.Add(item.ChatKey);
+                terms.Add(Normalize(item.Context.Term));
+            }
+
+            return new ChatPresenceSnapshot(keys, terms);
+        }
+    }
+
     public void Save(DeepChatContext context, IReadOnlyList<DeepChatTurn> turns)
     {
         if (context is null || turns is null || Normalize(context.Term).Length == 0 || turns.Count == 0)
@@ -268,7 +284,7 @@ public sealed class ChatHistoryStore
         return copy;
     }
 
-    private static string Normalize(string? value)
+    internal static string Normalize(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
         {
@@ -279,5 +295,32 @@ public sealed class ChatHistoryStore
         return parts.Length == 0
             ? string.Empty
             : string.Join(' ', parts).Normalize(NormalizationForm.FormC).ToLowerInvariant();
+    }
+}
+
+// Point-in-time view for checking many terms without taking the store lock per lookup.
+// Matches ChatHistoryStore.TryGet: exact term|topic key, or any thread for the term when topic is blank.
+public readonly struct ChatPresenceSnapshot
+{
+    private readonly HashSet<string> _keys;
+    private readonly HashSet<string> _terms;
+
+    internal ChatPresenceSnapshot(HashSet<string> keys, HashSet<string> terms)
+    {
+        _keys = keys;
+        _terms = terms;
+    }
+
+    public bool HasChat(string term, string topic)
+    {
+        string normTerm = ChatHistoryStore.Normalize(term);
+        if (normTerm.Length == 0)
+        {
+            return false;
+        }
+
+        string normTopic = ChatHistoryStore.Normalize(topic);
+        return _keys.Contains($"{normTerm}|{normTopic}") ||
+               (normTopic.Length == 0 && _terms.Contains(normTerm));
     }
 }
