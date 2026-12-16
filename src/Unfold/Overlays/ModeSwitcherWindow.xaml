@@ -58,17 +58,17 @@
                 </Border>
             </Grid>
 
-            <Rectangle Width="0.8" HorizontalAlignment="Left" Margin="51.6,0,0,0" Fill="{DynamicResource MarginRuleBrush}" />
+            <Rectangle Width="1" HorizontalAlignment="Left" Margin="51.5,0,0,0" Fill="{DynamicResource MarginRuleBrush}" />
             <Canvas x:Name="Dividers" />
 
             <Grid Width="184" Height="41" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6,4.5,0,0">
                 <Grid.RenderTransform>
                     <TranslateTransform x:Name="PlateOffset" />
                 </Grid.RenderTransform>
-                <Border x:Name="PlateGlass" CornerRadius="9" BorderThickness="0.9" />
+                <Border x:Name="PlateGlass" CornerRadius="9" BorderThickness="1" />
                 <Border CornerRadius="8" BorderThickness="1" Margin="1" BorderBrush="{DynamicResource PlateHighlightBrush}" />
                 <!-- Continues the margin rule through the glass, as in the prototype lens. -->
-                <Rectangle x:Name="PlateCenterLine" Width="0.8" HorizontalAlignment="Left" Margin="45.6,0.5,0,0.5" />
+                <Rectangle x:Name="PlateCenterLine" Width="1" HorizontalAlignment="Left" Margin="45.5,0.5,0,0.5" />
             </Grid>
 
             <StackPanel x:Name="Rows" />

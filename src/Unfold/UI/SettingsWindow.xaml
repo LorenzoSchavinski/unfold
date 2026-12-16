@@ -16,104 +16,19 @@
         TextOptions.TextFormattingMode="Display"
         TextOptions.TextRenderingMode="ClearType">
   <Window.Resources>
-    <!-- FocusVisualStyle renders only for keyboard navigation, so mouse clicks never draw a ring. -->
-    <Style x:Key="RoundedFocusVisualStyle">
-      <Setter Property="Control.Template">
-        <Setter.Value>
-          <ControlTemplate>
-            <Border Margin="-1" CornerRadius="8" BorderThickness="1.5"
-                    BorderBrush="{DynamicResource AccentTermBrush}" />
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-
-    <Style x:Key="TabFocusVisualStyle">
-      <Setter Property="Control.Template">
-        <Setter.Value>
-          <ControlTemplate>
-            <Border Margin="-1" CornerRadius="7" BorderThickness="1.5"
-                    BorderBrush="{DynamicResource AccentTermBrush}" />
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-
-    <Style x:Key="SegmentedTabButtonStyle" TargetType="Button">
-      <Setter Property="OverridesDefaultStyle" Value="True" />
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-      <Setter Property="FontSize" Value="12.5" />
+    <Style x:Key="SegmentedTabButtonStyle" TargetType="Button" BasedOn="{StaticResource TabButtonBase}">
+      <Setter Property="FontSize" Value="{DynamicResource ButtonSize}" />
       <Setter Property="Padding" Value="10,6" />
-      <Setter Property="Cursor" Value="Hand" />
-      <Setter Property="FocusVisualStyle" Value="{StaticResource TabFocusVisualStyle}" />
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="Button">
-            <Border x:Name="TabBorder" Background="{TemplateBinding Background}"
-                    CornerRadius="7" Padding="{TemplateBinding Padding}">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-            </Border>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
     </Style>
-
-    <Style x:Key="GuideTabButtonStyle" TargetType="Button">
-      <Setter Property="OverridesDefaultStyle" Value="True" />
+    <Style x:Key="GuideTabButtonStyle" TargetType="Button" BasedOn="{StaticResource SegmentedTabButtonStyle}">
       <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
-      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="FontSize" Value="12.5" />
-      <Setter Property="Cursor" Value="Hand" />
-      <Setter Property="FocusVisualStyle" Value="{StaticResource RoundedFocusVisualStyle}" />
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="Button">
-            <Border x:Name="GuideBorder"
-                    Background="{TemplateBinding Background}"
-                    BorderBrush="{TemplateBinding BorderBrush}"
-                    BorderThickness="{TemplateBinding BorderThickness}"
-                    CornerRadius="8">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-            </Border>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="GuideBorder" Property="Background" Value="{DynamicResource ButtonHoverBrush}" />
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
+      <Setter Property="BorderThickness" Value="{DynamicResource ThinBorder}" />
+      <Setter Property="Padding" Value="0" />
     </Style>
-    <Style x:Key="ModeToggleButtonStyle" TargetType="Button">
-      <Setter Property="OverridesDefaultStyle" Value="True" />
-      <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <Style x:Key="ModeToggleButtonStyle" TargetType="Button" BasedOn="{StaticResource GuideTabButtonStyle}">
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="Cursor" Value="Hand" />
       <Setter Property="IsTabStop" Value="True" />
-      <Setter Property="FocusVisualStyle" Value="{StaticResource RoundedFocusVisualStyle}" />
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="Button">
-            <Border x:Name="ModeBorder"
-                    Background="{TemplateBinding Background}"
-                    BorderBrush="{TemplateBinding BorderBrush}"
-                    BorderThickness="{TemplateBinding BorderThickness}"
-                    CornerRadius="8">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-            </Border>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="ModeBorder" Property="Background" Value="{DynamicResource ButtonHoverBrush}" />
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
     </Style>
   </Window.Resources>
 
@@ -143,7 +58,7 @@
 
       <Border Grid.Column="1" HorizontalAlignment="Stretch" MaxWidth="440" Margin="4,0,10,0" Padding="3"
               CornerRadius="10" Background="{DynamicResource SurfaceBrush}"
-              BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1">
+              BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="{DynamicResource ThinBorder}">
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" />

@@ -2,7 +2,7 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <!-- Keep the shadow on a sibling so text stays sharp. -->
   <Style x:Key="CardShadowStyle" TargetType="Border">
-    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="CornerRadius" Value="{DynamicResource CardCornerRadius}" />
     <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
     <Setter Property="IsHitTestVisible" Value="False" />
     <Setter Property="Effect">
@@ -12,10 +12,10 @@
     </Setter>
   </Style>
   <Style x:Key="CardFrameStyle" TargetType="Border">
-    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="CornerRadius" Value="{DynamicResource CardCornerRadius}" />
     <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
-    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderThickness" Value="{DynamicResource ThinBorder}" />
   </Style>
   <Style x:Key="CardDragAreaStyle" TargetType="Border">
     <Setter Property="Margin" Value="-14,-12,-14,-4" />
@@ -23,18 +23,18 @@
     <Setter Property="Background" Value="Transparent" />
   </Style>
   <Style x:Key="CardErrorStyle" TargetType="Border">
-    <Setter Property="Margin" Value="0,8,0,0" />
+    <Setter Property="Margin" Value="{DynamicResource RelatedGap}" />
     <Setter Property="Padding" Value="8,5" />
-    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="CornerRadius" Value="{DynamicResource TabRadius}" />
     <Setter Property="Background" Value="{DynamicResource SurfaceElevatedBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}" />
-    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderThickness" Value="{DynamicResource ThinBorder}" />
     <Setter Property="Visibility" Value="Collapsed" />
   </Style>
   <Style x:Key="CardSweepStyle" TargetType="Border">
-    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="CornerRadius" Value="{DynamicResource CardCornerRadius}" />
     <Setter Property="BorderBrush" Value="{DynamicResource BorderLockedBrush}" />
-    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderThickness" Value="{DynamicResource ThinBorder}" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="IsHitTestVisible" Value="False" />
     <Setter Property="Visibility" Value="Collapsed" />

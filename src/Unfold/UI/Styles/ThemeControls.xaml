@@ -6,10 +6,10 @@
     <Setter Property="Background" Value="{DynamicResource SurfaceElevatedBrush}" />
     <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
-    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderThickness" Value="{DynamicResource ThinBorder}" />
     <Setter Property="Padding" Value="10,6,4,6" />
     <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
-    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontSize" Value="{DynamicResource LabelSize}" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
     <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto" />
     <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
@@ -23,7 +23,7 @@
           <Setter Property="Background" Value="Transparent" />
           <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
           <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
-          <Setter Property="FontSize" Value="13" />
+          <Setter Property="FontSize" Value="{DynamicResource LabelSize}" />
           <Setter Property="Padding" Value="10,6" />
           <Setter Property="VerticalContentAlignment" Value="Center" />
           <Setter Property="Cursor" Value="Hand" />
@@ -33,10 +33,15 @@
             <Setter.Value>
               <ControlTemplate TargetType="ComboBoxItem">
                 <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="5" Margin="4,1"
-                        Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
-                  <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
-                                    SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}" />
+                        SnapsToDevicePixels="True">
+                  <Grid>
+                    <Border x:Name="HoverOverlay" Background="{TemplateBinding Foreground}"
+                            CornerRadius="5" Opacity="0" IsHitTestVisible="False" />
+                    <ContentPresenter Margin="{TemplateBinding Padding}"
+                                      HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                      VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                      SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}" />
+                  </Grid>
                 </Border>
                 <ControlTemplate.Triggers>
                   <Trigger Property="IsSelected" Value="True">
@@ -44,11 +49,10 @@
                     <Setter Property="Foreground" Value="{DynamicResource AccentTermBrush}" />
                   </Trigger>
                   <Trigger Property="IsHighlighted" Value="True">
-                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ButtonHoverBrush}" />
-                    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                    <Setter TargetName="HoverOverlay" Property="Opacity" Value="{DynamicResource HoverFillOpacity}" />
                   </Trigger>
                   <Trigger Property="IsEnabled" Value="False">
-                    <Setter Property="Opacity" Value="0.45" />
+                    <Setter Property="Opacity" Value="{DynamicResource DisabledOpacity}" />
                   </Trigger>
                 </ControlTemplate.Triggers>
               </ControlTemplate>
@@ -68,7 +72,7 @@
               <ToggleButton.Template>
                 <ControlTemplate TargetType="ToggleButton">
                   <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                          BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" SnapsToDevicePixels="True">
+                          BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{DynamicResource ControlRadius}" SnapsToDevicePixels="True">
                     <Grid>
                       <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -124,9 +128,9 @@
                    Placement="Bottom" PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}"
                    Focusable="False" PopupAnimation="Fade">
               <Border x:Name="DropDownBorder" MinWidth="{TemplateBinding ActualWidth}"
-                      MaxHeight="{TemplateBinding MaxDropDownHeight}" Margin="0,4,0,0" Padding="0,4"
+                      MaxHeight="{TemplateBinding MaxDropDownHeight}" Margin="{DynamicResource LabelGap}" Padding="0,4"
                       Background="{DynamicResource SurfaceElevatedBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}"
-                      BorderThickness="1" CornerRadius="8" TextElement.Foreground="{DynamicResource TextPrimaryBrush}"
+                      BorderThickness="{DynamicResource ThinBorder}" CornerRadius="8" TextElement.Foreground="{DynamicResource TextPrimaryBrush}"
                       SnapsToDevicePixels="True">
                 <ScrollViewer HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
                               VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
@@ -146,7 +150,7 @@
               <Setter TargetName="ToggleButton" Property="BorderBrush" Value="{DynamicResource AccentTermBrush}" />
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
-              <Setter Property="Opacity" Value="0.45" />
+              <Setter Property="Opacity" Value="{DynamicResource DisabledOpacity}" />
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -246,6 +250,60 @@
         </Setter>
       </Trigger>
     </Style.Triggers>
+  </Style>
+
+  <!-- Dark TextBox -->
+  <Style x:Key="DarkTextBoxStyle" TargetType="TextBox">
+    <Setter Property="Background" Value="{DynamicResource SurfaceElevatedBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+    <Setter Property="BorderThickness" Value="{DynamicResource ThinBorder}" />
+    <Setter Property="CaretBrush" Value="{DynamicResource TextPrimaryBrush}" />
+    <Setter Property="SelectionBrush" Value="{DynamicResource AccentTermBrush}" />
+    <Setter Property="SelectionOpacity" Value="0.35" />
+    <Setter Property="Padding" Value="10,6" />
+    <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
+    <Setter Property="FontSize" Value="{DynamicResource LabelSize}" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="SnapsToDevicePixels" Value="True" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="TextBox">
+          <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{DynamicResource ControlRadius}"
+                  Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+            <Grid>
+              <ScrollViewer x:Name="PART_ContentHost" Focusable="False"
+                            HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                            VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}" />
+              <TextBlock x:Name="PART_Placeholder" Text="{TemplateBinding Tag}" Foreground="{DynamicResource TextMutedBrush}"
+                         FontFamily="{TemplateBinding FontFamily}" FontSize="{TemplateBinding FontSize}"
+                         VerticalAlignment="{TemplateBinding VerticalContentAlignment}" Margin="2,0,0,0"
+                         IsHitTestVisible="False" Visibility="Collapsed" />
+            </Grid>
+          </Border>
+          <ControlTemplate.Triggers>
+            <MultiTrigger>
+              <MultiTrigger.Conditions>
+                <Condition Property="Text" Value="" />
+                <Condition Property="IsKeyboardFocused" Value="False" />
+              </MultiTrigger.Conditions>
+              <Setter TargetName="PART_Placeholder" Property="Visibility" Value="Visible" />
+            </MultiTrigger>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource TextMutedBrush}" />
+            </Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentTermBrush}" />
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter TargetName="Bd" Property="Opacity" Value="{DynamicResource DisabledOpacity}" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
   </Style>
 
 </ResourceDictionary>

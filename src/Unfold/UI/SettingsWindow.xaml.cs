@@ -2,7 +2,6 @@ using System;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Unfold.Dictionary;
@@ -17,7 +16,7 @@ namespace Unfold.UI;
 
 public partial class SettingsWindow : Window
 {
-    private const double ModeHintGap = 2;
+    private const double ModeHintGap = 4;
     private const double ModeHintHoldFraction = 0.68;
     private static readonly TimeSpan ModeHintVisibleDuration = TimeSpan.FromMilliseconds(900);
     private static readonly TimeSpan ModeHintHoldDuration = TimeSpan.FromMilliseconds(ModeHintVisibleDuration.TotalMilliseconds * ModeHintHoldFraction);
@@ -276,28 +275,8 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void ApplyTabButtonState(Button button, bool isActive)
-    {
-        if (isActive)
-        {
-            button.SetResourceReference(BackgroundProperty, "SurfaceElevatedBrush");
-            button.SetResourceReference(ForegroundProperty, "TextPrimaryBrush");
-            button.FontWeight = FontWeights.SemiBold;
-            return;
-        }
-
-        if (ReferenceEquals(button, GuideTabButton))
-        {
-            button.SetResourceReference(BackgroundProperty, "SurfaceBrush");
-        }
-        else
-        {
-            button.Background = Brushes.Transparent;
-        }
-
-        button.SetResourceReference(ForegroundProperty, "TextSecondaryBrush");
-        button.FontWeight = FontWeights.Normal;
-    }
+    private static void ApplyTabButtonState(Button button, bool isActive) =>
+        System.Windows.Controls.Primitives.Selector.SetIsSelected(button, isActive);
 
     private void RefreshModeButton()
     {

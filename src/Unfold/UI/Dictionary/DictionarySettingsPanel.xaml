@@ -13,17 +13,17 @@
     <Style x:Key="SubCardStyle" TargetType="Border">
       <Setter Property="Background" Value="{DynamicResource SurfaceElevatedBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderThickness" Value="{DynamicResource ThinBorder}" />
       <Setter Property="CornerRadius" Value="{DynamicResource SubCardCornerRadius}" />
-      <Setter Property="Padding" Value="12,10" />
+      <Setter Property="Padding" Value="{DynamicResource InsetPadding}" />
       <Setter Property="Margin" Value="0,0,0,8" />
     </Style>
     <Style x:Key="PillStyle" TargetType="Border">
       <Setter Property="Background" Value="{DynamicResource ButtonBgBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="6" />
-      <Setter Property="Padding" Value="7,1" />
+      <Setter Property="BorderThickness" Value="{DynamicResource ThinBorder}" />
+      <Setter Property="CornerRadius" Value="{DynamicResource TabRadius}" />
+      <Setter Property="Padding" Value="{DynamicResource BadgePadding}" />
       <Setter Property="Margin" Value="8,0,0,0" />
       <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
@@ -69,17 +69,17 @@
                            Foreground="{DynamicResource AccentMintBrush}"
                            Visibility="{Binding IsInstalled, Converter={StaticResource BoolToVisibility}}" />
                 <Button x:Name="DownloadButton" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="10,0,0,0"
-                        Content="Download" Padding="12,5" FontSize="12"
+                        Content="Download"
                         Style="{DynamicResource PrimaryButtonStyle}" Tag="{Binding Pack.Id}" Click="InstallStarterButton_Click" />
                 <StackPanel>
                   <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="{Binding Pack.Title}" FontSize="13" FontWeight="SemiBold"
+                    <TextBlock Text="{Binding Pack.Title}" FontSize="{DynamicResource LabelSize}" FontWeight="SemiBold"
                                Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
                     <Border Style="{StaticResource PillStyle}">
                       <TextBlock Text="{Binding Pack.DisplaySize}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
                     </Border>
                   </StackPanel>
-                  <TextBlock Text="{Binding Pack.Description}" Style="{StaticResource SettingsHintStyle}" Margin="0,3,0,0" />
+                  <TextBlock Text="{Binding Pack.Description}" Style="{StaticResource SettingsHintStyle}" Margin="{DynamicResource LabelGap}" />
                 </StackPanel>
               </DockPanel>
             </Border>
@@ -95,7 +95,7 @@
       <!-- Any-language Wiktionary download -->
       <Border x:Name="WiktionaryCard" Style="{StaticResource SubCardStyle}">
         <StackPanel>
-          <TextBlock Text="Download Any Language (Wiktionary)" FontSize="13" FontWeight="SemiBold"
+          <TextBlock Text="Download Any Language (Wiktionary)" FontSize="{DynamicResource LabelSize}" FontWeight="SemiBold"
                      Foreground="{DynamicResource TextPrimaryBrush}" />
           <TextBlock x:Name="WiktionaryCatalogHint" Text="Popular pairs shown. Loading full catalog..." Style="{StaticResource SettingsHintStyle}" Margin="0,2,0,8" />
           <Grid>
@@ -112,17 +112,17 @@
             <ComboBox x:Name="TargetLanguageComboBox" Grid.Column="3" Style="{DynamicResource DarkComboBoxStyle}"
                       DisplayMemberPath="Label" SelectionChanged="TargetLanguageComboBox_SelectionChanged" />
           </Grid>
-          <ContentControl x:Name="WiktionaryPairView" Margin="0,8,0,0" Focusable="False">
+          <ContentControl x:Name="WiktionaryPairView" Margin="{DynamicResource RelatedGap}" Focusable="False">
             <ContentControl.ContentTemplate>
               <DataTemplate>
                 <DockPanel>
                   <Grid DockPanel.Dock="Right" VerticalAlignment="Center">
-                    <Button x:Name="DownloadButton" Content="Download" Padding="12,5" FontSize="12"
+                    <Button x:Name="DownloadButton" Content="Download"
                             Style="{DynamicResource PrimaryButtonStyle}" Tag="{Binding Pair}" Click="WiktionaryDownloadButton_Click" />
                     <StackPanel x:Name="InstalledActions" Orientation="Horizontal" Visibility="Collapsed">
                       <TextBlock Text="Installed &#x2713;" Margin="0,0,8,0" FontSize="12" FontWeight="SemiBold"
                                  Foreground="{DynamicResource AccentMintBrush}" VerticalAlignment="Center" />
-                      <Button Content="Reinstall" Padding="10,5" FontSize="12" Style="{DynamicResource SubtleButtonStyle}"
+                      <Button Content="Reinstall" Style="{DynamicResource CompactButtonStyle}"
                               Tag="{Binding Pair}" Click="WiktionaryDownloadButton_Click" />
                     </StackPanel>
                   </Grid>
@@ -146,8 +146,8 @@
       </Border>
 
       <!-- Custom dictionary + hub links -->
-      <DockPanel Margin="0,4,0,0">
-        <Button x:Name="AddDictionaryButton" DockPanel.Dock="Left" Content="+ Add Dictionary (.zip)" Padding="12,6" FontSize="12"
+      <DockPanel Margin="{DynamicResource LabelGap}">
+        <Button x:Name="AddDictionaryButton" DockPanel.Dock="Left" Content="+ Add Dictionary (.zip)"
                 Style="{DynamicResource SubtleButtonStyle}" Click="AddDictionaryButton_Click" />
         <WrapPanel VerticalAlignment="Center" Margin="10,0,0,0">
           <TextBlock Margin="0,0,20,0" FontSize="12" TextWrapping="NoWrap">
@@ -166,18 +166,18 @@
       <!-- Operation progress -->
       <StackPanel x:Name="OperationPanel" Margin="0,10,0,0" Visibility="Collapsed">
         <DockPanel>
-          <Button x:Name="CancelOperationButton" DockPanel.Dock="Right" Padding="10,4" FontSize="11.5" Content="Cancel"
-                  Style="{DynamicResource SubtleButtonStyle}" Click="CancelOperationButton_Click" />
-          <TextBlock x:Name="OperationPercentText" DockPanel.Dock="Right" Margin="8,0" FontSize="11.5" FontWeight="SemiBold"
+          <Button x:Name="CancelOperationButton" DockPanel.Dock="Right" Content="Cancel"
+                  Style="{DynamicResource CompactButtonStyle}" Click="CancelOperationButton_Click" />
+          <TextBlock x:Name="OperationPercentText" DockPanel.Dock="Right" Margin="8,0" FontSize="{DynamicResource HintSize}" FontWeight="SemiBold"
                      Foreground="{DynamicResource AccentMintBrush}" VerticalAlignment="Center" />
-          <TextBlock x:Name="OperationStageText" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"
+          <TextBlock x:Name="OperationStageText" FontSize="{DynamicResource HintSize}" Foreground="{DynamicResource TextSecondaryBrush}"
                      VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
         </DockPanel>
-        <ProgressBar x:Name="OperationProgressBar" Margin="0,6,0,0" Style="{StaticResource SettingsOperationProgressBarStyle}" />
+        <ProgressBar x:Name="OperationProgressBar" Margin="{DynamicResource DetailGap}" Style="{StaticResource SettingsOperationProgressBarStyle}" />
       </StackPanel>
 
       <!-- Status / error -->
-      <TextBlock x:Name="StatusText" Margin="0,8,0,0" FontSize="11.5" TextWrapping="Wrap" Visibility="Collapsed" />
+      <TextBlock x:Name="StatusText" Margin="{DynamicResource RelatedGap}" FontSize="{DynamicResource HintSize}" TextWrapping="Wrap" Visibility="Collapsed" />
 
       <!-- Installed dictionaries -->
       <StackPanel x:Name="InstalledSection" Visibility="Collapsed">
@@ -191,28 +191,28 @@
                   <CheckBox DockPanel.Dock="Left" VerticalAlignment="Top" Margin="0,1,10,0" Style="{DynamicResource ToggleCheckBoxStyle}"
                             IsChecked="{Binding Enabled, Mode=OneWay}" Tag="{Binding Id}"
                             AutomationProperties.Name="{Binding Title}" Click="PackEnabledCheckBox_Click" />
-                  <Button DockPanel.Dock="Right" VerticalAlignment="Top" Padding="10,4" FontSize="11.5" Content="Remove"
-                          Style="{DynamicResource SubtleButtonStyle}" Tag="{Binding Id}" Click="RemovePackButton_Click" />
+                  <Button Foreground="{DynamicResource DangerBrush}" DockPanel.Dock="Right" VerticalAlignment="Top" Content="Remove"
+                          Style="{DynamicResource CompactButtonStyle}" Tag="{Binding Id}" Click="RemovePackButton_Click" />
                   <StackPanel Margin="0,0,10,0">
                     <StackPanel Orientation="Horizontal">
-                      <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"
+                      <TextBlock Text="{Binding Title}" FontSize="{DynamicResource LabelSize}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"
                                  VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                       <Border Style="{StaticResource PillStyle}">
                         <TextBlock Text="{Binding Badge}" FontSize="11" Foreground="{DynamicResource AccentTermBrush}" />
                       </Border>
                     </StackPanel>
-                    <TextBlock Text="{Binding Stats}" Margin="0,3,0,0" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+                    <TextBlock Text="{Binding Stats}" Margin="{DynamicResource LabelGap}" FontSize="{DynamicResource HintSize}" Foreground="{DynamicResource TextSecondaryBrush}" />
                     <TextBlock x:Name="AttributionText" Text="{Binding Attribution}" Style="{StaticResource SettingsHintStyle}" Margin="0,2,0,0" />
-                    <DockPanel Margin="0,5,0,0" Visibility="{Binding HasUpgradeStatus, Converter={StaticResource BoolToVisibility}}">
+                    <DockPanel Margin="{DynamicResource DetailGap}" Visibility="{Binding HasUpgradeStatus, Converter={StaticResource BoolToVisibility}}">
                       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
-                        <Button Content="Retry" Padding="8,3" FontSize="11" Style="{DynamicResource SubtleButtonStyle}"
+                        <Button Content="Retry" Style="{DynamicResource CompactButtonStyle}"
                                 Tag="{Binding Id}" Click="RetryPackUpgrade_Click"
                                 Visibility="{Binding ShowRetryButton, Converter={StaticResource BoolToVisibility}}" />
-                        <Button Content="Reselect&#x2026;" Padding="8,3" FontSize="11" Margin="6,0,0,0" Style="{DynamicResource SubtleButtonStyle}"
+                        <Button Content="Reselect&#x2026;" Margin="6,0,0,0" Style="{DynamicResource CompactButtonStyle}"
                                 Tag="{Binding Id}" Click="ReselectPackArchive_Click"
                                 Visibility="{Binding ShowReselectButton, Converter={StaticResource BoolToVisibility}}" />
                       </StackPanel>
-                      <TextBlock x:Name="UpgradeMessageText" Text="{Binding UpgradeMessage}" FontSize="11.5"
+                      <TextBlock x:Name="UpgradeMessageText" Text="{Binding UpgradeMessage}" FontSize="{DynamicResource HintSize}"
                                  Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
                     </DockPanel>
                   </StackPanel>
