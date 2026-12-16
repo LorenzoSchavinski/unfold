@@ -315,19 +315,6 @@ public sealed class DefinitionCacheStore : IDisposable
         return removedContextKeys;
     }
 
-    public void ClearAll()
-    {
-        lock (_gate)
-        {
-            _entries.Clear();
-            _byContextKey.Clear();
-            _sequence = 0;
-            MarkChangedForImmediateSave();
-        }
-
-        PersistNowAndNotify();
-    }
-
     public void Flush()
     {
         lock (_gate)

@@ -1,0 +1,62 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Style x:Key="ChipStyle" TargetType="Border">
+        <Setter Property="CornerRadius" Value="{DynamicResource TabRadius}" />
+        <Setter Property="Padding" Value="{DynamicResource BadgePadding}" />
+        <Setter Property="Margin" Value="0,0,4,4" />
+        <Setter Property="Background" Value="{DynamicResource SurfaceElevatedBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+        <Setter Property="BorderThickness" Value="{DynamicResource ThinBorder}" />
+    </Style>
+    <Style x:Key="WarningChipTextStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="{DynamicResource WarningChipFontSize}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    </Style>
+    <Style x:Key="ReadingChipTextStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="{DynamicResource ReadingChipFontSize}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+    <Style x:Key="StatChipTextStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+    </Style>
+    <Style x:Key="EntryDividerStyle" TargetType="Border">
+        <Setter Property="Margin" Value="{DynamicResource RelatedGap}" />
+        <Setter Property="Padding" Value="0,8,0,0" />
+        <Setter Property="BorderThickness" Value="0,1,0,0" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+    </Style>
+    <Style x:Key="EntryHeaderTextStyle" TargetType="TextBlock">
+        <Setter Property="Margin" Value="0,0,0,4" />
+        <Setter Property="FontSize" Value="{DynamicResource BodyFontSize}" />
+        <Setter Property="LineHeight" Value="{DynamicResource BodyLineHeight}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style x:Key="SenseHeadingTextStyle" TargetType="TextBlock">
+        <Setter Property="Margin" Value="0,0,9,0" />
+        <Setter Property="FontSize" Value="{DynamicResource HeadingFontSize}" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+    <Style x:Key="WarningRowStyle" TargetType="WrapPanel">
+        <Setter Property="Margin" Value="0,3,0,2" />
+        <Setter Property="Orientation" Value="Horizontal" />
+    </Style>
+    <Style x:Key="GlossNumberTextStyle" TargetType="TextBlock">
+        <Setter Property="Margin" Value="0,0,6,0" />
+        <Setter Property="FontSize" Value="{DynamicResource BodyFontSize}" />
+        <Setter Property="LineHeight" Value="{DynamicResource BodyLineHeight}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    </Style>
+    <Style x:Key="GlossTextStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="{DynamicResource BodyFontSize}" />
+        <Setter Property="LineHeight" Value="{DynamicResource BodyLineHeight}" />
+        <Setter Property="FontWeight" Value="{DynamicResource BodyFontWeight}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+</ResourceDictionary>

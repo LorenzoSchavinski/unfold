@@ -9,6 +9,7 @@ using Unfold.Providers;
 using Unfold.Services;
 using Unfold.Storage;
 using Unfold.UI;
+using Unfold.UI.Dictionary;
 using Unfold.UI.Views;
 
 namespace Unfold;
@@ -20,8 +21,7 @@ internal sealed class AppWindowHost
 {
     private readonly HashSet<DeepChatWindow> _openChatWindows = new();
     private readonly SettingsStore _settingsStore;
-    private readonly KnownWordsStore _knownWordsStore;
-    private readonly DefinitionCacheStore _cacheStore;
+    private readonly WordsStore _wordsStore;
     private readonly ChatHistoryStore _chatHistoryStore;
     private readonly UnfoldLookupService _lookupService;
     private readonly DebugLogStore _debugLogStore;
@@ -29,6 +29,7 @@ internal sealed class AppWindowHost
     private readonly LocalAiServerClient _localAiServerClient;
     private readonly DeepChatService _deepChatService;
     private readonly PopupStackManager _popupStackManager;
+    private readonly DictionaryPopupManager _dictionaryPopupManager;
     private readonly DictionaryPackManager _dictionaryPackManager;
     private readonly Func<bool> _isExiting;
     private readonly Action<Action> _runOnUi;
@@ -37,8 +38,7 @@ internal sealed class AppWindowHost
 
     public AppWindowHost(
         SettingsStore settingsStore,
-        KnownWordsStore knownWordsStore,
-        DefinitionCacheStore cacheStore,
+        WordsStore wordsStore,
         ChatHistoryStore chatHistoryStore,
         UnfoldLookupService lookupService,
         DebugLogStore debugLogStore,
@@ -46,13 +46,13 @@ internal sealed class AppWindowHost
         LocalAiServerClient localAiServerClient,
         DeepChatService deepChatService,
         PopupStackManager popupStackManager,
+        DictionaryPopupManager dictionaryPopupManager,
         DictionaryPackManager dictionaryPackManager,
         Func<bool> isExiting,
         Action<Action> runOnUi)
     {
         _settingsStore = settingsStore;
-        _knownWordsStore = knownWordsStore;
-        _cacheStore = cacheStore;
+        _wordsStore = wordsStore;
         _chatHistoryStore = chatHistoryStore;
         _lookupService = lookupService;
         _debugLogStore = debugLogStore;
@@ -60,6 +60,7 @@ internal sealed class AppWindowHost
         _localAiServerClient = localAiServerClient;
         _deepChatService = deepChatService;
         _popupStackManager = popupStackManager;
+        _dictionaryPopupManager = dictionaryPopupManager;
         _dictionaryPackManager = dictionaryPackManager;
         _isExiting = isExiting;
         _runOnUi = runOnUi;
@@ -106,13 +107,14 @@ internal sealed class AppWindowHost
             if (_settingsWindow is null)
             {
                 _settingsWindow = new SettingsWindow(
-                    _settingsStore, _knownWordsStore, _cacheStore, _chatHistoryStore, _lookupService,
+                    _settingsStore, _wordsStore, _chatHistoryStore, _lookupService,
                     _debugLogStore, _localAiRuntimeManager, _localAiServerClient, tabIndex,
                     _dictionaryPackManager)
                 {
                     Icon = ModeIconFactory.CreateWindowIcon(_settingsStore.Current.ActiveMode)
                 };
-                _settingsWindow.OpenSavedCardRequested += OnOpenSavedCardRequested;
+                _settingsWindow.OpenSavedExplainCardRequested += OnOpenSavedExplainCardRequested;
+                _settingsWindow.OpenSavedDictionaryCardRequested += OnOpenSavedDictionaryCardRequested;
                 _settingsWindow.OpenSavedChatRequested += OnOpenSavedChatRequested;
                 _settingsWindow.Closed += OnSettingsWindowClosed;
                 _settingsWindow.Show();
@@ -157,7 +159,8 @@ internal sealed class AppWindowHost
 
         if (_settingsWindow is not null)
         {
-            _settingsWindow.OpenSavedCardRequested -= OnOpenSavedCardRequested;
+            _settingsWindow.OpenSavedExplainCardRequested -= OnOpenSavedExplainCardRequested;
+            _settingsWindow.OpenSavedDictionaryCardRequested -= OnOpenSavedDictionaryCardRequested;
             _settingsWindow.OpenSavedChatRequested -= OnOpenSavedChatRequested;
             _settingsWindow.Closed -= OnSettingsWindowClosed;
             _settingsWindow.Close();
@@ -179,17 +182,24 @@ internal sealed class AppWindowHost
         if (thread is not null) OpenChatWindow(thread.Context, thread.Turns);
     }
 
-    private void OnOpenSavedCardRequested(UnfoldDefinition definition, string? sourceAppTitle, ScreenPoint anchor)
+    private void OnOpenSavedExplainCardRequested(WordRecordHeader header, ExplainSnapshotPayload payload, ScreenPoint anchor)
     {
         if (_isExiting()) return;
-        _runOnUi(() => _popupStackManager.ShowSavedPinnedCard(definition, sourceAppTitle, anchor));
+        _runOnUi(() => _popupStackManager.ShowSavedPinnedCard(header, payload, anchor));
+    }
+
+    private void OnOpenSavedDictionaryCardRequested(WordRecordHeader header, DictionarySnapshotPayload payload, ScreenPoint anchor)
+    {
+        if (_isExiting()) return;
+        _runOnUi(() => _dictionaryPopupManager.ShowSavedPinnedCard(header, payload, anchor));
     }
 
     private void OnSettingsWindowClosed(object? sender, EventArgs e)
     {
         if (_settingsWindow is not null)
         {
-            _settingsWindow.OpenSavedCardRequested -= OnOpenSavedCardRequested;
+            _settingsWindow.OpenSavedExplainCardRequested -= OnOpenSavedExplainCardRequested;
+            _settingsWindow.OpenSavedDictionaryCardRequested -= OnOpenSavedDictionaryCardRequested;
             _settingsWindow.OpenSavedChatRequested -= OnOpenSavedChatRequested;
             _settingsWindow.Closed -= OnSettingsWindowClosed;
             _settingsWindow = null;

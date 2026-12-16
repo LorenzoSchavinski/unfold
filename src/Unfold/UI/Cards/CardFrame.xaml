@@ -1,0 +1,48 @@
+<Grid x:Class="Unfold.UI.CardFrame"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Margin="10" UseLayoutRounding="True" SnapsToDevicePixels="True"
+      TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
+    <Grid.RenderTransform>
+        <TranslateTransform x:Name="Slide" />
+    </Grid.RenderTransform>
+    <Border x:Name="Shadow" Style="{StaticResource CardShadowStyle}" />
+    <Border x:Name="Surface" Style="{StaticResource CardFrameStyle}" RenderOptions.ClearTypeHint="Enabled">
+        <Grid x:Name="ClipHost">
+            <StackPanel Margin="{DynamicResource PopupPadding}">
+                <Border x:Name="Header" Style="{StaticResource CardDragAreaStyle}">
+                    <DockPanel>
+                        <StackPanel x:Name="HeaderActions" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+                            <Decorator x:Name="HeaderAction" />
+                            <Button x:Name="Pin" Style="{StaticResource CardPinButtonStyle}" />
+                        </StackPanel>
+                        <Decorator x:Name="Heading" Margin="0,0,8,0" />
+                    </DockPanel>
+                </Border>
+                <Decorator x:Name="Body" />
+                <Border x:Name="Footer" Margin="0,10,0,0" Padding="0,8,0,0" BorderThickness="0,1,0,0"
+                        BorderBrush="{DynamicResource BorderSubtleBrush}" Visibility="Collapsed">
+                    <DockPanel>
+                        <StackPanel x:Name="FooterActions" DockPanel.Dock="Left" Orientation="Horizontal" Margin="0,0,8,0">
+                            <Button x:Name="Save" Style="{StaticResource CardSaveButtonStyle}" />
+                            <Decorator x:Name="FooterAction" />
+                        </StackPanel>
+                        <Grid VerticalAlignment="Center">
+                            <Decorator x:Name="SourceOptions" />
+                            <TextBlock x:Name="SourceLabel" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"
+                                       HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                    </DockPanel>
+                </Border>
+                <Border x:Name="WriteError" Style="{StaticResource CardErrorStyle}">
+                    <DockPanel>
+                        <Button x:Name="Retry" DockPanel.Dock="Right" Style="{StaticResource CardRetryButtonStyle}" />
+                        <TextBlock x:Name="ErrorText" FontSize="11" Foreground="{DynamicResource DangerBrush}"
+                                   TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,8,0" />
+                    </DockPanel>
+                </Border>
+            </StackPanel>
+        </Grid>
+    </Border>
+    <Border x:Name="Sweep" Style="{StaticResource CardSweepStyle}" />
+</Grid>

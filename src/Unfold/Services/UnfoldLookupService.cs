@@ -15,10 +15,10 @@ public sealed class UnfoldLookupService : IDisposable
     private const int MaxPreloadTerms = 2;
 
     private readonly SettingsStore _settings;
-    private readonly KnownWordsStore _known;
     private readonly DefinitionCacheStore _cache;
-    private readonly ProviderRouter _router;
+    private readonly WordsStore _wordsStore;
     private readonly DebugLogStore _debug;
+    private readonly ProviderRouter _router;
     private readonly CliRateLimiter _limiter = new();
     private readonly ConcurrentDictionary<string, InFlightLookupEntry> _inFlight = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<InFlightLookupEntry, Action<string>> _status = new();
@@ -27,15 +27,15 @@ public sealed class UnfoldLookupService : IDisposable
     private int _disposed;
 
     public UnfoldLookupService(
-        SettingsStore settingsStore, KnownWordsStore knownWordsStore,
-        DefinitionCacheStore cacheStore, ProviderRouter providerRouter, DebugLogStore debugLogStore)
+        SettingsStore settingsStore, DefinitionCacheStore cacheStore,
+        WordsStore wordsStore, DebugLogStore debugLogStore, ProviderRouter providerRouter)
     {
         _settings = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
-        _known = knownWordsStore ?? throw new ArgumentNullException(nameof(knownWordsStore));
         _cache = cacheStore ?? throw new ArgumentNullException(nameof(cacheStore));
-        _router = providerRouter ?? throw new ArgumentNullException(nameof(providerRouter));
+        _wordsStore = wordsStore ?? throw new ArgumentNullException(nameof(wordsStore));
         _debug = debugLogStore ?? throw new ArgumentNullException(nameof(debugLogStore));
-        _preloads = new SpeculativePreloadCoordinator(_settings, _known, _cache);
+        _router = providerRouter ?? throw new ArgumentNullException(nameof(providerRouter));
+        _preloads = new SpeculativePreloadCoordinator(_settings, _wordsStore, _cache);
     }
 
     public Task WarmUpAsync(CancellationToken cancellationToken)
@@ -113,8 +113,8 @@ public sealed class UnfoldLookupService : IDisposable
 
         foreach (string raw in rel)
         {
-            string norm = KnownWordsStore.NormalizeTerm(raw);
-            if (norm.Length == 0 || !seen.Add(norm)) continue;
+            string norm = WordsJournalCodec.NormalizeTerm(raw);
+            if (norm.Length == 0 || !seen.Add(norm) || _wordsStore.IsExplainTermSaved(norm)) continue;
             var ctx = new CaptureContext(raw.Trim(), parentDefinition.Summary, app, new ScreenPoint(0, 0), CaptureTriggerKind.NestedTerm, topic);
             if (!_preloads.ShouldStart(ctx, cfg)) continue;
             if (_preloads.TryRegister(ctx.Term, svcCt) is not { } reg) return;
@@ -347,7 +347,7 @@ public sealed class UnfoldLookupService : IDisposable
             await _preloads.WaitTurnAsync(specCt).ConfigureAwait(false);
             held = true;
             var cfg = _settings.Current;
-            if (specCt.IsCancellationRequested || !_preloads.ShouldStart(ctx, cfg) || !_limiter.HasPreloadBudget()) return;
+            if (specCt.IsCancellationRequested || _wordsStore.IsExplainTermSaved(ctx.Term) || !_preloads.ShouldStart(ctx, cfg) || !_limiter.HasPreloadBudget()) return;
 
             var entry = GetOrStartInFlight(
                 LookupContextKeyHelper.BuildInFlightKey(ctx, cfg),

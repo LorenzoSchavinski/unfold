@@ -1,0 +1,81 @@
+<ui:LookupCard x:Class="Unfold.UI.ExplainCard"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:views="clr-namespace:Unfold.UI.Views"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:Unfold.UI">
+    <ui:LookupCard.Heading>
+        <views:CardTitle x:Name="TermText" VerticalAlignment="Center" />
+    </ui:LookupCard.Heading>
+    <ui:LookupCard.HeaderAction>
+        <Button x:Name="TranslateToggleButton"
+                Style="{DynamicResource CompactButtonStyle}"
+                Content="PT"
+                Margin="0,0,5,0"
+                VerticalAlignment="Top"
+                Cursor="Hand"
+                Focusable="False"
+                Visibility="Collapsed"
+                Click="TranslateToggleButton_Click" />
+    </ui:LookupCard.HeaderAction>
+    <ui:LookupCard.FooterAction>
+        <Button x:Name="SearchWebButton"
+                Style="{DynamicResource CompactButtonStyle}"
+                Content="Search web"
+                Margin="6,0,0,0"
+                ToolTip="Re-check this term with a live web search"
+                Cursor="Hand"
+                Focusable="False"
+                Visibility="Collapsed"
+                Click="SearchWebButton_Click" />
+    </ui:LookupCard.FooterAction>
+    <StackPanel>
+        <!-- Body definition / status -->
+        <TextBlock x:Name="SummaryTextBlock"
+                   Margin="{DynamicResource RelatedGap}"
+                   FontSize="{DynamicResource BodyFontSize}"
+                   FontWeight="{DynamicResource BodyFontWeight}"
+                   LineHeight="{DynamicResource BodyLineHeight}"
+                   TextWrapping="Wrap"
+                   Foreground="{DynamicResource TextSecondaryBrush}" />
+
+        <!-- Optional extras -->
+        <StackPanel x:Name="ExtrasPanel"
+                    Margin="0,10,0,0"
+                    Visibility="Collapsed">
+            <Border x:Name="ExampleBorder"
+                    Background="{DynamicResource SurfaceElevatedBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                    BorderThickness="{DynamicResource ThinBorder}"
+                    CornerRadius="8"
+                    Padding="10,8"
+                    Margin="0,0,0,8"
+                    Visibility="Collapsed">
+                <views:CardText x:Name="ExampleText"
+                           FontSize="12"
+                           TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextPrimaryBrush}" />
+            </Border>
+
+            <WrapPanel x:Name="ExtrasActionsPanel"
+                       Orientation="Horizontal"
+                       VerticalAlignment="Center">
+                <Button x:Name="DocsLinkButton"
+                        Style="{DynamicResource CompactButtonStyle}"
+                        Content="Official docs"
+                        Margin="0,0,6,0"
+                        Foreground="{DynamicResource AccentTermBrush}"
+                        Cursor="Hand"
+                        Focusable="False"
+                        Visibility="Collapsed"
+                        Click="DocsLinkButton_Click" />
+                <Button x:Name="AskDeeperButton"
+                        Style="{DynamicResource CompactButtonStyle}"
+                        Content="Ask deeper in chat"
+                        Cursor="Hand"
+                        Focusable="False"
+                        Visibility="Collapsed"
+                        Click="AskDeeperButton_Click" />
+            </WrapPanel>
+        </StackPanel>
+    </StackPanel>
+</ui:LookupCard>

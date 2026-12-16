@@ -16,7 +16,7 @@ internal static class PopupTranslationHelper
         Func<PopupSlot, CancellationToken, bool> isLive,
         Action<PopupSlot> clamp)
     {
-        PopupCardWindow w = slot.Window;
+        ExplainCard w = slot.Card;
         if (w.IsShowingTranslation)
         {
             w.ShowOriginalContent();
@@ -49,7 +49,7 @@ internal static class PopupTranslationHelper
         Action<PopupSlot> clamp)
     {
         CancellationToken ct = slot.BeginTranslation().Token;
-        slot.Window.SetTranslationLoading();
+        slot.Card.SetTranslationLoading();
 
         try
         {
@@ -62,13 +62,13 @@ internal static class PopupTranslationHelper
             if (!isLive(slot, ct)) return;
 
             slot.CacheTranslation(cfg.TranslateLanguage, summary, ex, withExample);
-            slot.Window.SetTranslatedContent(summary, ex, code);
+            slot.Card.SetTranslatedContent(summary, ex, code);
             clamp(slot);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            if (isLive(slot, ct)) slot.Window.SetTranslationError(ex.Message);
+            if (isLive(slot, ct)) slot.Card.SetTranslationError(ex.Message);
         }
     }
 }

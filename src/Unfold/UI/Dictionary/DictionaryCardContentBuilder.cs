@@ -6,6 +6,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 using Unfold.Dictionary;
+using Unfold.UI.Views;
 
 namespace Unfold.UI.Dictionary;
 
@@ -17,9 +18,15 @@ internal sealed record DictionaryPackOption(
     IReadOnlyList<DictionaryTermMatch> Entries,
     DictionaryPackMatch? PackMatch);
 
+// Callers pass null while the romanization setting is off, so disabled cards never reach DictionaryRomanizer.
+internal readonly record struct RomanizationSource(string? Language, IReadOnlyList<string>? HeadTags = null);
+
 internal static class DictionaryCardContentBuilder
 {
     private const string Separator = " · ";
+
+    // Kanji packs carry no source language, and On and Kun readings are Japanese by definition.
+    public const string KanjiReadingLanguage = "ja";
 
     // Marks rendered elements that are layout decoration, not dictionary text, so hover lookups skip them.
     public static readonly object NonContentTag = new();
@@ -78,7 +85,7 @@ internal static class DictionaryCardContentBuilder
             string title = !string.IsNullOrWhiteSpace(packMatch?.PackTitle) ? packMatch.PackTitle : first.PackTitle;
             string attribution = !string.IsNullOrWhiteSpace(packMatch?.PackAttribution) ? packMatch.PackAttribution : first.PackAttribution;
             string tooltip = FormatPackTooltip(title, packMatch?.Author, attribution, packMatch?.SourceHomeUrl);
-            string footerSummary = FormatPackFooter(label, title, packMatch?.Author, attribution);
+            string footerSummary = FormatPackFooter(packId, label, title, packMatch?.Author, attribution);
             options.Add(new DictionaryPackOption(packId, label, tooltip, footerSummary, entries, packMatch));
         }
 
@@ -91,12 +98,22 @@ internal static class DictionaryCardContentBuilder
         bool isExpanded,
         string cardExpression,
         string cardReading,
-        Action onToggleExpand,
+        RomanizationSource? romanization,
+        Action? onToggleExpand,
         ResourceDictionary resources)
     {
-        container.Children.Clear();
-        IReadOnlyList<FormattedSenseGroup> groups = isExpanded ? view.AllGroups : view.CompactGroups;
+        RenderGroups(container, isExpanded ? view.AllGroups : view.CompactGroups,
+            cardExpression, cardReading, romanization, resources);
+        if (view.RemainingSenseCount > 0 && onToggleExpand is not null)
+        {
+            container.Children.Add(CreateExpandToggleButton(isExpanded, view.RemainingSenseCount, onToggleExpand));
+        }
+    }
 
+    private static void RenderGroups(Panel container, IReadOnlyList<FormattedSenseGroup> groups,
+        string cardExpression, string cardReading, RomanizationSource? romanization, ResourceDictionary resources)
+    {
+        container.Children.Clear();
         string? lastHeaderExpr = null;
         string? lastHeaderRead = null;
 
@@ -112,7 +129,7 @@ internal static class DictionaryCardContentBuilder
                 if (!string.Equals(expr, lastHeaderExpr, StringComparison.Ordinal)
                     || !string.Equals(read, lastHeaderRead, StringComparison.Ordinal))
                 {
-                    body.Children.Add(CreateEntryHeader(expr, read, resources));
+                    body.Children.Add(CreateEntryHeader(expr, read, romanization, resources));
                     lastHeaderExpr = expr;
                     lastHeaderRead = read;
                 }
@@ -123,14 +140,19 @@ internal static class DictionaryCardContentBuilder
                 lastHeaderRead = null;
             }
 
-            if (!string.IsNullOrWhiteSpace(group.Heading))
+            bool hasHeading = !string.IsNullOrWhiteSpace(group.Heading);
+            if (hasHeading)
             {
-                body.Children.Add(new TextBlock
+                var heading = new DockPanel { Tag = NonContentTag, Margin = new Thickness(0, 0, 0, 4) };
+                heading.Children.Add(new TextBlock
                 {
                     Style = LocalStyle(resources, "SenseHeadingTextStyle"),
-                    Text = group.Heading,
-                    Tag = NonContentTag
+                    Text = group.Heading
                 });
+                var line = new Border { Height = 1, VerticalAlignment = VerticalAlignment.Center };
+                line.SetResourceReference(Border.BackgroundProperty, "BorderSubtleBrush");
+                heading.Children.Add(line);
+                body.Children.Add(heading);
             }
 
             for (int g = 0; g < group.Senses.Count; g++)
@@ -139,13 +161,12 @@ internal static class DictionaryCardContentBuilder
             }
 
             var wrapper = new Border { Child = body };
-            if (i > 0) wrapper.Style = LocalStyle(resources, "EntryDividerStyle");
+            if (i > 0)
+            {
+                if (hasHeading) wrapper.Margin = new Thickness(0, 10, 0, 0);
+                else wrapper.Style = LocalStyle(resources, "EntryDividerStyle");
+            }
             container.Children.Add(wrapper);
-        }
-
-        if (view.RemainingSenseCount > 0)
-        {
-            container.Children.Add(CreateExpandToggleButton(isExpanded, view.RemainingSenseCount, onToggleExpand));
         }
     }
 
@@ -204,13 +225,27 @@ internal static class DictionaryCardContentBuilder
         fallbackText.Visibility = Visibility.Visible;
     }
 
-    public static void FillReadingRow(UIElement row, Panel chips, string[] readings, ResourceDictionary resources)
+    public static void FillReadingRow(
+        UIElement row, Panel chips, string[] readings, RomanizationSource? romanization, ResourceDictionary resources)
     {
         chips.Children.Clear();
         foreach (string reading in readings)
         {
             Border chip = CreateChip(reading, "ReadingChipTextStyle", resources);
-            chip.Padding = new Thickness(7, 2, 7, 2);
+            chip.Padding = new Thickness(8, 3, 8, 3);
+            if (romanization is { } source
+                && DictionaryRomanizer.TryRomanizeReading(reading, source.Language, allowStandaloneParticles: true) is string roman)
+            {
+                TextBlock romanText = CreateRomanizationText("  " + roman);
+                romanText.SetResourceReference(TextBlock.FontSizeProperty, "HeadingFontSize");
+                romanText.VerticalAlignment = VerticalAlignment.Center;
+                UIElement readingText = chip.Child;
+                var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                chip.Child = content;
+                content.Children.Add(readingText);
+                content.Children.Add(romanText);
+            }
+
             chips.Children.Add(chip);
         }
 
@@ -220,7 +255,7 @@ internal static class DictionaryCardContentBuilder
     public static Border CreateChip(string text, string textStyleKey, ResourceDictionary resources) => new()
     {
         Style = LocalStyle(resources, "ChipStyle"),
-        Child = new TextBlock { Style = LocalStyle(resources, textStyleKey), Text = text }
+        Child = new CardText { Style = LocalStyle(resources, textStyleKey), Text = text }
     };
 
     public static ToggleButton CreatePill(string label, bool isActive, Action select, ResourceDictionary resources)
@@ -231,6 +266,7 @@ internal static class DictionaryCardContentBuilder
             Content = label,
             IsChecked = isActive
         };
+        CardText.ApplyRendering(pill, label);
         pill.Click += (_, _) =>
         {
             if (isActive)
@@ -247,26 +283,20 @@ internal static class DictionaryCardContentBuilder
     public static bool IsDistinctReading(string expression, string reading) =>
         reading.Length > 0 && !string.Equals(reading, expression, StringComparison.Ordinal);
 
-    public static string FormatKanjiFooter(string title, string attribution) =>
-        string.IsNullOrWhiteSpace(attribution) ? title : title + Separator + attribution;
+    public static string FormatKanjiFooter(string? packId, string title, string attribution) =>
+        DictionaryPackCatalog.FindStarterPack(packId)?.FooterLabel ?? (string.IsNullOrWhiteSpace(attribution) ? title : title + Separator + attribution);
 
-    private static string FormatPackFooter(string label, string title, string? author, string? attribution)
+    internal static string FormatPackFooter(string? packId, string label, string title, string? author, string? attribution)
     {
-        string? detail = !string.IsNullOrWhiteSpace(attribution)
-            ? attribution.Trim()
-            : !string.IsNullOrWhiteSpace(author)
-                ? author.Trim()
-                : CleanPackTitle(title);
+        if (DictionaryPackCatalog.FindStarterPack(packId)?.FooterLabel is string shortName) return shortName;
 
-        if (string.IsNullOrWhiteSpace(detail) || string.Equals(detail, label, StringComparison.OrdinalIgnoreCase))
-        {
-            return label;
-        }
-
-        return label + Separator + detail;
+        string? detail = !string.IsNullOrWhiteSpace(attribution) ? attribution.Trim()
+            : !string.IsNullOrWhiteSpace(author) ? author.Trim() : CleanPackTitle(title);
+        if (string.IsNullOrWhiteSpace(detail) || string.Equals(detail, label, StringComparison.OrdinalIgnoreCase)) return label;
+        return string.IsNullOrWhiteSpace(label) ? detail : label + Separator + detail;
     }
 
-    private static string FormatPackTooltip(string title, string? author, string? attribution, string? sourceHomeUrl)
+    internal static string FormatPackTooltip(string title, string? author, string? attribution, string? sourceHomeUrl)
     {
         var parts = new List<string>(3);
         string cleanTitle = title.Trim();
@@ -298,16 +328,36 @@ internal static class DictionaryCardContentBuilder
         || (IsDistinctReading(expression.Length > 0 ? expression : cardExpression, reading)
             && !string.Equals(reading, cardReading, StringComparison.Ordinal));
 
-    private static TextBlock CreateEntryHeader(string expression, string reading, ResourceDictionary resources)
+    private static TextBlock CreateEntryHeader(
+        string expression, string reading, RomanizationSource? romanization, ResourceDictionary resources)
     {
         var header = new TextBlock { Style = LocalStyle(resources, "EntryHeaderTextStyle") };
+        CardText.ApplyRendering(header, expression + reading);
+        header.SetResourceReference(TextBlock.LineHeightProperty, "ReadingLineHeight");
         if (expression.Length > 0) header.Inlines.Add(new Run(expression));
-        if (!IsDistinctReading(expression, reading)) return header;
+        if (IsDistinctReading(expression, reading))
+        {
+            var readingRun = new Run(expression.Length > 0 ? " " + reading : reading) { FontWeight = FontWeights.Normal };
+            readingRun.SetResourceReference(TextElement.ForegroundProperty, "AccentTermBrush");
+            readingRun.SetResourceReference(TextElement.FontSizeProperty, "ReadingFontSize");
+            header.Inlines.Add(readingRun);
+        }
 
-        var readingRun = new Run(expression.Length > 0 ? " " + reading : reading) { FontWeight = FontWeights.Normal };
-        readingRun.SetResourceReference(TextElement.ForegroundProperty, "AccentTermBrush");
-        header.Inlines.Add(readingRun);
+        if (romanization is { } source
+            && DictionaryRomanizer.TryGetSecondaryRomanization(expression, reading, source.Language) is string roman)
+        {
+            header.Inlines.Add(new InlineUIContainer(CreateRomanizationText($" ({roman})")));
+        }
+
         return header;
+    }
+
+    // Romanization is excluded from nested lookups.
+    private static TextBlock CreateRomanizationText(string text)
+    {
+        var block = new TextBlock { Text = text, FontWeight = FontWeights.Normal, Tag = NonContentTag };
+        block.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
+        return block;
     }
 
     private static Grid CreateSenseRow(int number, FormattedSense sense, ResourceDictionary resources)
@@ -322,7 +372,7 @@ internal static class DictionaryCardContentBuilder
             Tag = NonContentTag
         });
 
-        var glossText = new TextBlock { Style = LocalStyle(resources, "GlossTextStyle"), Text = sense.Gloss };
+        var glossText = new CardText { Style = LocalStyle(resources, "GlossTextStyle"), Text = sense.Gloss };
         if (sense.Warnings.Count == 0)
         {
             Grid.SetColumn(glossText, 1);
@@ -357,19 +407,18 @@ internal static class DictionaryCardContentBuilder
         {
             Content = isExpanded ? "Show less" : $"Show more (+{remainingCount})",
             Margin = new Thickness(0, 8, 0, 0),
-            Padding = new Thickness(8, 3, 8, 3),
             HorizontalAlignment = HorizontalAlignment.Left,
             Cursor = Cursors.Hand,
             Focusable = true,
             Tag = NonContentTag
         };
-        button.SetResourceReference(FrameworkElement.StyleProperty, "SubtleButtonStyle");
+        button.SetResourceReference(FrameworkElement.StyleProperty, "CompactButtonStyle");
         button.SetResourceReference(Control.FontSizeProperty, "HeadingFontSize");
         button.Click += (_, _) => onToggleExpand();
         return button;
     }
 
-    private static string CleanPackTitle(string title)
+    internal static string CleanPackTitle(string title)
     {
         string trimmed = title.Trim();
         while (trimmed.EndsWith(']'))

@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Threading;
 using System.Windows.Threading;
 using Unfold.Capture;
@@ -7,7 +6,7 @@ using Unfold.Models;
 
 namespace Unfold.UI;
 
-internal sealed class PopupSlot : IDisposable
+internal sealed class PopupSlot : PopupInteraction<PopupSlot, ExplainCard>, IDisposable
 {
     private readonly EventHandler _hoverLockHandler;
     private readonly EventHandler _dismissGraceHandler;
@@ -15,52 +14,26 @@ internal sealed class PopupSlot : IDisposable
     private EventHandler? _autoDismissHandler;
 
     public PopupSlot(
-        PopupCardWindow window,
+        CardWindow<ExplainCard> window,
         CaptureContext context,
         ScreenPoint anchorPoint,
-        int hoverLockTickIntervalMs,
-        int dismissGraceDelayMs,
         Action<PopupSlot> onHoverLockTick,
-        Action<PopupSlot> onDismissGraceTick)
+        Action<PopupSlot> onDismissGraceTick,
+        bool isTransientNotice) : base(window, anchorPoint)
     {
-        Window = window ?? throw new ArgumentNullException(nameof(window));
         Context = context ?? throw new ArgumentNullException(nameof(context));
-        AnchorPoint = anchorPoint;
+        IsTransientNotice = isTransientNotice;
         ClampAnchorPoint = context.AnchorPoint;
-        InitialCursorPoint = GetCursorPhysicalPoint();
-        Depth = window.Depth;
         LookupCts = new CancellationTokenSource();
-        HoverLockTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(hoverLockTickIntervalMs) };
-        DismissGraceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(dismissGraceDelayMs) };
-        HoverLockStopwatch = new Stopwatch();
-
         _hoverLockHandler = (_, _) => onHoverLockTick(this);
         _dismissGraceHandler = (_, _) => onDismissGraceTick(this);
         HoverLockTimer.Tick += _hoverLockHandler;
         DismissGraceTimer.Tick += _dismissGraceHandler;
     }
 
-    public PopupCardWindow Window { get; }
     public CancellationTokenSource LookupCts { get; }
     public CaptureContext Context { get; }
-    public ScreenPoint AnchorPoint { get; }
     public ScreenPoint ClampAnchorPoint { get; set; }
-    public PopupSlot? Parent { get; set; }
-    public int Depth { get; set; }
-    public bool IsTransientNotice { get; init; }
-    public bool IsDragging { get; set; }
-    public bool IsLocked => Window.IsLocked;
-    public long AutoLockedAtMs { get; set; }
-    public DispatcherTimer HoverLockTimer { get; }
-    public DispatcherTimer DismissGraceTimer { get; }
-    public Stopwatch HoverLockStopwatch { get; }
-    public bool IsPointerInside { get; set; }
-    public bool HasPointerEntered { get; set; }
-    public ScreenPoint InitialCursorPoint { get; }
-    public bool HasPointerMoved { get; set; }
-    // Covers a card spawned under a still cursor whose entry becomes real once the pointer moves.
-    public bool AwaitsEntry => !IsPointerInside || (HasPointerMoved && !HasPointerEntered);
-    public bool IsDismissGraceRunning => DismissGraceTimer.IsEnabled;
     internal Action? DragStartedHandler { get; set; }
     internal Action<ScreenPoint>? DragEndedHandler { get; set; }
     public CancellationTokenSource? TranslationCts { get; private set; }
@@ -72,34 +45,6 @@ internal sealed class PopupSlot : IDisposable
     public UnfoldDefinition? WebDefinition { get; private set; }
     public bool IsShowingWebDefinition { get; private set; }
     public bool HasAlternateWebVersion => OriginalDefinition is not null && WebDefinition is not null;
-
-    public void StartHoverLock()
-    {
-        HoverLockStopwatch.Restart();
-        HoverLockTimer.Start();
-    }
-
-    public void StopHoverLock() => HoverLockTimer.Stop();
-
-    public void RestartDismissGrace()
-    {
-        DismissGraceTimer.Stop();
-        DismissGraceTimer.Start();
-    }
-
-    public void StopDismissGrace() => DismissGraceTimer.Stop();
-
-    public void StopAllTimers()
-    {
-        HoverLockTimer.Stop();
-        DismissGraceTimer.Stop();
-    }
-
-    public void DetachFromParent()
-    {
-        Parent = null;
-        Depth = 0;
-    }
 
     public void StartAutoDismiss(TimeSpan delay, Action onElapsed)
     {
@@ -125,13 +70,6 @@ internal sealed class PopupSlot : IDisposable
         if (_autoDismissHandler is not null) _autoDismissTimer.Tick -= _autoDismissHandler;
         _autoDismissTimer = null;
         _autoDismissHandler = null;
-    }
-
-    public void SetLocked(bool locked)
-    {
-        StopAllTimers();
-        Window.SetLocked(locked);
-        Window.SetLockProgress(0);
     }
 
     public void ScheduleClamp(Func<bool> isActive)

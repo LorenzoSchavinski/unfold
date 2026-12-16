@@ -160,7 +160,7 @@
                     CornerRadius="5"
                     Padding="7,2"
                     Margin="0,0,0,7">
-              <TextBlock Text="Got it · Translate"
+              <TextBlock Text="Save · Translate"
                          FontSize="11"
                          FontWeight="SemiBold"
                          Foreground="{DynamicResource AccentTermBrush}" />
@@ -170,7 +170,7 @@
                        FontWeight="SemiBold"
                        Foreground="{DynamicResource TextPrimaryBrush}"
                        Margin="0,0,0,3" />
-            <TextBlock Text="Click Got it on words you already know so they stay out of your way, or tap the language pill for instant translation."
+            <TextBlock Text="Click Save on words you want to keep for offline review, or tap the language pill for instant translation."
                        FontSize="11.5"
                        LineHeight="17"
                        Foreground="{DynamicResource TextSecondaryBrush}"
@@ -320,7 +320,7 @@
                      LineHeight="17"
                      Foreground="{DynamicResource TextSecondaryBrush}"
                      TextWrapping="Wrap"
-                     Text="Review your recent lookups (hover any word to peek at its saved explanation) and manage known words." />
+                     Text="Review your recent lookups (hover any word to peek at its saved explanation) and manage saved words." />
 
           <!-- Debug -->
           <Border Grid.Row="3" Grid.Column="0"

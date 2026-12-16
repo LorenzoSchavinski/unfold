@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
 using System.Text;
 using Unfold.Models;
 
@@ -30,10 +29,16 @@ public sealed class DictionaryLookupService
 
     public DictionaryLookupResult LookupTerm(string term) => Run(null, term);
 
-    public DictionaryKanjiMatch? LookupKanji(string character) => FindKanji(_packManager.GetEnabledReaders(), character);
-
-    public bool HasEnabledKanjiPack() => _packManager.GetEnabledReaders()
-        .Any(reader => reader.Manifest.Kind is DictionaryPackKind.Kanji or DictionaryPackKind.Mixed);
+    internal DictionaryKanjiMatch? LookupFirstKanji(string expression)
+    {
+        foreach (Rune rune in expression.EnumerateRunes())
+        {
+            if (WordScanHelpers.IsCjkIdeograph(rune) &&
+                FindKanji(_packManager.GetEnabledReaders(), rune.ToString()) is { } match)
+                return match;
+        }
+        return null;
+    }
 
     private DictionaryLookupResult Run(CursorTextSpan? cursorSpan, string term)
     {

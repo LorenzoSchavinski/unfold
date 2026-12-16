@@ -18,7 +18,7 @@ internal static class DictionaryCardHitTester
     private static readonly char[] LineBreaks = { '\r', '\n' };
 
     internal static bool TryGetLookupAtPhysicalPoint(
-        DictionaryCardWindow cardWindow,
+        DictionaryCard cardWindow,
         ScreenPoint physicalPoint,
         [NotNullWhen(true)] out CursorTextSpan? span,
         out string term)
@@ -52,7 +52,7 @@ internal static class DictionaryCardHitTester
     }
 
     // Buttons (lock, candidate and pack pills) and card chrome carry no lookup text, so any such ancestor voids the hit.
-    private static TextBlock? FindContentTextBlock(DictionaryCardWindow cardWindow, DependencyObject hit)
+    private static TextBlock? FindContentTextBlock(DictionaryCard cardWindow, DependencyObject hit)
     {
         TextBlock? textBlock = null;
         for (DependencyObject? current = hit; current is not null;
@@ -68,7 +68,7 @@ internal static class DictionaryCardHitTester
     // Chip padding hits land on the chip Border. Its text is the one content TextBlock it holds, directly or in a
     // text only panel (a romanized chip pairs the reading with a chrome romanization). Panels holding anything else,
     // such as an entry body with sense rows, are layout rather than a chip and stay unmatched.
-    private static TextBlock? SoleContentTextBlock(DictionaryCardWindow cardWindow, DependencyObject hit)
+    private static TextBlock? SoleContentTextBlock(DictionaryCard cardWindow, DependencyObject hit)
     {
         if (hit is not Decorator { Child: UIElement child }) return null;
         if (child is TextBlock single) return IsChrome(cardWindow, single) ? null : single;
@@ -113,8 +113,8 @@ internal static class DictionaryCardHitTester
     }
 
     // The On and Kun row labels are the only direct TextBlock children of their rows; the readings sit in chip panels.
-    private static bool IsChrome(DictionaryCardWindow cardWindow, DependencyObject element) =>
-        ReferenceEquals(element, cardWindow.FooterContainer)
+    private static bool IsChrome(DictionaryCard cardWindow, DependencyObject element) =>
+        ReferenceEquals(element, cardWindow.Frame.Footer)
         || ReferenceEquals(element, cardWindow.HeadwordText)
         || ReferenceEquals(element, cardWindow.KanjiGlyphText)
         || ReferenceEquals(element, cardWindow.InflectionText)

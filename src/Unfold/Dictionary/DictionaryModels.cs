@@ -85,7 +85,8 @@ public sealed record DictionaryStarterPack(
     string DownloadUrl,
     string Sha256,
     string DisplaySize,
-    string LicenseNotice
+    string LicenseNotice,
+    string? FooterLabel = null
 );
 
 public sealed record DictionaryDownloadProgress(

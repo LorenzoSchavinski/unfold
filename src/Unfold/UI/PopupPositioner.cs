@@ -90,7 +90,7 @@ internal static class PopupPositioner
     }
 
     public static void ShowSavedPinned(
-        PopupCardWindow window,
+        Window window,
         ScreenPoint anchor,
         int cascadeIndex,
         IReadOnlyList<ScreenPoint>? existingTopLefts = null)
@@ -156,7 +156,7 @@ internal static class PopupPositioner
     }
 
     private static void PositionSavedPinnedAtHandle(
-        PopupCardWindow window,
+        Window window,
         IntPtr hWnd,
         ScreenPoint anchor,
         int cascadeStep,
