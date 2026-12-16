@@ -19,15 +19,15 @@
       <Setter Property="MaxWidth" Value="320" />
       <Setter Property="Margin" Value="36,0,0,10" />
       <Setter Property="Padding" Value="12,8" />
-      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderThickness" Value="{DynamicResource ThinBorder}" />
       <Setter Property="Background" Value="{DynamicResource SurfaceElevatedBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
       <Setter Property="CornerRadius" Value="{DynamicResource SubCardCornerRadius}" />
     </Style>
 
     <Style x:Key="AssistantBubbleBorderStyle" TargetType="Border">
-      <Setter Property="Padding" Value="12,10" />
-      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Padding" Value="{DynamicResource InsetPadding}" />
+      <Setter Property="BorderThickness" Value="{DynamicResource ThinBorder}" />
       <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
       <Setter Property="CornerRadius" Value="{DynamicResource CardCornerRadius}" />
@@ -62,33 +62,36 @@
             BorderBrush="{DynamicResource BorderSubtleBrush}"
             BorderThickness="0,0,0,1">
       <StackPanel>
-        <DockPanel LastChildFill="False" VerticalAlignment="Center">
+        <Grid HorizontalAlignment="Left" VerticalAlignment="Center">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
           <TextBlock x:Name="TermTitleText"
-                     DockPanel.Dock="Left"
-                     FontSize="15.5"
+                     Grid.Column="0"
+                     ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
                      FontWeight="SemiBold"
                      Foreground="{DynamicResource TextPrimaryBrush}"
                      TextTrimming="CharacterEllipsis"
-                     MaxWidth="240"
                      VerticalAlignment="Center" />
 
           <Border x:Name="TopicPill"
-                  DockPanel.Dock="Left"
+                  Grid.Column="1"
                   Margin="8,0,0,0"
-                  Padding="7,2"
-                  CornerRadius="6"
+                  Padding="{DynamicResource BadgePadding}"
+                  CornerRadius="{DynamicResource TabRadius}"
                   Background="{DynamicResource SurfaceElevatedBrush}"
                   BorderBrush="{DynamicResource BorderSubtleBrush}"
-                  BorderThickness="1"
+                  BorderThickness="{DynamicResource ThinBorder}"
                   VerticalAlignment="Center"
                   Visibility="Collapsed">
             <TextBlock x:Name="TopicPillText"
                        FontSize="11"
                        Foreground="{DynamicResource TextMutedBrush}"
                        TextTrimming="CharacterEllipsis"
-                       MaxWidth="110" />
+                       MaxWidth="220" />
           </Border>
-        </DockPanel>
+        </Grid>
 
         <TextBlock x:Name="ContextSummaryText"
                    Margin="0,5,0,0"
@@ -123,30 +126,20 @@
         <ColumnDefinition Width="Auto" />
       </Grid.ColumnDefinitions>
 
-      <Grid Grid.Column="0">
-        <TextBox x:Name="InputTextBox"
-                 Style="{StaticResource DarkTextBoxStyle}"
-                 TextWrapping="Wrap"
-                 AcceptsReturn="False"
-                 MinHeight="36"
-                 MaxHeight="104"
-                 VerticalScrollBarVisibility="Auto"
-                 HorizontalScrollBarVisibility="Disabled"
-                 VerticalContentAlignment="Center"
-                 Padding="10,7"
-                 TextChanged="InputTextBox_TextChanged"
-                 GotKeyboardFocus="InputTextBox_FocusChanged"
-                 LostKeyboardFocus="InputTextBox_FocusChanged"
-                 PreviewKeyDown="InputTextBox_PreviewKeyDown" />
-
-        <TextBlock x:Name="PlaceholderText"
-                   Text="Ask a follow-up question..."
-                   FontSize="13"
-                   Foreground="{DynamicResource TextMutedBrush}"
-                   Margin="14,0,12,0"
-                   VerticalAlignment="Center"
-                   IsHitTestVisible="False" />
-      </Grid>
+      <TextBox x:Name="InputTextBox"
+               Grid.Column="0"
+               Style="{StaticResource DarkTextBoxStyle}"
+               Tag="Ask a follow-up question..."
+               TextWrapping="Wrap"
+               AcceptsReturn="False"
+               MinHeight="36"
+               MaxHeight="104"
+               VerticalScrollBarVisibility="Auto"
+               HorizontalScrollBarVisibility="Disabled"
+               VerticalContentAlignment="Center"
+               Padding="10,7"
+               TextChanged="InputTextBox_TextChanged"
+               PreviewKeyDown="InputTextBox_PreviewKeyDown" />
 
       <Button x:Name="SendButton"
               Grid.Column="1"

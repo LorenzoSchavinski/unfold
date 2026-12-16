@@ -1,5 +1,6 @@
 <UserControl x:Class="Unfold.UI.KnownWordsView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:views="clr-namespace:Unfold.UI.Views"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              SnapsToDevicePixels="True"
              Loaded="KnownWordsView_Loaded"
@@ -27,7 +28,7 @@
       </Grid.ColumnDefinitions>
 
       <Border Grid.Column="0" Background="{DynamicResource SurfaceBrush}"
-              BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1"
+              BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="{DynamicResource ThinBorder}"
               CornerRadius="8" Padding="2" Margin="0,0,10,0" VerticalAlignment="Center">
         <StackPanel Orientation="Horizontal">
           <RadioButton x:Name="RecentTabButton" GroupName="LibraryTab" IsChecked="True"
@@ -39,25 +40,10 @@
         </StackPanel>
       </Border>
 
-      <Grid Grid.Column="1">
-        <TextBox x:Name="KnownWordsSearchTextBox" Style="{DynamicResource DarkTextBoxStyle}"
-                 TextChanged="KnownWordsSearchTextBox_TextChanged"
-                 PreviewKeyDown="SearchTextBox_PreviewKeyDown" />
-        <TextBlock x:Name="SearchPlaceholderText" Text="Search recent words..." FontSize="12.5"
-                   Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"
-                   Margin="10,0,10,0" IsHitTestVisible="False">
-          <TextBlock.Style>
-            <Style TargetType="TextBlock">
-              <Setter Property="Visibility" Value="Collapsed" />
-              <Style.Triggers>
-                <DataTrigger Binding="{Binding Text, ElementName=KnownWordsSearchTextBox}" Value="">
-                  <Setter Property="Visibility" Value="Visible" />
-                </DataTrigger>
-              </Style.Triggers>
-            </Style>
-          </TextBlock.Style>
-        </TextBlock>
-      </Grid>
+      <TextBox x:Name="KnownWordsSearchTextBox" Grid.Column="1" Style="{DynamicResource DarkTextBoxStyle}"
+               Tag="Search recent words..."
+               TextChanged="KnownWordsSearchTextBox_TextChanged"
+               PreviewKeyDown="SearchTextBox_PreviewKeyDown" />
     </Grid>
 
     <Grid Grid.Row="2">
@@ -92,56 +78,59 @@
                     MouseLeave="WordRow_MouseLeave"
                     MouseLeftButtonUp="WordRow_MouseLeftButtonUp">
               <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
-                  <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
+                <Border Style="{StaticResource WordRowHoverOverlayStyle}" />
+                <Grid Margin="12,9">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
 
-                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                  <Grid HorizontalAlignment="Left">
-                    <Grid.ColumnDefinitions>
-                      <ColumnDefinition Width="*" />
-                      <ColumnDefinition Width="Auto" />
-                      <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Text="{Binding ListTerm}" FontSize="{Binding TermFontSize}" FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="NoWrap"
-                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                               AutomationProperties.Name="{Binding DisplayTerm}" ToolTip="{Binding DisplayTerm}" />
-                    <TextBlock Grid.Column="1" Text="{Binding Reading}" Visibility="{Binding ReadingVisibility}"
-                               FontSize="{Binding ReadingFontSize}" Foreground="{DynamicResource TextSecondaryBrush}"
-                               MaxWidth="130" Margin="7,0,0,0" VerticalAlignment="Center"
-                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
-                               AutomationProperties.Name="{Binding Reading}" ToolTip="{Binding Reading}" />
-                    <Border Grid.Column="2" Visibility="{Binding TopicVisibility}" CornerRadius="5" Padding="6,1"
-                            MaxWidth="120" Margin="8,0,0,0" Background="{DynamicResource SurfaceElevatedBrush}"
-                            BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1"
-                            VerticalAlignment="Center"
-                            AutomationProperties.Name="{Binding Topic}" ToolTip="{Binding Topic}">
-                      <TextBlock Text="{Binding Topic}" FontSize="11" TextTrimming="CharacterEllipsis"
-                                 Foreground="{DynamicResource TextMutedBrush}" />
-                    </Border>
-                  </Grid>
-                  <TextBlock Text="{Binding TimestampText}" FontSize="11"
-                             Foreground="{DynamicResource TextMutedBrush}" Margin="0,3,0,0"
-                             TextTrimming="CharacterEllipsis" />
-                </StackPanel>
+                  <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                    <Grid HorizontalAlignment="Left">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                      </Grid.ColumnDefinitions>
+                      <TextBlock Text="{Binding ListTerm}" FontSize="{Binding TermFontSize}"
+                                 Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="NoWrap"
+                                 TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                 AutomationProperties.Name="{Binding DisplayTerm}" ToolTip="{Binding DisplayTerm}" FontWeight="SemiBold" />
+                      <TextBlock Grid.Column="1" Text="{Binding Reading}" Visibility="{Binding ReadingVisibility}"
+                                 FontSize="{Binding ReadingFontSize}"
+                                 Foreground="{DynamicResource TextSecondaryBrush}"
+                                 MaxWidth="130" Margin="7,0,0,0" VerticalAlignment="Center"
+                                 TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                 AutomationProperties.Name="{Binding Reading}" ToolTip="{Binding Reading}" />
+                      <Border Grid.Column="2" Visibility="{Binding TopicVisibility}" CornerRadius="{DynamicResource TabRadius}" Padding="{DynamicResource BadgePadding}"
+                              MaxWidth="{DynamicResource BadgeMaxWidth}" Margin="8,0,0,0" Background="{DynamicResource SurfaceElevatedBrush}"
+                              BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="{DynamicResource ThinBorder}"
+                              VerticalAlignment="Center"
+                              AutomationProperties.Name="{Binding Topic}" ToolTip="{Binding Topic}">
+                        <TextBlock Text="{Binding Topic}" FontSize="{DynamicResource BadgeSize}" TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource TextMutedBrush}" />
+                      </Border>
+                    </Grid>
+                    <TextBlock Text="{Binding TimestampText}" FontSize="{DynamicResource TimeSize}"
+                               Foreground="{DynamicResource TextMutedBrush}" Margin="0,3,0,0"
+                               TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
 
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                  <Button Content="Chat" Style="{DynamicResource SubtleButtonStyle}" Padding="8,4"
-                          Margin="0,0,6,0" Visibility="{Binding ChatButtonVisibility}" Tag="{Binding}"
-                          Click="RowChatButton_Click" ToolTip="Reopen saved Ask Deeper chat" />
-                  <Button Content="{Binding ActionLabel}" ToolTip="{Binding ActionToolTip}"
-                          Tag="{Binding}" Style="{DynamicResource SubtleButtonStyle}"
-                          Padding="10,5" FontSize="12" VerticalAlignment="Center"
-                          Click="RowActionButton_Click" />
-                  <Button Content="&#x00D7;" ToolTip="Remove from recent"
-                          AutomationProperties.Name="Remove from recent"
-                          Visibility="{Binding RemoveRecentVisibility}" Tag="{Binding}"
-                          Style="{DynamicResource SubtleButtonStyle}" Padding="8,5" FontSize="12"
-                          Margin="6,0,0,0" VerticalAlignment="Center"
-                          Click="RowRemoveRecentButton_Click" />
-                </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Chat" Style="{DynamicResource CompactButtonStyle}"
+                            Margin="0,0,6,0" Visibility="{Binding ChatButtonVisibility}" Tag="{Binding}"
+                            Click="RowChatButton_Click" ToolTip="Reopen saved Ask Deeper chat" />
+                    <Button Content="{Binding ActionLabel}" ToolTip="{Binding ActionToolTip}"
+                            Tag="{Binding}" Style="{DynamicResource CompactButtonStyle}" VerticalAlignment="Center"
+                            Click="RowActionButton_Click" />
+                    <Button Foreground="{DynamicResource DangerBrush}" Content="&#x00D7;" ToolTip="Remove from recent"
+                            AutomationProperties.Name="Remove from recent"
+                            Visibility="{Binding RemoveRecentVisibility}" Tag="{Binding}"
+                            Style="{DynamicResource CompactButtonStyle}"
+                            Margin="6,0,0,0" VerticalAlignment="Center"
+                            Click="RowRemoveRecentButton_Click" />
+                  </StackPanel>
+                </Grid>
               </Grid>
             </Border>
           </DataTemplate>
@@ -164,14 +153,14 @@
                    Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
         <TextBlock x:Name="EmptyStateSubtitleText" Text="Words you look up appear here for quick review."
                    FontSize="12" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center"
-                   TextAlignment="Center" TextWrapping="Wrap" Margin="0,4,0,0" />
+                   TextAlignment="Center" TextWrapping="Wrap" Margin="{DynamicResource LabelGap}" />
       </StackPanel>
     </Grid>
 
     <StackPanel Grid.Row="3" Margin="{StaticResource PageFooterMargin}">
       <Border x:Name="ErrorBanner" Visibility="Collapsed" Margin="0,0,0,8" Padding="10,7"
               CornerRadius="8" Background="{DynamicResource SurfaceElevatedBrush}"
-              BorderBrush="{DynamicResource DangerBrush}" BorderThickness="1">
+              BorderBrush="{DynamicResource DangerBrush}" BorderThickness="{DynamicResource ThinBorder}">
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" />
@@ -182,10 +171,10 @@
                      Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap"
                      VerticalAlignment="Center" Margin="0,0,10,0" />
           <Button x:Name="RetryActionButton" Grid.Column="1" Content="Retry"
-                  Style="{DynamicResource SubtleButtonStyle}" Padding="9,3" FontSize="11.5"
+                  Style="{DynamicResource CompactButtonStyle}"
                   Margin="0,0,6,0" Click="RetryActionButton_Click" />
           <Button x:Name="DismissErrorButton" Grid.Column="2" Content="Dismiss"
-                  Style="{DynamicResource SubtleButtonStyle}" Padding="8,3" FontSize="11.5"
+                  Style="{DynamicResource CompactButtonStyle}"
                   Click="DismissErrorButton_Click" />
         </Grid>
       </Border>
@@ -206,7 +195,7 @@
           <ColumnDefinition Width="*" />
           <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
-        <Button x:Name="ClearRecentButton" Grid.Column="0" Content="Clear recent history"
+        <Button Foreground="{DynamicResource DangerBrush}" x:Name="ClearRecentButton" Grid.Column="0" Content="Clear recent history"
                 Style="{DynamicResource SubtleButtonStyle}" Click="ClearRecentButton_Click" />
         <Button x:Name="RemoveAllSavedButton" Grid.Column="2" Content="Remove all saved words"
                 Foreground="{DynamicResource DangerBrush}" Style="{DynamicResource SubtleButtonStyle}"
@@ -216,8 +205,8 @@
 
     <Popup x:Name="DefinitionPreviewPopup" AllowsTransparency="True" StaysOpen="True"
            Placement="Bottom" VerticalOffset="6" IsHitTestVisible="False">
-      <Border x:Name="PreviewFrame" ClipToBounds="True" Margin="10" MaxWidth="360" CornerRadius="12" Background="{DynamicResource SurfaceBrush}"
-              BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" IsHitTestVisible="False">
+      <Border x:Name="PreviewFrame" ClipToBounds="True" Margin="10" MaxWidth="360" CornerRadius="{DynamicResource CardCornerRadius}" Background="{DynamicResource SurfaceBrush}"
+              BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="{DynamicResource ThinBorder}" IsHitTestVisible="False">
         <Border.Effect>
           <DropShadowEffect BlurRadius="18" ShadowDepth="4" Direction="270" Opacity="0.28" Color="#000000" />
         </Border.Effect>
@@ -225,18 +214,7 @@
           <StackPanel.Resources>
             <ResourceDictionary Source="Dictionary/DictionaryFooterStyles.xaml" />
           </StackPanel.Resources>
-          <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-            <TextBlock x:Name="PreviewTermText" FontWeight="SemiBold"
-                       Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"
-                       VerticalAlignment="Center" Margin="0,0,8,0" />
-            <Border x:Name="PreviewTopicPill" CornerRadius="6" Padding="6,2"
-                    Background="{DynamicResource SurfaceElevatedBrush}"
-                    BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1"
-                    VerticalAlignment="Center" Visibility="Collapsed">
-              <TextBlock x:Name="PreviewTopicText" FontSize="11"
-                         Foreground="{DynamicResource TextMutedBrush}" />
-            </Border>
-          </WrapPanel>
+          <views:CardTitle x:Name="PreviewTermText" VerticalAlignment="Center" />
 
           <StackPanel x:Name="PreviewDictionaryEntries" Margin="0,7,0,0" Visibility="Collapsed">
             <StackPanel.Resources>
@@ -251,7 +229,7 @@
                      TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
 
           <Border x:Name="PreviewExampleBorder" Background="{DynamicResource SurfaceElevatedBrush}"
-                  BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1"
+                  BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="{DynamicResource ThinBorder}"
                   CornerRadius="8" Padding="10,7" Margin="0,9,0,0" Visibility="Collapsed">
             <TextBlock x:Name="PreviewExampleText" FontFamily="{DynamicResource AppFontFamily}" FontSize="11.5"
                        TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />

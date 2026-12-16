@@ -17,7 +17,7 @@ using Unfold.Storage;
 namespace Unfold.UI;
 
 internal readonly record struct PreviewElements(
-    TextBlock TermText, TextBlock TopicText, UIElement TopicPill, TextBlock SummaryText, Panel DictionaryEntries,
+    CardTitle TermText, TextBlock SummaryText, Panel DictionaryEntries,
     TextBlock ExampleText, UIElement ExampleBorder, TextBlock MetaText, UIElement DictionaryFooter, TextBlock DictionarySource);
 
 internal sealed record WordRow(
@@ -181,24 +181,23 @@ internal static class KnownWordsPreviewHelper
         elements.DictionaryFooter.Visibility = Visibility.Collapsed;
         elements.SummaryText.Visibility = Visibility.Visible;
         WordRecordHeader header = row.Header;
-        if (header.Mode == UnfoldMode.Explain && payload?.Explain is ExplainSnapshotPayload explain)
-            PopulateExplainPreview(in elements, header, explain, settingsStore, resourceHost, row.HasSavedChat);
-        else if (header.Mode == UnfoldMode.Dictionary && payload?.Dictionary is DictionarySnapshotPayload dict)
-            PopulateDictionaryPreview(in elements, header, dict, settingsStore, resourceHost);
-        else
-            PopulateMissingPreview(in elements, header, ResolveBodyFontWeight(settingsStore, resourceHost), row.HasSavedChat);
+        AppearanceSettings appearance = settingsStore?.Current.Appearance ?? new AppearanceSettings();
+        (string title, string? badge) = header.Mode == UnfoldMode.Explain && payload?.Explain is ExplainSnapshotPayload explain
+            ? PopulateExplainPreview(in elements, header, explain, settingsStore, resourceHost, row.HasSavedChat)
+            : header.Mode == UnfoldMode.Dictionary && payload?.Dictionary is DictionarySnapshotPayload dict
+                ? PopulateDictionaryPreview(in elements, header, dict, settingsStore, resourceHost)
+                : PopulateMissingPreview(in elements, header, ResolveBodyFontWeight(settingsStore, resourceHost), row.HasSavedChat);
 
-        elements.TermText.FontSize = CardTypography.TitleSize(elements.TermText.Text,
-            settingsStore?.Current.Appearance ?? new AppearanceSettings());
+        elements.TermText.SetContent(title, badge, appearance);
     }
 
-    private static void PopulateExplainPreview(
+    private static (string Title, string? Badge) PopulateExplainPreview(
         in PreviewElements elements, WordRecordHeader header, ExplainSnapshotPayload explain, SettingsStore? settingsStore,
         FrameworkElement resourceHost, bool hasSavedChat)
     {
         UnfoldDefinition def = explain.DisplayedDefinition;
-        elements.TermText.Text = !string.IsNullOrWhiteSpace(def.Term) ? def.Term : header.Term;
-        ApplyTopic(in elements, def.Topic ?? explain.TopicHint ?? header.Topic);
+        string title = !string.IsNullOrWhiteSpace(def.Term) ? def.Term : header.Term;
+        string? badge = def.Topic ?? explain.TopicHint ?? header.Topic;
 
         ResetSummaryText(elements.SummaryText, ResolveBodyFontWeight(settingsStore, resourceHost));
         SummaryInlineRenderer.Render(
@@ -224,32 +223,29 @@ internal static class KnownWordsPreviewHelper
         if (!string.IsNullOrWhiteSpace(appTitle)) metaParts.Add(appTitle);
         if (hasSavedChat) metaParts.Add("Saved chat");
         ApplyMeta(in elements, metaParts);
+        return (title, badge);
     }
 
-    private static void PopulateDictionaryPreview(
+    private static (string Title, string? Badge) PopulateDictionaryPreview(
         in PreviewElements elements, WordRecordHeader header, DictionarySnapshotPayload dict, SettingsStore? settingsStore, FrameworkElement resourceHost)
     {
         string expression = !string.IsNullOrWhiteSpace(dict.Expression) ? dict.Expression : header.Term;
-        elements.TermText.Text = expression;
         ResetSummaryText(elements.SummaryText, ResolveBodyFontWeight(settingsStore, resourceHost));
         string? topic = Dictionary.DictionaryPreview.Render(in elements, header, dict, expression, settingsStore?.Current.Appearance);
-        ApplyTopic(in elements, topic);
         ApplyExampleBox(in elements, dict.Groups.Count > 0 && dict.Kanji is SavedKanjiSnapshot kanji
             ? Dictionary.DictionaryPreview.FormatKanjiLine(kanji) : null);
 
         elements.MetaText.Visibility = Visibility.Collapsed;
         string source = dict.Kanji is { } entry
-            ? Dictionary.DictionaryCardContentBuilder.FormatKanjiFooter(entry.PackTitle, entry.Attribution ?? string.Empty)
+            ? Dictionary.DictionaryCardContentBuilder.FormatKanjiFooter(entry.PackId, entry.PackTitle, entry.Attribution ?? string.Empty)
             : Dictionary.DictionaryCardSnapshotHelper.FormatOfflineFooter(dict).Text;
         elements.DictionarySource.Text = source;
         if (!string.IsNullOrWhiteSpace(source)) elements.DictionaryFooter.Visibility = Visibility.Visible;
+        return (expression, topic);
     }
 
-    private static void PopulateMissingPreview(in PreviewElements elements, WordRecordHeader header, FontWeight bodyWeight, bool hasSavedChat)
+    private static (string Title, string? Badge) PopulateMissingPreview(in PreviewElements elements, WordRecordHeader header, FontWeight bodyWeight, bool hasSavedChat)
     {
-        elements.TermText.Text = header.Term;
-        ApplyTopic(in elements, header.Reading ?? header.Topic);
-
         ResetSummaryText(elements.SummaryText, bodyWeight);
         elements.SummaryText.Text = MissingSnapshotMessage(header);
         elements.SummaryText.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
@@ -262,6 +258,7 @@ internal static class KnownWordsPreviewHelper
         if (!string.IsNullOrWhiteSpace(header.SourceAppTitle)) metaParts.Add(header.SourceAppTitle);
         if (hasSavedChat) metaParts.Add("Saved chat");
         ApplyMeta(in elements, metaParts);
+        return (header.Term, header.Reading ?? header.Topic);
     }
 
     public static string FormatRelativeTime(DateTime timestampUtc)
@@ -287,13 +284,6 @@ internal static class KnownWordsPreviewHelper
     private static FontWeight ResolveBodyFontWeight(SettingsStore? settingsStore, FrameworkElement resourceHost)
         => settingsStore is not null ? ThemeApplicator.ParseFontWeight(settingsStore.Current.Appearance.PopupFontWeight)
             : resourceHost.TryFindResource("PopupBodyFontWeight") is FontWeight weight ? weight : FontWeights.Normal;
-
-    private static void ApplyTopic(in PreviewElements elements, string? topic)
-    {
-        bool hasTopic = !string.IsNullOrWhiteSpace(topic);
-        if (hasTopic) elements.TopicText.Text = topic!.Trim();
-        elements.TopicPill.Visibility = hasTopic ? Visibility.Visible : Visibility.Collapsed;
-    }
 
     private static void ApplyExampleBox(in PreviewElements elements, string? text)
     {

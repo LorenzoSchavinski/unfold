@@ -247,7 +247,7 @@ public partial class DictionaryCardWindow : Window
         Snap.FillKanjiStats(StatsPanel, entry, Resources);
         KanjiPanel.Visibility = (StatsPanel.Children.Count > 0 || entry.Onyomi.Length > 0 || entry.Kunyomi.Length > 0)
             ? Visibility.Visible : Visibility.Collapsed;
-        SetFooter(Builder.FormatKanjiFooter(match.PackTitle, match.PackAttribution));
+        SetFooter(Builder.FormatKanjiFooter(match.PackId, match.PackTitle, match.PackAttribution));
     }
 
     private void SetFooter(string text, string? tooltip = null)

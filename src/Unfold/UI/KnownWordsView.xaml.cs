@@ -147,7 +147,7 @@ public partial class KnownWordsView : UserControl, IDisposable
         SavedTabButton.Content = $"Saved ({savedCount})";
         ClearRecentButton.IsEnabled = recentCount > 0;
         RemoveAllSavedButton.IsEnabled = savedCount > 0;
-        SearchPlaceholderText.Text = KnownWordsPreviewHelper.SearchPlaceholder(mode, collection);
+        KnownWordsSearchTextBox.Tag = KnownWordsPreviewHelper.SearchPlaceholder(mode, collection);
         ModeHintText.Text = ModeHint(mode);
 
         var key = (mode, collection, query);
@@ -294,7 +294,7 @@ public partial class KnownWordsView : UserControl, IDisposable
 
         WordRecordPayload? payload = _wordsStore.TryLoadPayload(_pendingPreviewRow.Header);
         PreviewElements elements = new(
-            PreviewTermText, PreviewTopicText, PreviewTopicPill, PreviewSummaryText, PreviewDictionaryEntries, PreviewExampleText, PreviewExampleBorder, PreviewMetaText,
+            PreviewTermText, PreviewSummaryText, PreviewDictionaryEntries, PreviewExampleText, PreviewExampleBorder, PreviewMetaText,
             PreviewDictionaryFooter, PreviewDictionarySource);
         KnownWordsPreviewHelper.PopulateRecordPreview(in elements, _pendingPreviewRow, payload, _settingsStore, this);
 

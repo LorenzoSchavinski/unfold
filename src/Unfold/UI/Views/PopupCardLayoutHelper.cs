@@ -16,13 +16,11 @@ namespace Unfold.UI;
 internal static class PopupCardLayoutHelper
 {
     internal static void ApplyAppearance(Window window, AppearanceSettings appearance,
-        TextBlock summaryText, TextBlock termText, TextBlock topicText, TextBlock providerBadgeText)
+        TextBlock summaryText, TextBlock providerBadgeText)
     {
         ArgumentNullException.ThrowIfNull(window);
         ArgumentNullException.ThrowIfNull(appearance);
         ArgumentNullException.ThrowIfNull(summaryText);
-        ArgumentNullException.ThrowIfNull(termText);
-        ArgumentNullException.ThrowIfNull(topicText);
         ArgumentNullException.ThrowIfNull(providerBadgeText);
 
         AppearanceSettings clean = appearance.Sanitize();
@@ -35,9 +33,6 @@ internal static class PopupCardLayoutHelper
         summaryText.LineHeight = Math.Round(clean.PopupFontSize * 1.48);
         summaryText.FontWeight = ThemeApplicator.ParseFontWeight(clean.PopupFontWeight);
 
-        termText.FontFamily = family;
-        CardTypography.BindTitle(termText, clean);
-        topicText.FontFamily = family;
         providerBadgeText.FontFamily = family;
     }
 

@@ -22,6 +22,9 @@ public partial class PopupCardWindow : Window
     private string? _officialDocsUrl;
     private string _followUpPrompt = string.Empty;
     private AppSettings? _lastSettings;
+    private AppearanceSettings _lastAppearance = new();
+    private string _displayedTitle = string.Empty;
+    private string? _displayedTopic;
     private Func<string, bool>? _isTermSaved;
     private string? _streamingPartialSummary;
     private string? _translatedSummary;
@@ -64,9 +67,12 @@ public partial class PopupCardWindow : Window
     public event Action? DragStarted;
     public event Action<ScreenPoint>? DragEnded;
 
-    public void ApplyAppearance(AppearanceSettings appearance) =>
-        PopupCardLayoutHelper.ApplyAppearance(
-            this, appearance, SummaryTextBlock, TermText, TopicText, ProviderBadgeText);
+    public void ApplyAppearance(AppearanceSettings appearance)
+    {
+        _lastAppearance = appearance.Sanitize();
+        PopupCardLayoutHelper.ApplyAppearance(this, _lastAppearance, SummaryTextBlock, ProviderBadgeText);
+        RenderTitle();
+    }
 
     public void SetLoading(string term, bool isWarming = false)
     {
@@ -96,7 +102,9 @@ public partial class PopupCardWindow : Window
         ApplyAppearance(settings.Appearance);
         _lastSettings = settings;
         CurrentTerm = term ?? string.Empty;
-        TermText.Text = CurrentTerm;
+        _displayedTitle = CurrentTerm;
+        _displayedTopic = null;
+        RenderTitle();
         _streamingPartialSummary = partialSummary;
 
         if (!string.IsNullOrWhiteSpace(partialSummary))
@@ -124,16 +132,14 @@ public partial class PopupCardWindow : Window
 
         CurrentTerm = definition.Term;
         CurrentDefinition = definition;
-        TermText.Text = definition.Term;
         LockButton.Visibility = Visibility.Visible;
-
-        bool hasTopic = !string.IsNullOrWhiteSpace(definition.Topic);
-        TopicText.Text = hasTopic ? definition.Topic.Trim() : string.Empty;
-        TopicPill.Visibility = hasTopic ? Visibility.Visible : Visibility.Collapsed;
 
         RenderSummary(definition.Summary, definition.RelatedTerms, settings, isTermSaved);
         ApplyExtras(definition, settings, definition.QuickExample);
         UpdateTranslateButtonVisibility(settings);
+        _displayedTitle = definition.Term;
+        _displayedTopic = string.IsNullOrWhiteSpace(definition.Topic) ? null : definition.Topic.Trim();
+        RenderTitle();
         SetSavedState(isSaved);
 
         PopupCardLayoutHelper.ApplySearchWebButtonForDefinition(
@@ -317,9 +323,10 @@ public partial class PopupCardWindow : Window
         _followUpPrompt = string.Empty;
         _streamingPartialSummary = null;
 
-        TermText.Text = string.IsNullOrWhiteSpace(CurrentTerm) ? fallbackTerm : CurrentTerm;
-        TopicPill.Visibility = Visibility.Collapsed;
+        _displayedTitle = string.IsNullOrWhiteSpace(CurrentTerm) ? fallbackTerm : CurrentTerm;
+        _displayedTopic = null;
         LockButton.Visibility = Visibility.Visible;
+        RenderTitle();
 
         SummaryTextBlock.Inlines.Clear();
         SummaryTextBlock.SetResourceReference(TextElement.ForegroundProperty, brushKey);
@@ -383,6 +390,8 @@ public partial class PopupCardWindow : Window
     }
 
     private void StopPendingHover() { _nestedHoverTimer.Stop(); _pendingHoverTerm = null; }
+
+    private void RenderTitle() => TermText.SetContent(_displayedTitle, _displayedTopic, _lastAppearance);
 
     private void CardContentGrid_SizeChanged(object sender, SizeChangedEventArgs e) =>
         PopupMotionHelper.UpdateRoundedClip(CardContentGrid);

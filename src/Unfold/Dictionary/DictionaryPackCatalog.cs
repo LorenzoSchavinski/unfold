@@ -50,7 +50,8 @@ public static class DictionaryPackCatalog
             DownloadUrl: JmdictYomitanReleaseUrl + "JMdict_english.zip",
             Sha256: "4add45e77058773d9ec18934f5ac6bd19720871999272f9e5fc321cfb7dd55c2",
             DisplaySize: "~15 MB",
-            LicenseNotice: "EDRDG JMdict (CC BY-SA 4.0)"),
+            LicenseNotice: "EDRDG JMdict (CC BY-SA 4.0)",
+            FooterLabel: "JMdict"),
         new DictionaryStarterPack(
             Id: "kanjidic-english",
             Title: "Japanese Kanji → English (KANJIDIC)",
@@ -61,10 +62,11 @@ public static class DictionaryPackCatalog
             DownloadUrl: JmdictYomitanReleaseUrl + "KANJIDIC_english.zip",
             Sha256: "c8842d90c3c890ca2c767ff6da472bf01784270a8e529cd2dbdfb829b7711dc5",
             DisplaySize: "~704 KB",
-            LicenseNotice: "EDRDG KANJIDIC2 (CC BY-SA 4.0)"),
+            LicenseNotice: "EDRDG KANJIDIC2 (CC BY-SA 4.0)",
+            FooterLabel: "KANJIDIC"),
     };
 
-    public static DictionaryStarterPack? FindStarterPack(string id)
+    public static DictionaryStarterPack? FindStarterPack(string? id)
     {
         foreach (var pack in StarterPacks)
         {

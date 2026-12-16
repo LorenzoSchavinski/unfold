@@ -36,56 +36,18 @@
             <sys:Double x:Key="HeadingFontSize">11.5</sys:Double>
             <sys:Double x:Key="WarningChipFontSize">11</sys:Double>
 
-            <Style x:Key="CandidatePillStyle" TargetType="ToggleButton">
+            <Style x:Key="CandidatePillStyle" TargetType="ToggleButton" BasedOn="{StaticResource CompactChoiceStyle}">
                 <Setter Property="Background" Value="{DynamicResource ButtonBgBrush}" />
                 <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
                 <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
-                <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="Padding" Value="8,3" />
-                <Setter Property="Margin" Value="0,0,5,5" />
+                <Setter Property="Margin" Value="0,0,6,4" />
                 <Setter Property="FontSize" Value="{DynamicResource CandidatePillFontSize}" />
-                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="FontWeight" Value="Normal" />
                 <Setter Property="Focusable" Value="False" />
-                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-                <Setter Property="SnapsToDevicePixels" Value="True" />
-                <Setter Property="Template">
-                    <Setter.Value>
-                        <ControlTemplate TargetType="ToggleButton">
-                            <Border x:Name="Bd"
-                                    Background="{TemplateBinding Background}"
-                                    BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="6"
-                                    Padding="{TemplateBinding Padding}"
-                                    SnapsToDevicePixels="True">
-                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Border>
-                            <ControlTemplate.Triggers>
-                                <MultiTrigger>
-                                    <MultiTrigger.Conditions>
-                                        <Condition Property="IsMouseOver" Value="True" />
-                                        <Condition Property="IsChecked" Value="False" />
-                                    </MultiTrigger.Conditions>
-                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ButtonHoverBrush}" />
-                                </MultiTrigger>
-                                <Trigger Property="IsChecked" Value="True">
-                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentTermHoverBgBrush}" />
-                                    <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource BorderLockedBrush}" />
-                                    <Setter Property="Foreground" Value="{DynamicResource AccentTermBrush}" />
-                                </Trigger>
-                                <Trigger Property="IsPressed" Value="True">
-                                    <Setter TargetName="Bd" Property="Opacity" Value="0.85" />
-                                </Trigger>
-                            </ControlTemplate.Triggers>
-                        </ControlTemplate>
-                    </Setter.Value>
-                </Setter>
             </Style>
             <Style x:Key="PackSwitcherPillStyle" TargetType="ToggleButton" BasedOn="{StaticResource CandidatePillStyle}">
                 <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-                <Setter Property="Padding" Value="8,2.5" />
-                <Setter Property="Margin" Value="0,0,6,3" />
-                <Setter Property="FontSize" Value="11" />
+                <Setter Property="FontSize" Value="{DynamicResource HintSize}" />
                 <Setter Property="FontWeight" Value="Medium" />
             </Style>
         </ResourceDictionary>
@@ -103,7 +65,7 @@
                 MouseLeave="CardBorder_MouseLeave">
 
             <Grid x:Name="CardContentGrid" SizeChanged="CardContentGrid_SizeChanged">
-                <StackPanel Margin="14,12,14,12">
+                <StackPanel Margin="{DynamicResource PopupPadding}">
                 <!-- Header -->
                 <Border x:Name="HeaderDragArea" Style="{StaticResource CardDragAreaStyle}" PreviewMouseLeftButtonDown="HeaderDragArea_PreviewMouseLeftButtonDown">
                     <Grid>
@@ -144,11 +106,11 @@
 
                 <WrapPanel x:Name="CandidateStrip" Margin="0,10,0,-5" Visibility="Collapsed" />
 
-                <Border x:Name="InflectionPill" Margin="0,8,0,0" Padding="7,2" HorizontalAlignment="Left" CornerRadius="6" Background="{DynamicResource SurfaceElevatedBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" Visibility="Collapsed">
+                <Border x:Name="InflectionPill" Margin="{DynamicResource RelatedGap}" Padding="{DynamicResource BadgePadding}" HorizontalAlignment="Left" CornerRadius="{DynamicResource TabRadius}" Background="{DynamicResource SurfaceElevatedBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="{DynamicResource ThinBorder}" Visibility="Collapsed">
                     <TextBlock x:Name="InflectionText" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
                 </Border>
 
-                <TextBlock x:Name="NoticeText" Margin="0,8,0,0" FontSize="{DynamicResource BodyFontSize}" LineHeight="{DynamicResource BodyLineHeight}" FontWeight="{DynamicResource BodyFontWeight}" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" Visibility="Collapsed" />
+                <TextBlock x:Name="NoticeText" Margin="{DynamicResource RelatedGap}" FontSize="{DynamicResource BodyFontSize}" LineHeight="{DynamicResource BodyLineHeight}" FontWeight="{DynamicResource BodyFontWeight}" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" Visibility="Collapsed" />
 
                 <ScrollViewer x:Name="EntriesScroll" Margin="0,10,0,0" MaxHeight="320" Focusable="False" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
                     <StackPanel x:Name="EntriesPanel" />
@@ -171,7 +133,7 @@
                         <TextBlock Grid.Column="0" Text="Kun" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="0,3,0,0" />
                         <WrapPanel x:Name="KunChips" Grid.Column="1" />
                     </Grid>
-                    <WrapPanel x:Name="StatsPanel" Margin="0,4,0,0" />
+                    <WrapPanel x:Name="StatsPanel" Margin="{DynamicResource LabelGap}" />
                 </StackPanel>
 
                 <Border x:Name="FooterContainer" Style="{StaticResource DictionaryFooterStyle}" Visibility="Collapsed">

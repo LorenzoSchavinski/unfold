@@ -1,5 +1,6 @@
 <Window x:Class="Unfold.UI.PopupCardWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:views="clr-namespace:Unfold.UI.Views"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -26,7 +27,7 @@
                 MouseEnter="CardBorder_MouseEnter"
                 MouseLeave="CardBorder_MouseLeave">
             <Grid x:Name="CardContentGrid" SizeChanged="CardContentGrid_SizeChanged">
-                <StackPanel Margin="14,12,14,12">
+                <StackPanel Margin="{DynamicResource PopupPadding}">
             <!-- Header row -->
             <Border x:Name="HeaderDragArea" Style="{StaticResource CardDragAreaStyle}" PreviewMouseLeftButtonDown="HeaderDragArea_PreviewMouseLeftButtonDown">
                 <Grid>
@@ -35,53 +36,14 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Left aligned so the star column hugs short titles and the pill sits beside them. -->
-                <Grid Grid.Column="0"
-                      HorizontalAlignment="Left"
-                      VerticalAlignment="Center"
-                      Margin="0,0,8,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="TermText"
-                               Grid.Column="0"
-                               FontSize="16"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextPrimaryBrush}"
-                               TextWrapping="NoWrap"
-                               TextTrimming="CharacterEllipsis"
-                               VerticalAlignment="Center"
-                               AutomationProperties.Name="{Binding Text, RelativeSource={RelativeSource Self}}"
-                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
-                    <Border x:Name="TopicPill"
-                            Grid.Column="1"
-                            AutomationProperties.Name="{Binding Text, ElementName=TopicText}"
-                            ToolTip="{Binding Text, ElementName=TopicText}"
-                            MaxWidth="120"
-                            Margin="6,0,0,0"
-                            CornerRadius="6"
-                            Padding="6,2"
-                            Background="{DynamicResource SurfaceElevatedBrush}"
-                            BorderBrush="{DynamicResource BorderSubtleBrush}"
-                            BorderThickness="1"
-                            VerticalAlignment="Center"
-                            Visibility="Collapsed">
-                        <TextBlock x:Name="TopicText"
-                                   FontSize="11"
-                                   TextTrimming="CharacterEllipsis"
-                                   Foreground="{DynamicResource TextMutedBrush}" />
-                    </Border>
-                </Grid>
+                <views:CardTitle x:Name="TermText" VerticalAlignment="Center" Margin="0,0,8,0" />
 
                 <StackPanel Grid.Column="1"
                             Orientation="Horizontal"
                             VerticalAlignment="Top">
                     <Button x:Name="TranslateToggleButton"
-                            Style="{DynamicResource SubtleButtonStyle}"
+                            Style="{DynamicResource CompactButtonStyle}"
                             Content="PT"
-                            FontSize="11"
-                            Padding="7,3"
                             Margin="0,0,5,0"
                             VerticalAlignment="Top"
                             Cursor="Hand"
@@ -95,7 +57,7 @@
 
             <!-- Body definition / status -->
             <TextBlock x:Name="SummaryTextBlock"
-                       Margin="0,8,0,0"
+                       Margin="{DynamicResource RelatedGap}"
                        FontSize="13.5"
                        LineHeight="20"
                        TextWrapping="Wrap"
@@ -108,7 +70,7 @@
                 <Border x:Name="ExampleBorder"
                         Background="{DynamicResource SurfaceElevatedBrush}"
                         BorderBrush="{DynamicResource BorderSubtleBrush}"
-                        BorderThickness="1"
+                        BorderThickness="{DynamicResource ThinBorder}"
                         CornerRadius="8"
                         Padding="10,8"
                         Margin="0,0,0,8"
@@ -124,10 +86,8 @@
                            Orientation="Horizontal"
                            VerticalAlignment="Center">
                     <Button x:Name="DocsLinkButton"
-                            Style="{DynamicResource SubtleButtonStyle}"
+                            Style="{DynamicResource CompactButtonStyle}"
                             Content="Official docs"
-                            FontSize="11.5"
-                            Padding="8,3"
                             Margin="0,0,6,0"
                             Foreground="{DynamicResource AccentTermBrush}"
                             Cursor="Hand"
@@ -135,10 +95,8 @@
                             Visibility="Collapsed"
                             Click="DocsLinkButton_Click" />
                     <Button x:Name="AskDeeperButton"
-                            Style="{DynamicResource SubtleButtonStyle}"
+                            Style="{DynamicResource CompactButtonStyle}"
                             Content="Ask deeper in chat"
-                            FontSize="11.5"
-                            Padding="8,3"
                             Cursor="Hand"
                             Focusable="False"
                             Visibility="Collapsed"
@@ -164,10 +122,8 @@
                                 VerticalAlignment="Center">
                         <Button x:Name="SaveButton" Style="{StaticResource CardSaveButtonStyle}" ToolTip="Save this explanation" Click="SaveButton_Click" />
                         <Button x:Name="SearchWebButton"
-                                Style="{DynamicResource SubtleButtonStyle}"
+                                Style="{DynamicResource CompactButtonStyle}"
                                 Content="Search web"
-                                FontSize="11.5"
-                                Padding="8,3"
                                 Margin="6,0,0,0"
                                 ToolTip="Re-check this term with a live web search"
                                 Cursor="Hand"

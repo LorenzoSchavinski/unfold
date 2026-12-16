@@ -62,6 +62,8 @@
   <sys:Double x:Key="HintSize">11.5</sys:Double>
   <sys:Double x:Key="ButtonSize">12.5</sys:Double>
   <sys:Double x:Key="TabSize">12</sys:Double>
+  <sys:Double x:Key="BadgeMaxWidth">220</sys:Double>
+  <sys:Double x:Key="BadgeSize">11</sys:Double>
   <sys:Double x:Key="TimeSize">11</sys:Double>
 
   <Style x:Key="SectionCardStyle" TargetType="{x:Type Border}">

@@ -84,7 +84,7 @@ internal static class DictionaryCardContentBuilder
             string title = !string.IsNullOrWhiteSpace(packMatch?.PackTitle) ? packMatch.PackTitle : first.PackTitle;
             string attribution = !string.IsNullOrWhiteSpace(packMatch?.PackAttribution) ? packMatch.PackAttribution : first.PackAttribution;
             string tooltip = FormatPackTooltip(title, packMatch?.Author, attribution, packMatch?.SourceHomeUrl);
-            string footerSummary = FormatPackFooter(label, title, packMatch?.Author, attribution);
+            string footerSummary = FormatPackFooter(packId, label, title, packMatch?.Author, attribution);
             options.Add(new DictionaryPackOption(packId, label, tooltip, footerSummary, entries, packMatch));
         }
 
@@ -236,9 +236,10 @@ internal static class DictionaryCardContentBuilder
                 && DictionaryRomanizer.TryRomanizeReading(reading, source.Language, allowStandaloneParticles: true) is string roman)
             {
                 TextBlock romanText = CreateRomanizationText("  " + roman);
-                romanText.Style = LocalStyle(resources, "ReadingChipTextStyle");
+                romanText.SetResourceReference(TextBlock.FontSizeProperty, "HeadingFontSize");
+                romanText.VerticalAlignment = VerticalAlignment.Center;
                 UIElement readingText = chip.Child;
-                var content = new StackPanel { Orientation = Orientation.Horizontal };
+                var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 chip.Child = content;
                 content.Children.Add(readingText);
                 content.Children.Add(romanText);
@@ -280,22 +281,16 @@ internal static class DictionaryCardContentBuilder
     public static bool IsDistinctReading(string expression, string reading) =>
         reading.Length > 0 && !string.Equals(reading, expression, StringComparison.Ordinal);
 
-    public static string FormatKanjiFooter(string title, string attribution) =>
-        string.IsNullOrWhiteSpace(attribution) ? title : title + Separator + attribution;
+    public static string FormatKanjiFooter(string? packId, string title, string attribution) =>
+        DictionaryPackCatalog.FindStarterPack(packId)?.FooterLabel ?? (string.IsNullOrWhiteSpace(attribution) ? title : title + Separator + attribution);
 
-    internal static string FormatPackFooter(string label, string title, string? author, string? attribution)
+    internal static string FormatPackFooter(string? packId, string label, string title, string? author, string? attribution)
     {
-        string? detail = !string.IsNullOrWhiteSpace(attribution)
-            ? attribution.Trim()
-            : !string.IsNullOrWhiteSpace(author)
-                ? author.Trim()
-                : CleanPackTitle(title);
+        if (DictionaryPackCatalog.FindStarterPack(packId)?.FooterLabel is string shortName) return shortName;
 
-        if (string.IsNullOrWhiteSpace(detail) || string.Equals(detail, label, StringComparison.OrdinalIgnoreCase))
-        {
-            return label;
-        }
-
+        string? detail = !string.IsNullOrWhiteSpace(attribution) ? attribution.Trim()
+            : !string.IsNullOrWhiteSpace(author) ? author.Trim() : CleanPackTitle(title);
+        if (string.IsNullOrWhiteSpace(detail) || string.Equals(detail, label, StringComparison.OrdinalIgnoreCase)) return label;
         return string.IsNullOrWhiteSpace(label) ? detail : label + Separator + detail;
     }
 
@@ -411,13 +406,12 @@ internal static class DictionaryCardContentBuilder
         {
             Content = isExpanded ? "Show less" : $"Show more (+{remainingCount})",
             Margin = new Thickness(0, 8, 0, 0),
-            Padding = new Thickness(8, 3, 8, 3),
             HorizontalAlignment = HorizontalAlignment.Left,
             Cursor = Cursors.Hand,
             Focusable = true,
             Tag = NonContentTag
         };
-        button.SetResourceReference(FrameworkElement.StyleProperty, "SubtleButtonStyle");
+        button.SetResourceReference(FrameworkElement.StyleProperty, "CompactButtonStyle");
         button.SetResourceReference(Control.FontSizeProperty, "HeadingFontSize");
         button.Click += (_, _) => onToggleExpand();
         return button;

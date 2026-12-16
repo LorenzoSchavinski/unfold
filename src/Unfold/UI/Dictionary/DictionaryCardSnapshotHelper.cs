@@ -139,7 +139,7 @@ public static class DictionaryCardSnapshotHelper
         string label = !string.IsNullOrWhiteSpace(p.SourceLanguage) && !string.IsNullOrWhiteSpace(p.TargetLanguage)
             ? $"{p.SourceLanguage.Trim().ToUpperInvariant()} → {p.TargetLanguage.Trim().ToUpperInvariant()}"
             : DictionaryCardContentBuilder.CleanPackTitle(p.PackTitle);
-        string footer = DictionaryCardContentBuilder.FormatPackFooter(label, p.PackTitle, p.Author, p.Attribution);
+        string footer = DictionaryCardContentBuilder.FormatPackFooter(p.PackId, label, p.PackTitle, p.Author, p.Attribution);
         string tooltip = DictionaryCardContentBuilder.FormatPackTooltip(p.PackTitle, p.Author, p.Attribution, p.SourceHomeUrl);
         return (footer, tooltip.Length > 0 ? tooltip : footer);
     }
