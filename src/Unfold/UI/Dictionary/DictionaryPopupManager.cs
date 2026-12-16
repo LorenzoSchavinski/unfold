@@ -169,7 +169,7 @@ public sealed class DictionaryPopupManager : IDisposable
         s.DragEnd = pt =>
         {
             s.IsDragging = false; s.ClampAnchor = pt; s.ScheduleClamp(); SyncWatch();
-            if (!s.IsLocked && !s.IsNotice && _settings.Current.PopupLockMode != LockMode.ClickOrKey &&
+            if (!s.IsLocked && !s.IsNotice && _settings.Current.AutoPinEnabled &&
                 s.IsInside(Cursor())) OnEnter(w);
         };
 
@@ -270,7 +270,7 @@ public sealed class DictionaryPopupManager : IDisposable
             CloseSlotAndUnpinnedDescendants(s);
             return;
         }
-        if (!s.IsNotice && _settings.Current.PopupLockMode != LockMode.HoverHold) { s.SetLocked(); SyncWatch(); }
+        if (!s.IsNotice) { s.SetLocked(); SyncWatch(); }
     }
 
     private void OnSettings(AppSettings cfg)
@@ -286,7 +286,7 @@ public sealed class DictionaryPopupManager : IDisposable
     private void OnEnter(DictionaryCardWindow w)
     {
         if (SlotFor(w) is not Slot s || s.IsNotice || !s.Enter(Cursor())) return;
-        if (s.IsLocked || s.IsDragging || _settings.Current.PopupLockMode == LockMode.ClickOrKey) return;
+        if (s.IsLocked || s.IsDragging || !_settings.Current.AutoPinEnabled) return;
         s.LockWatch.Restart();
         s.LockTimer.Start();
     }
@@ -301,6 +301,7 @@ public sealed class DictionaryPopupManager : IDisposable
     private void OnLockTick(object? sender, EventArgs e)
     {
         if (SlotOf(sender) is not Slot s) return;
+        if (!_settings.Current.AutoPinEnabled) { s.LockTimer.Stop(); s.Window.SetLockProgress(0); return; }
         if (s.IsNotice || s.IsLocked || s.IsDragging || !s.IsPointerInside) { s.LockTimer.Stop(); return; }
         if (!s.IsInside(Cursor())) { s.ClearHover(); s.RestartGrace(); return; }
 

@@ -191,13 +191,12 @@ public partial class GeneralSettingsView : UserControl, IDisposable
             HoverTriggerDelaySlider.Value = triggerDelay;
             HoverTriggerDelayValueText.Text = $"{triggerDelay} ms";
 
-            LockModeComboBox.SelectedIndex = IndexOf(LockModes, s.PopupLockMode, fallback: 2);
+            AutoPinCheckBox.IsChecked = s.AutoPinEnabled;
             int lockDelay = ClampMs(s.HoverLockDelayMs, MinLockSpeedMs, MaxLockSpeedMs);
             HoverLockSpeedSlider.Value = lockDelay;
             HoverLockSpeedValueText.Text = $"{lockDelay} ms";
 
             PreloadNestedTermsCheckBox.IsChecked = s.PreloadNestedTerms;
-            DebugModeCheckBox.IsChecked = s.DebugModeEnabled;
             ShowQuickExampleCheckBox.IsChecked = s.ShowQuickExample;
             ShowAskDeeperButtonCheckBox.IsChecked = s.ShowAskDeeperButton;
             ShowOfficialDocsLinkCheckBox.IsChecked = s.ShowOfficialDocsLink;
@@ -255,8 +254,6 @@ public partial class GeneralSettingsView : UserControl, IDisposable
             UpdateSettings(s => s with { SpeedTier = SpeedTiers[i] });
         else if (ReferenceEquals(cb, HoverModifierComboBox) && i < HoverModifiers.Length)
             UpdateSettings(s => s with { HoverModifier = HoverModifiers[i] });
-        else if (ReferenceEquals(cb, LockModeComboBox) && i < LockModes.Length)
-            UpdateSettings(s => s with { PopupLockMode = LockModes[i] });
     }
 
     private void UpdateLocalAiPanelVisibility(AiProviderKind provider)
@@ -396,7 +393,7 @@ public partial class GeneralSettingsView : UserControl, IDisposable
         if (ReferenceEquals(cb, AllowWebSearchCheckBox)) UpdateSettings(s => s with { AllowWebSearch = on });
         else if (ReferenceEquals(cb, ShowTranslateToggleCheckBox)) UpdateSettings(s => s with { ShowTranslateToggle = on });
         else if (ReferenceEquals(cb, PreloadNestedTermsCheckBox)) UpdateSettings(s => s with { PreloadNestedTerms = on });
-        else if (ReferenceEquals(cb, DebugModeCheckBox)) UpdateSettings(s => s with { DebugModeEnabled = on });
+        else if (ReferenceEquals(cb, AutoPinCheckBox)) UpdateSettings(s => s with { AutoPinEnabled = on });
         else if (ReferenceEquals(cb, ShowQuickExampleCheckBox)) UpdateSettings(s => s with { ShowQuickExample = on });
         else if (ReferenceEquals(cb, ShowAskDeeperButtonCheckBox)) UpdateSettings(s => s with { ShowAskDeeperButton = on });
         else if (ReferenceEquals(cb, ShowOfficialDocsLinkCheckBox)) UpdateSettings(s => s with { ShowOfficialDocsLink = on });

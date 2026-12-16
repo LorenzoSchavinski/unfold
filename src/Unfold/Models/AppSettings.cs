@@ -1,9 +1,9 @@
 using System;
+using System.Text.Json.Serialization;
 
 namespace Unfold.Models;
 
 public enum AiProviderKind { Auto, ClaudeCli, CodexCli, LocalMiniAi }
-public enum LockMode { HoverHold, ClickOrKey, Both }
 public enum HoverModifierKey { Alt, Ctrl, Shift }
 public enum SpeedTierKind { Default, Fast, Priority }
 public enum UnfoldMode { Explain, Dictionary }
@@ -123,7 +123,8 @@ public sealed record AppSettings
     public bool DebugModeEnabled { get; init; } = false;
     public HoverModifierKey HoverModifier { get; init; } = HoverModifierKey.Alt;
     public int HoverTriggerDelayMs { get; init; } = 180;
-    public LockMode PopupLockMode { get; init; } = LockMode.Both;
+    [JsonPropertyName("popupLockMode"), JsonConverter(typeof(AutoPinConverter))]
+    public bool AutoPinEnabled { get; init; } = true;
     public int HoverLockDelayMs { get; init; } = 550;
     public bool ShowQuickExample { get; init; } = false;
     public bool ShowAskDeeperButton { get; init; } = false;
@@ -156,7 +157,6 @@ public sealed record AppSettings
         TranslateLanguage = string.IsNullOrWhiteSpace(TranslateLanguage) ? DefaultTranslateLanguage : TranslateLanguage.Trim(),
         HoverModifier = Enum.IsDefined(HoverModifier) ? HoverModifier : HoverModifierKey.Alt,
         HoverTriggerDelayMs = Math.Clamp(HoverTriggerDelayMs, 80, 1200),
-        PopupLockMode = Enum.IsDefined(PopupLockMode) ? PopupLockMode : LockMode.Both,
         HoverLockDelayMs = Math.Clamp(HoverLockDelayMs, 200, 2000),
         MaxPopupDepth = Math.Clamp(MaxPopupDepth, 1, 8),
         SelectionShortcutDisplay = string.IsNullOrWhiteSpace(SelectionShortcutDisplay)
