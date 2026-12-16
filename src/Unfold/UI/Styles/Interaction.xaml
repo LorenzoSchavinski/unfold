@@ -1,0 +1,83 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Style x:Key="ControlFocus">
+    <Setter Property="Control.Template">
+      <Setter.Value>
+        <ControlTemplate>
+          <Border Margin="-1" CornerRadius="8" BorderThickness="1.5"
+                  BorderBrush="{DynamicResource AccentTermBrush}" />
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key="TabButtonBase" TargetType="ButtonBase">
+    <Setter Property="OverridesDefaultStyle" Value="True" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+    <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource ControlFocus}" />
+    <Setter Property="SnapsToDevicePixels" Value="True" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ButtonBase">
+          <Border BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                  Background="{TemplateBinding Background}" CornerRadius="{DynamicResource TabRadius}"
+                  SnapsToDevicePixels="True">
+            <Grid>
+              <Border x:Name="HoverOverlay" Background="{TemplateBinding Foreground}"
+                      CornerRadius="{DynamicResource TabRadius}" Opacity="0" IsHitTestVisible="False" />
+              <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+          <ControlTemplate.Triggers>
+            <MultiTrigger>
+              <MultiTrigger.Conditions>
+                <Condition Property="IsMouseOver" Value="True" />
+                <Condition Property="Selector.IsSelected" Value="False" />
+              </MultiTrigger.Conditions>
+              <Setter TargetName="HoverOverlay" Property="Opacity" Value="{DynamicResource HoverFillOpacity}" />
+            </MultiTrigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+    <Style.Triggers>
+      <Trigger Property="Selector.IsSelected" Value="True">
+        <Setter Property="Background" Value="{DynamicResource SurfaceElevatedBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+      </Trigger>
+      <Trigger Property="IsPressed" Value="True">
+        <Setter Property="Opacity" Value="{DynamicResource PressedOpacity}" />
+      </Trigger>
+      <Trigger Property="IsEnabled" Value="False">
+        <Setter Property="Opacity" Value="{DynamicResource DisabledOpacity}" />
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+
+  <Style x:Key="SecondaryTab" TargetType="ButtonBase" BasedOn="{StaticResource TabButtonBase}">
+    <Setter Property="FontSize" Value="{DynamicResource TabSize}" />
+    <Setter Property="Padding" Value="{DynamicResource TabPadding}" />
+  </Style>
+
+  <Style x:Key="CompactChoiceStyle" TargetType="ToggleButton" BasedOn="{StaticResource TabButtonBase}">
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="{DynamicResource ThinBorder}" />
+    <Setter Property="Padding" Value="{DynamicResource CompactPadding}" />
+    <Setter Property="FontSize" Value="{DynamicResource HintSize}" />
+    <Setter Property="FontWeight" Value="Medium" />
+    <Style.Triggers>
+      <Trigger Property="IsChecked" Value="True">
+        <Setter Property="Background" Value="{DynamicResource AccentTermHoverBgBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentTermBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource AccentTermBrush}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+</ResourceDictionary>
