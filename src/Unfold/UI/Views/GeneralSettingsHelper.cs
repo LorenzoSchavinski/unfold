@@ -104,6 +104,39 @@ internal static class GeneralSettingsHelper
             ?? (cb.Items.Count > 0 ? cb.Items[0] : null);
     }
 
+    internal static void UpdateModelComboItems(ComboBox cb, IReadOnlyList<string> items, string savedModel)
+    {
+        if (cb.ItemsSource is IReadOnlyList<string> existing && existing.SequenceEqual(items, StringComparer.Ordinal))
+            return;
+        string preserved = cb.IsKeyboardFocusWithin ? cb.Text : savedModel;
+        cb.ItemsSource = items;
+        SetEditableComboText(cb, preserved);
+    }
+
+    internal static void ApplyProviderRowVisibility(
+        AiProviderKind provider,
+        UIElement localAiPanel,
+        UIElement divider,
+        UIElement claudeRow,
+        FrameworkElement codexRow,
+        UIElement effortRow,
+        UIElement speedRow,
+        UIElement webSearchPanel)
+    {
+        bool isLocal = provider == AiProviderKind.LocalMiniAi;
+        bool showClaude = provider is AiProviderKind.Auto or AiProviderKind.ClaudeCli;
+        bool showCodex = provider is AiProviderKind.Auto or AiProviderKind.CodexCli;
+
+        localAiPanel.Visibility = isLocal ? Visibility.Visible : Visibility.Collapsed;
+        divider.Visibility = isLocal ? Visibility.Collapsed : Visibility.Visible;
+        claudeRow.Visibility = showClaude ? Visibility.Visible : Visibility.Collapsed;
+        codexRow.Visibility = showCodex ? Visibility.Visible : Visibility.Collapsed;
+        codexRow.Margin = showClaude ? new Thickness(0, 10, 0, 0) : new Thickness(0);
+        effortRow.Visibility = isLocal ? Visibility.Collapsed : Visibility.Visible;
+        speedRow.Visibility = isLocal ? Visibility.Collapsed : Visibility.Visible;
+        webSearchPanel.Visibility = isLocal ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     internal static void ApplyAvailabilityIndicator(FrameworkElement box, Ellipse dot, TextBlock label, ProviderAvailability? info, string fallback)
     {
         if (info is null)
