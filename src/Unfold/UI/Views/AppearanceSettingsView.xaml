@@ -67,6 +67,18 @@
                   PreviewMouseLeftButtonUp="FontSizeSlider_Commit"
                   PreviewKeyUp="FontSizeSlider_Commit" />
 
+          <DockPanel Margin="0,12,0,4">
+            <TextBlock x:Name="CjkSizeValueText" DockPanel.Dock="Right" FontSize="12.5" FontWeight="SemiBold"
+                       Foreground="{DynamicResource AccentMintBrush}" VerticalAlignment="Center" />
+            <TextBlock Text="CJK title size" Style="{StaticResource SettingsLabelStyle}" />
+          </DockPanel>
+          <Slider x:Name="CjkSizeSlider" Minimum="12" Maximum="32" TickFrequency="0.5" IsSnapToTickEnabled="True"
+                  SmallChange="0.5" LargeChange="1" Style="{StaticResource SettingsDarkSliderStyle}"
+                  AutomationProperties.Name="Chinese, Japanese and Korean title size"
+                  ToolTip="Title size for Chinese, Japanese and Korean text"
+                  ValueChanged="CjkSizeSlider_ValueChanged"
+                  PreviewMouseLeftButtonUp="FontSizeSlider_Commit" PreviewKeyUp="FontSizeSlider_Commit" />
+
           <DockPanel Margin="0,10,0,0">
             <ComboBox x:Name="FontWeightComboBox" DockPanel.Dock="Right" Width="180"
                       Style="{DynamicResource DarkComboBoxStyle}" SelectionChanged="FontWeightComboBox_SelectionChanged" />
@@ -143,7 +155,10 @@
                 <Border x:Name="PreviewLockPill" DockPanel.Dock="Right" CornerRadius="6" Padding="7,2" BorderThickness="1" VerticalAlignment="Center">
                   <TextBlock x:Name="PreviewLockLabel" Text="Pinned" FontSize="10.5" FontWeight="SemiBold" />
                 </Border>
-                <TextBlock x:Name="PreviewTitleText" Text="embedding" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <WrapPanel>
+                  <TextBlock x:Name="PreviewTitleText" Text="embedding" FontWeight="SemiBold" VerticalAlignment="Center" />
+                  <TextBlock x:Name="PreviewCjkTitle" Text="&#x6F22;&#x5B57;" FontWeight="SemiBold" Margin="10,0,0,0" VerticalAlignment="Center" />
+                </WrapPanel>
               </DockPanel>
               <TextBlock x:Name="PreviewSummaryText" TextWrapping="Wrap" LineHeight="20" />
             </StackPanel>

@@ -104,12 +104,12 @@
                       <ColumnDefinition Width="Auto" />
                       <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="{Binding DisplayTerm}" FontSize="13" FontWeight="SemiBold"
+                    <TextBlock Text="{Binding ListTerm}" FontSize="{Binding TermFontSize}" FontWeight="SemiBold"
                                Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="NoWrap"
                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                AutomationProperties.Name="{Binding DisplayTerm}" ToolTip="{Binding DisplayTerm}" />
                     <TextBlock Grid.Column="1" Text="{Binding Reading}" Visibility="{Binding ReadingVisibility}"
-                               FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"
+                               FontSize="{Binding ReadingFontSize}" Foreground="{DynamicResource TextSecondaryBrush}"
                                MaxWidth="130" Margin="7,0,0,0" VerticalAlignment="Center"
                                TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
                                AutomationProperties.Name="{Binding Reading}" ToolTip="{Binding Reading}" />

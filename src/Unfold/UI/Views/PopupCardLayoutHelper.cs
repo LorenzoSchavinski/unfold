@@ -36,7 +36,7 @@ internal static class PopupCardLayoutHelper
         summaryText.FontWeight = ThemeApplicator.ParseFontWeight(clean.PopupFontWeight);
 
         termText.FontFamily = family;
-        termText.FontSize = CardTypography.TitleFontSize(clean.PopupFontSize);
+        CardTypography.BindTitle(termText, clean);
         topicText.FontFamily = family;
         providerBadgeText.FontFamily = family;
     }

@@ -151,6 +151,8 @@ public static class DictionaryCardSnapshotHelper
         w.MaxWidth = c.PopupWidth + 24.0;
         w.FontFamily = ThemeApplicator.CreateFontFamily(c.FontFamily);
 
+        CardTypography.BindTitle(w.HeadwordText, c, setLineHeight: true);
+        CardTypography.BindTitle(w.KanjiGlyphText, c, setLineHeight: true);
         ApplyTypography(w.Resources, c);
     }
 
@@ -158,12 +160,10 @@ public static class DictionaryCardSnapshotHelper
     {
         // Word and kanji tabs share one heading size. Readings stay large enough that
         // dakuten, handakuten and other diacritics (ぶ vs ぷ) remain distinct.
-        double body = c.PopupFontSize, head = CardTypography.TitleFontSize(body), read = Math.Max(15.5, body + 2.0);
+        double body = c.PopupFontSize, read = Math.Max(15.5, body + 2.0);
         resources["BodyFontSize"] = body;
         resources["BodyLineHeight"] = Math.Round(body * 1.48);
         resources["BodyFontWeight"] = ThemeApplicator.ParseFontWeight(c.PopupFontWeight);
-        resources["HeadwordFontSize"] = head;
-        resources["HeadwordLineHeight"] = Math.Round(head * 1.32);
         resources["ReadingFontSize"] = read;
         resources["ReadingLineHeight"] = Math.Round(read * 1.45);
         resources["ReadingChipFontSize"] = Math.Max(15.0, body + 1.5);

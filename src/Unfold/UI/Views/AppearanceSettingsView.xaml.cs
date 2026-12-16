@@ -56,6 +56,7 @@ public partial class AppearanceSettingsView : UserControl, IDisposable
                 new(TextHexBox, TextSwatch, static a => a.TextColorHex, static (a, h) => a with { TextColorHex = h }),
                 new(BorderHexBox, BorderSwatch, static a => a.BorderColorHex, static (a, h) => a with { BorderColorHex = h }),
             ];
+            CjkSizeSlider.AddHandler(Thumb.DragCompletedEvent, _fontSizeDragHandler);
             FontSizeSlider.AddHandler(Thumb.DragCompletedEvent, _fontSizeDragHandler);
             PopupWidthSlider.AddHandler(Thumb.DragCompletedEvent, _popupWidthDragHandler);
             _settingsStore.SettingsChanged += OnSettingsChanged;
@@ -71,6 +72,7 @@ public partial class AppearanceSettingsView : UserControl, IDisposable
         if (_isDisposed) return;
         _isDisposed = true;
         _settingsStore.SettingsChanged -= OnSettingsChanged;
+        CjkSizeSlider.RemoveHandler(Thumb.DragCompletedEvent, _fontSizeDragHandler);
         FontSizeSlider.RemoveHandler(Thumb.DragCompletedEvent, _fontSizeDragHandler);
         PopupWidthSlider.RemoveHandler(Thumb.DragCompletedEvent, _popupWidthDragHandler);
     }
@@ -100,6 +102,8 @@ public partial class AppearanceSettingsView : UserControl, IDisposable
             double size = ClampFontSize(a.PopupFontSize);
             FontSizeSlider.Value = size;
             FontSizeValueText.Text = FormatFontSize(size);
+            CjkSizeSlider.Value = a.CjkTitleSize;
+            CjkSizeValueText.Text = FormatFontSize(a.CjkTitleSize);
             SelectFontWeight(a.PopupFontWeight);
 
             int width = ClampPopupWidth(a.PopupWidth);
@@ -160,6 +164,7 @@ public partial class AppearanceSettingsView : UserControl, IDisposable
         {
             FontFamily = font,
             PopupFontSize = ClampFontSize(FontSizeSlider.Value),
+            CjkTitleSize = CjkSizeSlider.Value,
             PopupFontWeight = FontWeightComboBox.SelectedItem as string ?? cur.PopupFontWeight,
             PopupWidth = ClampPopupWidth(PopupWidthSlider.Value),
         };
@@ -185,7 +190,10 @@ public partial class AppearanceSettingsView : UserControl, IDisposable
         PreviewCard.BorderBrush = BrushOf(a.BorderColorHex, 0xFF313440);
         PreviewCard.Width = PreviewCard.MaxWidth = Math.Min(a.PopupWidth, 456);
         PreviewTitleText.FontFamily = font;
-        PreviewTitleText.FontSize = size + 1.5;
+        PreviewTitleText.FontSize = CardTypography.TitleFontSize(size);
+        PreviewCjkTitle.FontFamily = font;
+        PreviewCjkTitle.FontSize = a.CjkTitleSize;
+        PreviewCjkTitle.Foreground = textBrush;
         PreviewTitleText.Foreground = textBrush;
         PreviewLockPill.BorderBrush = lockBrush;
         PreviewLockPill.Background = new SolidColorBrush(Color.FromArgb(0x24, lockColor.R, lockColor.G, lockColor.B));
@@ -228,7 +236,7 @@ public partial class AppearanceSettingsView : UserControl, IDisposable
             !ProviderModelCatalog.ThemePresets.TryGetValue(name, out AppearanceSettings? preset)) return;
         UpdateAppearance(cur => preset with
         {
-            FontFamily = cur.FontFamily, PopupFontSize = cur.PopupFontSize,
+            FontFamily = cur.FontFamily, PopupFontSize = cur.PopupFontSize, CjkTitleSize = cur.CjkTitleSize,
             PopupFontWeight = cur.PopupFontWeight, PopupWidth = cur.PopupWidth,
         });
         ApplySettingsToUi(_settingsStore.Current);
@@ -259,14 +267,18 @@ public partial class AppearanceSettingsView : UserControl, IDisposable
 
     private void FontSizeSlider_ValueChanged(object s, RoutedPropertyChangedEventArgs<double> e) =>
         OnSliderChanged(FontSizeValueText, FormatFontSize(ClampFontSize(e.NewValue)));
+    private void CjkSizeSlider_ValueChanged(object s, RoutedPropertyChangedEventArgs<double> e) =>
+        OnSliderChanged(CjkSizeValueText, FormatFontSize(e.NewValue));
     private void FontSizeSlider_Commit(object s, RoutedEventArgs e) => CommitFontSize();
 
     private void CommitFontSize()
     {
         if (_isLoading || _isDisposed) return;
         double size = ClampFontSize(FontSizeSlider.Value);
-        if (Math.Abs(size - _settingsStore.Current.Appearance.PopupFontSize) >= 0.01)
-            UpdateAppearance(cur => cur with { PopupFontSize = size });
+        double cjk = CjkSizeSlider.Value;
+        var current = _settingsStore.Current.Appearance;
+        if (size != current.PopupFontSize || cjk != current.CjkTitleSize)
+            UpdateAppearance(cur => cur with { PopupFontSize = size, CjkTitleSize = cjk });
     }
 
     private void FontWeightComboBox_SelectionChanged(object s, SelectionChangedEventArgs e)

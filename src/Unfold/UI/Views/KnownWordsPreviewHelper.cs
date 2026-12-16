@@ -23,7 +23,26 @@ internal readonly record struct PreviewElements(
 internal sealed record WordRow(
     WordRecordHeader Header, string DisplayTerm, string Reading, Visibility ReadingVisibility,
     string Topic, Visibility TopicVisibility, string TimestampText, string ActionLabel, string ActionToolTip,
-    bool IsSaved, bool HasSavedChat, Visibility ChatButtonVisibility, Visibility RemoveRecentVisibility);
+    bool IsSaved, bool HasSavedChat, Visibility ChatButtonVisibility, Visibility RemoveRecentVisibility)
+{
+    public string ListTerm { get; } = ShortenTitle(DisplayTerm);
+
+    public double TermFontSize => CardTypography.ListSize(ListTerm, 13);
+    public double ReadingFontSize => CardTypography.ListSize(Reading, 11.5);
+
+    private static string ShortenTitle(string term)
+    {
+        const int limit = 23;
+        var text = new StringInfo(term);
+        if (text.LengthInTextElements <= limit) return term;
+
+        string prefix = text.SubstringByTextElements(0, limit);
+        int boundary = prefix.LastIndexOf(' ');
+        if (boundary > 0 && !char.IsWhiteSpace(term[prefix.Length]))
+            prefix = prefix[..boundary];
+        return prefix.TrimEnd().TrimEnd('.') + "\u2026";
+    }
+}
 
 internal static class KnownWordsPreviewHelper
 {
@@ -158,7 +177,6 @@ internal static class KnownWordsPreviewHelper
     public static void PopulateRecordPreview(
         in PreviewElements elements, WordRow row, WordRecordPayload? payload, SettingsStore? settingsStore, FrameworkElement resourceHost)
     {
-        elements.TermText.FontSize = CardTypography.TitleFontSize(elements.SummaryText.FontSize);
         elements.DictionaryEntries.Visibility = Visibility.Collapsed;
         elements.DictionaryFooter.Visibility = Visibility.Collapsed;
         elements.SummaryText.Visibility = Visibility.Visible;
@@ -169,6 +187,9 @@ internal static class KnownWordsPreviewHelper
             PopulateDictionaryPreview(in elements, header, dict, settingsStore, resourceHost);
         else
             PopulateMissingPreview(in elements, header, ResolveBodyFontWeight(settingsStore, resourceHost), row.HasSavedChat);
+
+        elements.TermText.FontSize = CardTypography.TitleSize(elements.TermText.Text,
+            settingsStore?.Current.Appearance ?? new AppearanceSettings());
     }
 
     private static void PopulateExplainPreview(
