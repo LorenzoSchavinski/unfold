@@ -85,12 +85,9 @@ internal static class DeepChatCodexRunner
             .AppendLine("Explain clearly and stay concise unless asked for depth. Use plain text only: no markdown syntax like **, #, or backticks, and never JSON.")
             .AppendLine("If the user corrects the initial summary or topic, accept their correction immediately and drop the earlier assumption.")
             .AppendLine("Answer the user's latest message directly without repeating previous replies.")
-            .AppendLine("Never invent facts or names; if you do not reliably know a specific person, product, or detail, say so plainly in one sentence.");
-
-        if (allowWebSearch)
-        {
-            sb.AppendLine("If you do not reliably know a specific person, team, roster, game, product, or recent detail, run focused web searches (up to 2 searches) to verify it before answering; if snippets omit the exact table or detail, fetch the single most relevant matching page. Base facts only on matching results.");
-        }
+            .AppendLine(allowWebSearch
+                ? "Never invent facts. Verify uncertain claims with a focused web search. If inconclusive, retry once with different keywords or relevant public context. Open the best matching page if needed. Cite sources. If still uncertain, say so. Never expose private context."
+                : "Never invent facts. If uncertain, say so.");
 
         sb.Append("Answer in: ").AppendLine(lang);
 
