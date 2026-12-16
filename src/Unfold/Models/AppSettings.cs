@@ -12,6 +12,7 @@ public sealed record AppearanceSettings
 {
     private const string DefaultThemePreset = "Midnight";
     private const string DefaultFontFamily = "Segoe UI Variable Text";
+    private const double DefaultCjkTitleSize = 20;
     private const double DefaultPopupFontSize = 13.5;
     private const string DefaultPopupFontWeight = "Normal";
     private const double DefaultPopupWidth = 356;
@@ -25,6 +26,7 @@ public sealed record AppearanceSettings
 
     public string ThemePreset { get; init; } = DefaultThemePreset;
     public string FontFamily { get; init; } = DefaultFontFamily;
+    public double CjkTitleSize { get; init; } = DefaultCjkTitleSize;
     public double PopupFontSize { get; init; } = DefaultPopupFontSize;
     public string PopupFontWeight { get; init; } = DefaultPopupFontWeight;
     public double PopupWidth { get; init; } = DefaultPopupWidth;
@@ -40,6 +42,7 @@ public sealed record AppearanceSettings
     {
         ThemePreset = string.IsNullOrWhiteSpace(ThemePreset) ? DefaultThemePreset : ThemePreset.Trim(),
         FontFamily = string.IsNullOrWhiteSpace(FontFamily) ? DefaultFontFamily : FontFamily.Trim(),
+        CjkTitleSize = double.IsFinite(CjkTitleSize) ? Math.Clamp(CjkTitleSize, 12, 32) : DefaultCjkTitleSize,
         PopupFontSize = double.IsFinite(PopupFontSize) ? Math.Clamp(PopupFontSize, 11.0, 22.0) : DefaultPopupFontSize,
         PopupFontWeight = SanitizeFontWeight(PopupFontWeight),
         PopupWidth = double.IsFinite(PopupWidth) ? Math.Clamp(PopupWidth, 280.0, 560.0) : DefaultPopupWidth,
