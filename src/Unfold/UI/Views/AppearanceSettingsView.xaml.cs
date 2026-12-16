@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -34,6 +36,7 @@ public partial class AppearanceSettingsView : UserControl, IDisposable
     private readonly DragCompletedEventHandler _fontSizeDragHandler;
     private readonly DragCompletedEventHandler _popupWidthDragHandler;
     private readonly ColorField[] _colorFields;
+    private readonly IReadOnlyList<string> _installedFonts;
     private bool _isLoading, _isUpdatingSettings, _isDisposed;
 
     public AppearanceSettingsView(SettingsStore settingsStore)
@@ -41,12 +44,13 @@ public partial class AppearanceSettingsView : UserControl, IDisposable
         _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
         _fontSizeDragHandler = (_, _) => CommitFontSize();
         _popupWidthDragHandler = (_, _) => CommitPopupWidth();
+        _installedFonts = ThemeApplicator.GetInstalledFontNames();
 
         _isLoading = true;
         try
         {
             InitializeComponent();
-            FontFamilyComboBox.ItemsSource = ProviderModelCatalog.FontFamilies;
+            FontFamilyComboBox.ItemsSource = _installedFonts;
             FontWeightComboBox.ItemsSource = ProviderModelCatalog.FontWeights;
             _colorFields =
             [
@@ -96,8 +100,7 @@ public partial class AppearanceSettingsView : UserControl, IDisposable
         {
             AppearanceSettings a = settings.Appearance.Sanitize();
             UpdatePresetButtons(a.ThemePreset);
-            if (!string.Equals(FontFamilyComboBox.Text, a.FontFamily, StringComparison.Ordinal))
-                FontFamilyComboBox.Text = a.FontFamily;
+            SelectFontFamily(a.FontFamily);
 
             double size = ClampFontSize(a.PopupFontSize);
             FontSizeSlider.Value = size;
@@ -120,6 +123,22 @@ public partial class AppearanceSettingsView : UserControl, IDisposable
             UpdateLivePreview(a, settings.BionicReadingEnabled);
         }
         finally { _isLoading = false; }
+    }
+
+    private void SelectFontFamily(string fontFamily)
+    {
+        string? match = _installedFonts.FirstOrDefault(f => string.Equals(f, fontFamily, StringComparison.OrdinalIgnoreCase));
+        if (match is not null)
+        {
+            if (!ReferenceEquals(FontFamilyComboBox.ItemsSource, _installedFonts)) FontFamilyComboBox.ItemsSource = _installedFonts;
+            FontFamilyComboBox.SelectedItem = match;
+            return;
+        }
+
+        List<string> withSaved = [.. _installedFonts, fontFamily];
+        withSaved.Sort(StringComparer.CurrentCultureIgnoreCase);
+        FontFamilyComboBox.ItemsSource = withSaved;
+        FontFamilyComboBox.SelectedItem = fontFamily;
     }
 
     private void SelectFontWeight(string weight)
@@ -159,7 +178,7 @@ public partial class AppearanceSettingsView : UserControl, IDisposable
     private AppearanceSettings BuildDraftAppearance()
     {
         AppearanceSettings cur = _settingsStore.Current.Appearance.Sanitize();
-        string font = string.IsNullOrWhiteSpace(FontFamilyComboBox.Text) ? cur.FontFamily : FontFamilyComboBox.Text.Trim();
+        string font = FontFamilyComboBox.SelectedItem as string ?? cur.FontFamily;
         AppearanceSettings draft = cur with
         {
             FontFamily = font,
@@ -252,9 +271,6 @@ public partial class AppearanceSettingsView : UserControl, IDisposable
     {
         if (!_isLoading && FontFamilyComboBox.SelectedItem is string font) CommitFontFamily(font);
     }
-
-    private void FontFamilyComboBox_PreviewKeyDown(object s, KeyEventArgs e) { if (e.Key == Key.Enter) CommitFontFamily(FontFamilyComboBox.Text); }
-    private void FontFamilyComboBox_LostKeyboardFocus(object s, KeyboardFocusChangedEventArgs e) => CommitFontFamily(FontFamilyComboBox.Text);
 
     private void CommitFontFamily(string? raw)
     {

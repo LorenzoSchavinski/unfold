@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Windows;
+using System.Windows.Markup;
 using System.Windows.Media;
 using Unfold.Models;
 
@@ -18,22 +19,7 @@ public static class ThemeApplicator
     private static readonly Color DangerLight = Color.FromArgb(0xFF, 0xDC, 0x26, 0x26);
     private static readonly Color DangerDark = Color.FromArgb(0xFF, 0xEF, 0x6B, 0x73);
 
-    private static readonly string[] DefaultFontFallbackChain =
-    {
-        "Segoe UI Variable Text",
-        "Segoe UI",
-        "Yu Gothic UI",
-        "Meiryo UI",
-        "Malgun Gothic",
-        "Microsoft YaHei UI",
-        "Microsoft JhengHei UI",
-        "Leelawadee UI",
-        "Nirmala UI",
-    };
-
-    private static readonly string DefaultFontFamilySource = string.Join(", ", DefaultFontFallbackChain);
-
-    public static FontFamily DefaultFontFamily { get; } = new(DefaultFontFamilySource);
+    public static FontFamily DefaultFontFamily { get; } = new("Segoe UI Variable Text, Segoe UI");
 
     public static void Apply(AppearanceSettings appearance)
     {
@@ -107,45 +93,27 @@ public static class ThemeApplicator
         };
     }
 
-    internal static FontFamily CreateFontFamily(string familyName)
+    internal static IReadOnlyList<string> GetInstalledFontNames()
     {
-        if (string.IsNullOrWhiteSpace(familyName))
+        XmlLanguage enUs = XmlLanguage.GetLanguage("en-us");
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (FontFamily family in Fonts.SystemFontFamilies)
         {
-            return DefaultFontFamily;
+            string? name = family.FamilyNames.TryGetValue(enUs, out string? enName) && !string.IsNullOrWhiteSpace(enName)
+                ? enName.Trim()
+                : family.Source?.Trim();
+            if (!string.IsNullOrWhiteSpace(name)) names.Add(name);
         }
 
-        string trimmed = familyName.Trim();
-        if (string.Equals(trimmed, "Default", StringComparison.OrdinalIgnoreCase))
-        {
-            return DefaultFontFamily;
-        }
-
-        List<string> families = new List<string>(DefaultFontFallbackChain.Length + 1);
-        HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (string part in trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            if (part.Length > 0 && seen.Add(part))
-            {
-                families.Add(part);
-            }
-        }
-
-        if (families.Count == 0)
-        {
-            return DefaultFontFamily;
-        }
-
-        foreach (string fallback in DefaultFontFallbackChain)
-        {
-            if (seen.Add(fallback))
-            {
-                families.Add(fallback);
-            }
-        }
-
-        return new FontFamily(string.Join(", ", families));
+        List<string> sorted = [.. names];
+        sorted.Sort(StringComparer.CurrentCultureIgnoreCase);
+        return sorted;
     }
+
+    internal static FontFamily CreateFontFamily(string familyName) =>
+        string.IsNullOrWhiteSpace(familyName) || string.Equals(familyName.Trim(), "Default", StringComparison.OrdinalIgnoreCase)
+            ? DefaultFontFamily
+            : new FontFamily(familyName.Trim());
 
     private static void SetBrush(ResourceDictionary resources, string key, Color color)
     {

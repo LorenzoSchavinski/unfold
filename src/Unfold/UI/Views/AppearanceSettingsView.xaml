@@ -8,7 +8,7 @@
       <Setter Property="Height" Value="18" />
       <Setter Property="CornerRadius" Value="4" />
       <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderThickness" Value="{DynamicResource ThinBorder}" />
       <Setter Property="VerticalAlignment" Value="Center" />
       <Setter Property="Margin" Value="0,0,8,0" />
     </Style>
@@ -27,7 +27,7 @@
         <StackPanel>
           <DockPanel Margin="0,0,0,10">
             <Button x:Name="ResetAppearanceButton" DockPanel.Dock="Right" Content="Reset"
-                    Style="{DynamicResource SubtleButtonStyle}" Padding="10,5" FontSize="12"
+                    Style="{DynamicResource CompactButtonStyle}"
                     VerticalAlignment="Top" Click="ResetAppearanceButton_Click" />
             <StackPanel VerticalAlignment="Center">
               <TextBlock Text="Theme Presets" Style="{StaticResource SettingsHeaderStyle}" />
@@ -35,11 +35,11 @@
             </StackPanel>
           </DockPanel>
           <WrapPanel x:Name="PresetButtonsPanel" Orientation="Horizontal">
-            <Button Tag="Midnight" Content="Midnight" Style="{DynamicResource SubtleButtonStyle}" Padding="11,6" Margin="0,0,6,6" Click="PresetButton_Click" />
-            <Button Tag="Graphite" Content="Graphite" Style="{DynamicResource SubtleButtonStyle}" Padding="11,6" Margin="0,0,6,6" Click="PresetButton_Click" />
-            <Button Tag="Espresso" Content="Espresso" Style="{DynamicResource SubtleButtonStyle}" Padding="11,6" Margin="0,0,6,6" Click="PresetButton_Click" />
-            <Button Tag="Nord" Content="Nord" Style="{DynamicResource SubtleButtonStyle}" Padding="11,6" Margin="0,0,6,6" Click="PresetButton_Click" />
-            <Button Tag="Paper Light" Content="Paper Light" Style="{DynamicResource SubtleButtonStyle}" Padding="11,6" Margin="0,0,6,6" Click="PresetButton_Click" />
+            <Button Tag="Midnight" Content="Midnight" Style="{DynamicResource SubtleButtonStyle}" Margin="0,0,6,6" Click="PresetButton_Click" />
+            <Button Tag="Graphite" Content="Graphite" Style="{DynamicResource SubtleButtonStyle}" Margin="0,0,6,6" Click="PresetButton_Click" />
+            <Button Tag="Espresso" Content="Espresso" Style="{DynamicResource SubtleButtonStyle}" Margin="0,0,6,6" Click="PresetButton_Click" />
+            <Button Tag="Nord" Content="Nord" Style="{DynamicResource SubtleButtonStyle}" Margin="0,0,6,6" Click="PresetButton_Click" />
+            <Button Tag="Paper Light" Content="Paper Light" Style="{DynamicResource SubtleButtonStyle}" Margin="0,0,6,6" Click="PresetButton_Click" />
           </WrapPanel>
         </StackPanel>
       </Border>
@@ -49,10 +49,8 @@
           <TextBlock Text="Typography &amp; Size" Style="{StaticResource SettingsHeaderStyle}" Margin="0,0,0,12" />
           <DockPanel>
             <ComboBox x:Name="FontFamilyComboBox" DockPanel.Dock="Right" Width="210"
-                      Style="{DynamicResource DarkComboBoxStyle}" IsEditable="True"
-                      SelectionChanged="FontFamilyComboBox_SelectionChanged"
-                      PreviewKeyDown="FontFamilyComboBox_PreviewKeyDown"
-                      LostKeyboardFocus="FontFamilyComboBox_LostKeyboardFocus" />
+                      Style="{DynamicResource DarkComboBoxStyle}"
+                      SelectionChanged="FontFamilyComboBox_SelectionChanged" />
             <TextBlock Text="Font family" Style="{StaticResource SettingsLabelStyle}" />
           </DockPanel>
 
@@ -149,10 +147,10 @@
             <TextBlock x:Name="PreviewMetaText" DockPanel.Dock="Right" Style="{StaticResource SettingsHintStyle}" VerticalAlignment="Center" />
             <TextBlock Text="Live Mini Preview" Style="{StaticResource SettingsHeaderStyle}" />
           </DockPanel>
-          <Border x:Name="PreviewCard" CornerRadius="11" BorderThickness="1" Padding="14,11" HorizontalAlignment="Left">
+          <Border x:Name="PreviewCard" CornerRadius="{DynamicResource CardCornerRadius}" BorderThickness="{DynamicResource ThinBorder}" Padding="{DynamicResource PopupPadding}" HorizontalAlignment="Left">
             <StackPanel>
               <DockPanel Margin="0,0,0,6">
-                <Border x:Name="PreviewLockPill" DockPanel.Dock="Right" CornerRadius="6" Padding="7,2" BorderThickness="1" VerticalAlignment="Center">
+                <Border x:Name="PreviewLockPill" DockPanel.Dock="Right" CornerRadius="{DynamicResource TabRadius}" Padding="{DynamicResource BadgePadding}" BorderThickness="{DynamicResource ThinBorder}" VerticalAlignment="Center">
                   <TextBlock x:Name="PreviewLockLabel" Text="Pinned" FontSize="10.5" FontWeight="SemiBold" />
                 </Border>
                 <WrapPanel>
