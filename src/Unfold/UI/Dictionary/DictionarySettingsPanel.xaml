@@ -6,29 +6,9 @@
              UseLayoutRounding="True">
   <UserControl.Resources>
     <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
-    <Style x:Key="HeaderStyle" TargetType="TextBlock">
-      <Setter Property="FontSize" Value="13.5" />
-      <Setter Property="FontWeight" Value="SemiBold" />
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-    </Style>
-    <Style x:Key="LabelStyle" TargetType="TextBlock">
-      <Setter Property="FontSize" Value="13" />
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-    </Style>
-    <Style x:Key="SubheaderStyle" TargetType="TextBlock" BasedOn="{StaticResource LabelStyle}">
+    <Style x:Key="SubheaderStyle" TargetType="TextBlock" BasedOn="{StaticResource SettingsLabelStyle}">
       <Setter Property="FontWeight" Value="SemiBold" />
       <Setter Property="Margin" Value="0,0,0,8" />
-    </Style>
-    <Style x:Key="HintStyle" TargetType="TextBlock">
-      <Setter Property="FontSize" Value="11.5" />
-      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-      <Setter Property="TextWrapping" Value="Wrap" />
-    </Style>
-    <Style x:Key="DividerStyle" TargetType="Border">
-      <Setter Property="Height" Value="1" />
-      <Setter Property="Background" Value="{DynamicResource BorderSubtleBrush}" />
-      <Setter Property="Margin" Value="0,12" />
     </Style>
     <Style x:Key="SubCardStyle" TargetType="Border">
       <Setter Property="Background" Value="{DynamicResource SurfaceElevatedBrush}" />
@@ -58,59 +38,39 @@
       </Style.Triggers>
     </Style>
 
-    <Style x:Key="OperationProgressBarStyle" TargetType="ProgressBar">
-      <Setter Property="Height" Value="6" />
-      <Setter Property="Minimum" Value="0" />
-      <Setter Property="Maximum" Value="100" />
-      <Setter Property="Background" Value="{DynamicResource BorderSubtleBrush}" />
-      <Setter Property="Foreground" Value="{DynamicResource AccentMintBrush}" />
-      <Setter Property="SnapsToDevicePixels" Value="True" />
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="ProgressBar">
-            <Border x:Name="PART_Track" Background="{TemplateBinding Background}" CornerRadius="3" ClipToBounds="True" SnapsToDevicePixels="True">
-              <Grid x:Name="PART_Indicator" HorizontalAlignment="Left" ClipToBounds="True">
-                <Border x:Name="IndicatorFill" Background="{TemplateBinding Foreground}" CornerRadius="3" SnapsToDevicePixels="True" />
-                <Border x:Name="PART_GlowRect" Width="64" HorizontalAlignment="Left" Background="{DynamicResource AccentMintBrush}"
-                        CornerRadius="3" Visibility="Collapsed" SnapsToDevicePixels="True" />
-              </Grid>
-            </Border>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsIndeterminate" Value="True">
-                <Setter TargetName="IndicatorFill" Property="Opacity" Value="0.25" />
-                <Setter TargetName="PART_GlowRect" Property="Visibility" Value="Visible" />
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
   </UserControl.Resources>
 
   <Border Style="{DynamicResource SectionCardStyle}">
     <StackPanel>
       <!-- Header -->
-      <TextBlock Text="Dictionaries" Style="{StaticResource HeaderStyle}" />
+      <TextBlock Text="Dictionaries" Style="{StaticResource SettingsHeaderStyle}" />
       <TextBlock Text="Instant offline dictionary for any language using Yomitan .zip packs. Uses your existing hover key when active."
-                 Style="{StaticResource HintStyle}" Margin="0,3,0,12" />
+                 Style="{StaticResource SettingsHintStyle}" Margin="0,3,0,12" />
+
+      <DockPanel Margin="0,0,0,12">
+        <CheckBox x:Name="ShowRomanizationCheckBox" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0"
+                  AutomationProperties.Name="Show romanization" Style="{StaticResource ToggleCheckBoxStyle}" Click="ShowRomanizationCheckBox_Click" />
+        <StackPanel>
+          <TextBlock Text="Show romanization" Style="{StaticResource SettingsLabelStyle}" />
+          <TextBlock Text="Show secondary Latin reading aid when available" Style="{StaticResource SettingsHintStyle}" Margin="0,2,0,0" />
+        </StackPanel>
+      </DockPanel>
 
       <!-- Starter packs -->
-      <TextBlock Text="Starter packs" Style="{StaticResource SubheaderStyle}" />
+      <TextBlock Text="Starter packs" Style="{StaticResource SubheaderStyle}"
+                 Visibility="{Binding HasItems, ElementName=StarterPacksList, Converter={StaticResource BoolToVisibility}}" />
       <ItemsControl x:Name="StarterPacksList" Focusable="False">
         <ItemsControl.ItemTemplate>
           <DataTemplate>
             <Border Style="{StaticResource SubCardStyle}">
               <DockPanel>
-                <Grid DockPanel.Dock="Right" VerticalAlignment="Center" Margin="10,0,0,0">
-                  <Button x:Name="DownloadButton" Content="Download" Padding="12,5" FontSize="12"
-                          Style="{DynamicResource PrimaryButtonStyle}" Tag="{Binding Pack.Id}" Click="InstallStarterButton_Click" />
-                  <StackPanel x:Name="InstalledActions" Orientation="Horizontal" Visibility="Collapsed">
-                    <TextBlock Text="Installed &#x2713;" Margin="0,0,8,0" FontSize="12" FontWeight="SemiBold"
-                               Foreground="{DynamicResource AccentMintBrush}" VerticalAlignment="Center" />
-                    <Button Content="Reinstall" Padding="10,5" FontSize="12" Style="{DynamicResource SubtleButtonStyle}"
-                            Tag="{Binding Pack.Id}" Click="InstallStarterButton_Click" />
-                  </StackPanel>
-                </Grid>
+                <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" Margin="10,0,0,0"
+                           Text="Installed &#x2713;" FontSize="12" FontWeight="SemiBold"
+                           Foreground="{DynamicResource AccentMintBrush}"
+                           Visibility="{Binding IsInstalled, Converter={StaticResource BoolToVisibility}}" />
+                <Button x:Name="DownloadButton" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="10,0,0,0"
+                        Content="Download" Padding="12,5" FontSize="12"
+                        Style="{DynamicResource PrimaryButtonStyle}" Tag="{Binding Pack.Id}" Click="InstallStarterButton_Click" />
                 <StackPanel>
                   <StackPanel Orientation="Horizontal">
                     <TextBlock Text="{Binding Pack.Title}" FontSize="13" FontWeight="SemiBold"
@@ -119,14 +79,13 @@
                       <TextBlock Text="{Binding Pack.DisplaySize}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
                     </Border>
                   </StackPanel>
-                  <TextBlock Text="{Binding Pack.Description}" Style="{StaticResource HintStyle}" Margin="0,3,0,0" />
+                  <TextBlock Text="{Binding Pack.Description}" Style="{StaticResource SettingsHintStyle}" Margin="0,3,0,0" />
                 </StackPanel>
               </DockPanel>
             </Border>
             <DataTemplate.Triggers>
               <DataTrigger Binding="{Binding IsInstalled}" Value="True">
                 <Setter TargetName="DownloadButton" Property="Visibility" Value="Collapsed" />
-                <Setter TargetName="InstalledActions" Property="Visibility" Value="Visible" />
               </DataTrigger>
             </DataTemplate.Triggers>
           </DataTemplate>
@@ -138,7 +97,7 @@
         <StackPanel>
           <TextBlock Text="Download Any Language (Wiktionary)" FontSize="13" FontWeight="SemiBold"
                      Foreground="{DynamicResource TextPrimaryBrush}" />
-          <TextBlock x:Name="WiktionaryCatalogHint" Text="Popular pairs shown. Loading full catalog..." Style="{StaticResource HintStyle}" Margin="0,2,0,8" />
+          <TextBlock x:Name="WiktionaryCatalogHint" Text="Popular pairs shown. Loading full catalog..." Style="{StaticResource SettingsHintStyle}" Margin="0,2,0,8" />
           <Grid>
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="Auto" />
@@ -146,10 +105,10 @@
               <ColumnDefinition Width="Auto" />
               <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <TextBlock Text="From" Style="{StaticResource LabelStyle}" Margin="0,0,8,0" />
+            <TextBlock Text="From" Style="{StaticResource SettingsLabelStyle}" Margin="0,0,8,0" />
             <ComboBox x:Name="SourceLanguageComboBox" Grid.Column="1" Style="{DynamicResource DarkComboBoxStyle}"
                       DisplayMemberPath="Label" SelectionChanged="SourceLanguageComboBox_SelectionChanged" />
-            <TextBlock Grid.Column="2" Text="To" Style="{StaticResource LabelStyle}" Margin="12,0,8,0" />
+            <TextBlock Grid.Column="2" Text="To" Style="{StaticResource SettingsLabelStyle}" Margin="12,0,8,0" />
             <ComboBox x:Name="TargetLanguageComboBox" Grid.Column="3" Style="{DynamicResource DarkComboBoxStyle}"
                       DisplayMemberPath="Label" SelectionChanged="TargetLanguageComboBox_SelectionChanged" />
           </Grid>
@@ -168,7 +127,7 @@
                     </StackPanel>
                   </Grid>
                   <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="Download size" Style="{StaticResource HintStyle}" VerticalAlignment="Center" />
+                    <TextBlock Text="Download size" Style="{StaticResource SettingsHintStyle}" VerticalAlignment="Center" />
                     <Border Style="{StaticResource PillStyle}">
                       <TextBlock Text="{Binding Pair.DisplaySize}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
                     </Border>
@@ -190,15 +149,18 @@
       <DockPanel Margin="0,4,0,0">
         <Button x:Name="AddDictionaryButton" DockPanel.Dock="Left" Content="+ Add Dictionary (.zip)" Padding="12,6" FontSize="12"
                 Style="{DynamicResource SubtleButtonStyle}" Click="AddDictionaryButton_Click" />
-        <TextBlock Margin="12,0,0,0" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap">
-          <Hyperlink Style="{StaticResource LinkStyle}" Click="HubLink_Click"
-                     Tag="{x:Static dictionary:DictionaryPackCatalog.YomitanDirectoryUrl}"
-                     ToolTip="{x:Static dictionary:DictionaryPackCatalog.YomitanDirectoryUrl}">Browse Yomitan Dictionaries</Hyperlink>
-          <Run Text="  &#x00B7;  " Foreground="{DynamicResource TextMutedBrush}" />
-          <Hyperlink Style="{StaticResource LinkStyle}" Click="HubLink_Click"
-                     Tag="{x:Static dictionary:DictionaryPackCatalog.MultilingualHubUrl}"
-                     ToolTip="{x:Static dictionary:DictionaryPackCatalog.MultilingualHubUrl}">More Languages (Wiktionary)</Hyperlink>
-        </TextBlock>
+        <WrapPanel VerticalAlignment="Center" Margin="10,0,0,0">
+          <TextBlock Margin="0,0,20,0" FontSize="12" TextWrapping="NoWrap">
+            <Hyperlink Style="{StaticResource LinkStyle}" Click="HubLink_Click"
+                       Tag="{x:Static dictionary:DictionaryPackCatalog.YomitanDirectoryUrl}"
+                       ToolTip="{x:Static dictionary:DictionaryPackCatalog.YomitanDirectoryUrl}">Browse Yomitan Dictionaries</Hyperlink>
+          </TextBlock>
+          <TextBlock FontSize="12" TextWrapping="NoWrap">
+            <Hyperlink Style="{StaticResource LinkStyle}" Click="HubLink_Click"
+                       Tag="{x:Static dictionary:DictionaryPackCatalog.MultilingualHubUrl}"
+                       ToolTip="{x:Static dictionary:DictionaryPackCatalog.MultilingualHubUrl}">More Languages (Wiktionary)</Hyperlink>
+          </TextBlock>
+        </WrapPanel>
       </DockPanel>
 
       <!-- Operation progress -->
@@ -211,7 +173,7 @@
           <TextBlock x:Name="OperationStageText" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"
                      VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
         </DockPanel>
-        <ProgressBar x:Name="OperationProgressBar" Margin="0,6,0,0" Style="{StaticResource OperationProgressBarStyle}" />
+        <ProgressBar x:Name="OperationProgressBar" Margin="0,6,0,0" Style="{StaticResource SettingsOperationProgressBarStyle}" />
       </StackPanel>
 
       <!-- Status / error -->
@@ -219,7 +181,7 @@
 
       <!-- Installed dictionaries -->
       <StackPanel x:Name="InstalledSection" Visibility="Collapsed">
-        <Border Style="{StaticResource DividerStyle}" />
+        <Border Style="{StaticResource SettingsDividerStyle}" />
         <TextBlock Text="Installed dictionaries" Style="{StaticResource SubheaderStyle}" />
         <ItemsControl x:Name="InstalledPacksList" Focusable="False">
           <ItemsControl.ItemTemplate>
@@ -240,7 +202,7 @@
                       </Border>
                     </StackPanel>
                     <TextBlock Text="{Binding Stats}" Margin="0,3,0,0" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
-                    <TextBlock x:Name="AttributionText" Text="{Binding Attribution}" Style="{StaticResource HintStyle}" Margin="0,2,0,0" />
+                    <TextBlock x:Name="AttributionText" Text="{Binding Attribution}" Style="{StaticResource SettingsHintStyle}" Margin="0,2,0,0" />
                     <DockPanel Margin="0,5,0,0" Visibility="{Binding HasUpgradeStatus, Converter={StaticResource BoolToVisibility}}">
                       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
                         <Button Content="Retry" Padding="8,3" FontSize="11" Style="{DynamicResource SubtleButtonStyle}"

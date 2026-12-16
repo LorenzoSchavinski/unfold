@@ -22,12 +22,16 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
     private const string DefaultSourceCode = "en";
     private const string DefaultTargetCode = "pt";
 
+    private readonly SettingsStore _settingsStore;
     private readonly DictionaryPackManager _packManager;
 
     // Apart from _operationCts so closing Settings stops the fetch independently of installs.
     private readonly CancellationTokenSource _catalogCts = new();
 
     private WiktionaryLanguagePair[] _wiktionaryPairs = WiktionaryCatalogClient.BuiltInPopularPairs.ToArray();
+
+    // Keep offered packs visible until this settings window closes.
+    private readonly HashSet<string> _offeredStarterIds = new(StringComparer.OrdinalIgnoreCase);
 
     // Cached so language picks do not rescan the dictionaries folder.
     private HashSet<string> _installedPackIds = [];
@@ -39,7 +43,7 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
 
     public DictionarySettingsPanel(SettingsStore settingsStore, DictionaryPackManager packManager)
     {
-        ArgumentNullException.ThrowIfNull(settingsStore);
+        _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
         _packManager = packManager ?? throw new ArgumentNullException(nameof(packManager));
 
         InitializeComponent();
@@ -56,6 +60,20 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
 
     public void RefreshFromSettings()
     {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        _isLoading = true;
+        try
+        {
+            ShowRomanizationCheckBox.IsChecked = _settingsStore.Current.ShowDictionaryRomanization;
+        }
+        finally
+        {
+            _isLoading = false;
+        }
     }
 
     public void Dispose()
@@ -107,18 +125,16 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
 
         IReadOnlyList<DictionaryPackManifest> installed = _packManager.GetInstalledPacks();
 
+        _installedPackIds = installed.Select(manifest => manifest.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var pack in DictionaryPackCatalog.StarterPacks)
+            if (!_installedPackIds.Contains(pack.Id)) _offeredStarterIds.Add(pack.Id);
+
         StarterPacksList.ItemsSource = DictionaryPackCatalog.StarterPacks
-            .Select(pack => new StarterPackRow(
-                pack,
-                installed.Any(manifest => manifest.IsStarterPack
-                    && string.Equals(manifest.Id, pack.Id, StringComparison.OrdinalIgnoreCase))))
+            .Where(pack => _offeredStarterIds.Contains(pack.Id))
+            .Select(pack => new StarterPackRow(pack, _installedPackIds.Contains(pack.Id)))
             .ToArray();
 
-        InstalledPacksList.ItemsSource = installed
-            .Select(pack => InstalledPackRow.From(pack, _packManager.GetUpgradeState(pack.Id)))
-            .ToArray();
-        InstalledSection.Visibility = installed.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        _installedPackIds = installed.Select(manifest => manifest.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        RenderInstalledPacks(installed);
         RefreshSelectedPair();
         ApplyOperationState();
     }
@@ -130,7 +146,11 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
             return;
         }
 
-        IReadOnlyList<DictionaryPackManifest> installed = _packManager.GetInstalledPacks();
+        RenderInstalledPacks(_packManager.GetInstalledPacks());
+    }
+
+    private void RenderInstalledPacks(IReadOnlyList<DictionaryPackManifest> installed)
+    {
         InstalledPacksList.ItemsSource = installed
             .Select(pack => InstalledPackRow.From(pack, _packManager.GetUpgradeState(pack.Id)))
             .ToArray();
@@ -388,6 +408,20 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
         CancelOperationButton.IsEnabled = false;
         OperationStageText.Text = "Cancelling...";
         _operationCts.Cancel();
+    }
+
+    private void ShowRomanizationCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isLoading || _isDisposed)
+        {
+            return;
+        }
+
+        bool show = ShowRomanizationCheckBox.IsChecked == true;
+        if (_settingsStore.Current.ShowDictionaryRomanization != show)
+        {
+            _settingsStore.Update(s => s with { ShowDictionaryRomanization = show });
+        }
     }
 
     private void PackEnabledCheckBox_Click(object sender, RoutedEventArgs e)
