@@ -6,7 +6,7 @@
   <ScrollViewer VerticalScrollBarVisibility="Visible"
                 HorizontalScrollBarVisibility="Disabled"
                 Padding="{StaticResource PageScrollPadding}">
-    <StackPanel Margin="0,8,0,0">
+    <StackPanel Margin="{DynamicResource RelatedGap}">
 
       <!-- Hero header -->
       <TextBlock Text="Welcome to Unfold"
@@ -14,7 +14,7 @@
                  FontWeight="Bold"
                  Foreground="{DynamicResource TextPrimaryBrush}" />
       <TextBlock Text="Understand unfamiliar words anywhere on your screen without leaving what you are reading."
-                 Margin="0,4,0,0"
+                 Margin="{DynamicResource LabelGap}"
                  FontSize="12.5"
                  Foreground="{DynamicResource TextSecondaryBrush}"
                  TextWrapping="Wrap" />
@@ -23,11 +23,11 @@
       <Border x:Name="SetupNoticeBorder"
               Visibility="Collapsed"
               Margin="0,14,0,0"
-              Padding="16,14"
+              Padding="{DynamicResource SectionPadding}"
               CornerRadius="{StaticResource CardCornerRadius}"
               Background="{DynamicResource SurfaceBrush}"
               BorderBrush="{DynamicResource BorderSubtleBrush}"
-              BorderThickness="1">
+              BorderThickness="{DynamicResource ThinBorder}">
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto" />
@@ -53,131 +53,46 @@
                  FontSize="10.5"
                  FontWeight="SemiBold"
                  Foreground="{DynamicResource TextMutedBrush}" />
-      <UniformGrid Columns="2" Margin="-4,0,-4,0">
-        <!-- Card 1 -->
-        <Border Background="{DynamicResource SurfaceBrush}"
-                BorderBrush="{DynamicResource BorderSubtleBrush}"
-                BorderThickness="1"
-                CornerRadius="{StaticResource SubCardCornerRadius}"
-                Padding="12,10"
-                Margin="4">
-          <StackPanel>
-            <Border HorizontalAlignment="Left"
-                    Background="{DynamicResource AccentTermHoverBgBrush}"
-                    CornerRadius="5"
-                    Padding="7,2"
-                    Margin="0,0,0,7">
-              <TextBlock x:Name="HoverBadgeText"
-                         FontSize="11"
-                         FontWeight="SemiBold"
-                         Foreground="{DynamicResource AccentTermBrush}" />
+      <ItemsControl x:Name="FeatureCards" Margin="-4,0,-4,0">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate>
+            <UniformGrid Columns="2" />
+          </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate>
+            <Border Background="{DynamicResource SurfaceBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                    BorderThickness="{DynamicResource ThinBorder}"
+                    CornerRadius="{StaticResource SubCardCornerRadius}"
+                    Padding="{DynamicResource InsetPadding}"
+                    Margin="4">
+              <StackPanel>
+                <Border HorizontalAlignment="Left"
+                        Background="{DynamicResource AccentTermHoverBgBrush}"
+                        CornerRadius="5"
+                        Padding="7,2"
+                        Margin="0,0,0,7">
+                  <TextBlock Text="{Binding Badge}"
+                             FontSize="11"
+                             FontWeight="SemiBold"
+                             Foreground="{DynamicResource AccentTermBrush}" />
+                </Border>
+                <TextBlock Text="{Binding Title}"
+                           FontSize="{DynamicResource LabelSize}"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           Margin="0,0,0,3" />
+                <TextBlock Text="{Binding Description}"
+                           FontSize="{DynamicResource HintSize}"
+                           LineHeight="17"
+                           Foreground="{DynamicResource TextSecondaryBrush}"
+                           TextWrapping="Wrap" />
+              </StackPanel>
             </Border>
-            <TextBlock Text="Unfold any word"
-                       FontSize="13"
-                       FontWeight="SemiBold"
-                       Foreground="{DynamicResource TextPrimaryBrush}"
-                       Margin="0,0,0,3" />
-            <TextBlock Text="Point at a word in any app, chat, browser, or PDF to get a short explanation in context."
-                       FontSize="11.5"
-                       LineHeight="17"
-                       Foreground="{DynamicResource TextSecondaryBrush}"
-                       TextWrapping="Wrap" />
-          </StackPanel>
-        </Border>
-
-        <!-- Card 2 -->
-        <Border Background="{DynamicResource SurfaceBrush}"
-                BorderBrush="{DynamicResource BorderSubtleBrush}"
-                BorderThickness="1"
-                CornerRadius="{StaticResource SubCardCornerRadius}"
-                Padding="12,10"
-                Margin="4">
-          <StackPanel>
-            <Border HorizontalAlignment="Left"
-                    Background="{DynamicResource AccentTermHoverBgBrush}"
-                    CornerRadius="5"
-                    Padding="7,2"
-                    Margin="0,0,0,7">
-              <TextBlock x:Name="SelectionBadgeText"
-                         FontSize="11"
-                         FontWeight="SemiBold"
-                         Foreground="{DynamicResource AccentTermBrush}" />
-            </Border>
-            <TextBlock Text="Explain a phrase"
-                       FontSize="13"
-                       FontWeight="SemiBold"
-                       Foreground="{DynamicResource TextPrimaryBrush}"
-                       Margin="0,0,0,3" />
-            <TextBlock Text="Highlight a full phrase or tricky line anywhere and press the shortcut to explain it."
-                       FontSize="11.5"
-                       LineHeight="17"
-                       Foreground="{DynamicResource TextSecondaryBrush}"
-                       TextWrapping="Wrap" />
-          </StackPanel>
-        </Border>
-
-        <!-- Card 3 -->
-        <Border Background="{DynamicResource SurfaceBrush}"
-                BorderBrush="{DynamicResource BorderSubtleBrush}"
-                BorderThickness="1"
-                CornerRadius="{StaticResource SubCardCornerRadius}"
-                Padding="12,10"
-                Margin="4">
-          <StackPanel>
-            <Border HorizontalAlignment="Left"
-                    Background="{DynamicResource AccentTermHoverBgBrush}"
-                    CornerRadius="5"
-                    Padding="7,2"
-                    Margin="0,0,0,7">
-              <TextBlock Text="Rest or Pin"
-                         FontSize="11"
-                         FontWeight="SemiBold"
-                         Foreground="{DynamicResource AccentTermBrush}" />
-            </Border>
-            <TextBlock Text="Lock &amp; stack deeper"
-                       FontSize="13"
-                       FontWeight="SemiBold"
-                       Foreground="{DynamicResource TextPrimaryBrush}"
-                       Margin="0,0,0,3" />
-            <TextBlock Text="Keep your pointer on a card (or click Pin) to lock it open, then hover underlined words inside it to keep unfolding."
-                       FontSize="11.5"
-                       LineHeight="17"
-                       Foreground="{DynamicResource TextSecondaryBrush}"
-                       TextWrapping="Wrap" />
-          </StackPanel>
-        </Border>
-
-        <!-- Card 4 -->
-        <Border Background="{DynamicResource SurfaceBrush}"
-                BorderBrush="{DynamicResource BorderSubtleBrush}"
-                BorderThickness="1"
-                CornerRadius="{StaticResource SubCardCornerRadius}"
-                Padding="12,10"
-                Margin="4">
-          <StackPanel>
-            <Border HorizontalAlignment="Left"
-                    Background="{DynamicResource AccentTermHoverBgBrush}"
-                    CornerRadius="5"
-                    Padding="7,2"
-                    Margin="0,0,0,7">
-              <TextBlock Text="Save · Translate"
-                         FontSize="11"
-                         FontWeight="SemiBold"
-                         Foreground="{DynamicResource AccentTermBrush}" />
-            </Border>
-            <TextBlock Text="Adapt as you learn"
-                       FontSize="13"
-                       FontWeight="SemiBold"
-                       Foreground="{DynamicResource TextPrimaryBrush}"
-                       Margin="0,0,0,3" />
-            <TextBlock Text="Click Save on words you want to keep for offline review, or tap the language pill for instant translation."
-                       FontSize="11.5"
-                       LineHeight="17"
-                       Foreground="{DynamicResource TextSecondaryBrush}"
-                       TextWrapping="Wrap" />
-          </StackPanel>
-        </Border>
-      </UniformGrid>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
       <TextBlock Margin="4,6,4,0"
                  FontSize="11.5"
                  Foreground="{DynamicResource TextMutedBrush}"
@@ -193,9 +108,9 @@
                    Foreground="{DynamicResource TextMutedBrush}" />
         <Border Background="{DynamicResource SurfaceElevatedBrush}"
                 BorderBrush="{DynamicResource BorderSubtleBrush}"
-                BorderThickness="1"
+                BorderThickness="{DynamicResource ThinBorder}"
                 CornerRadius="{StaticResource CardCornerRadius}"
-                Padding="16,14">
+                Padding="{DynamicResource SectionPadding}">
           <StackPanel>
             <TextBlock x:Name="TryPromptText"
                        FontSize="12"
@@ -232,9 +147,9 @@
                  Foreground="{DynamicResource TextMutedBrush}" />
       <Border Background="{DynamicResource SurfaceBrush}"
               BorderBrush="{DynamicResource BorderSubtleBrush}"
-              BorderThickness="1"
+              BorderThickness="{DynamicResource ThinBorder}"
               CornerRadius="{StaticResource CardCornerRadius}"
-              Padding="16,14">
+              Padding="{DynamicResource SectionPadding}">
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto" />
@@ -252,12 +167,12 @@
                   MinWidth="84"
                   Margin="0,0,12,9"
                   Padding="8,2"
-                  CornerRadius="6"
+                  CornerRadius="{DynamicResource TabRadius}"
                   HorizontalAlignment="Left"
                   VerticalAlignment="Top"
                   Background="{DynamicResource SurfaceElevatedBrush}"
                   BorderBrush="{DynamicResource BorderSubtleBrush}"
-                  BorderThickness="1">
+                  BorderThickness="{DynamicResource ThinBorder}">
             <TextBlock Text="General"
                        FontSize="11.5"
                        FontWeight="SemiBold"
@@ -277,12 +192,12 @@
                   MinWidth="84"
                   Margin="0,0,12,9"
                   Padding="8,2"
-                  CornerRadius="6"
+                  CornerRadius="{DynamicResource TabRadius}"
                   HorizontalAlignment="Left"
                   VerticalAlignment="Top"
                   Background="{DynamicResource SurfaceElevatedBrush}"
                   BorderBrush="{DynamicResource BorderSubtleBrush}"
-                  BorderThickness="1">
+                  BorderThickness="{DynamicResource ThinBorder}">
             <TextBlock Text="Appearance"
                        FontSize="11.5"
                        FontWeight="SemiBold"
@@ -302,12 +217,12 @@
                   MinWidth="84"
                   Margin="0,0,12,9"
                   Padding="8,2"
-                  CornerRadius="6"
+                  CornerRadius="{DynamicResource TabRadius}"
                   HorizontalAlignment="Left"
                   VerticalAlignment="Top"
                   Background="{DynamicResource SurfaceElevatedBrush}"
                   BorderBrush="{DynamicResource BorderSubtleBrush}"
-                  BorderThickness="1">
+                  BorderThickness="{DynamicResource ThinBorder}">
             <TextBlock Text="Words"
                        FontSize="11.5"
                        FontWeight="SemiBold"
@@ -327,12 +242,12 @@
                   MinWidth="84"
                   Margin="0,0,12,0"
                   Padding="8,2"
-                  CornerRadius="6"
+                  CornerRadius="{DynamicResource TabRadius}"
                   HorizontalAlignment="Left"
                   VerticalAlignment="Top"
                   Background="{DynamicResource SurfaceElevatedBrush}"
                   BorderBrush="{DynamicResource BorderSubtleBrush}"
-                  BorderThickness="1">
+                  BorderThickness="{DynamicResource ThinBorder}">
             <TextBlock Text="Debug"
                        FontSize="11.5"
                        FontWeight="SemiBold"
