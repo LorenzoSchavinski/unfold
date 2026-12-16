@@ -25,7 +25,6 @@ public sealed record FormattedPackView(
 
 public static class DictionarySenseFormatter
 {
-    private const int MaxMajorGroupsInCompact = 4;
     private const int MaxFieldDescriptionLength = 32;
     private static readonly char[] TagSeparators = { ' ', '\t' };
     private static readonly char[] DescriptionCutChars = { '(', ';' };
@@ -52,8 +51,8 @@ public static class DictionarySenseFormatter
         DictionaryPackMatch? packMatch,
         string primaryExpression,
         string? primaryReading,
-        int compactTarget = 4,
-        int compactMax = 5)
+        int compactTarget = DictionaryDefinitions.CompactTarget,
+        int compactMax = DictionaryDefinitions.CompactMaximum)
     {
         if (entries.Count == 0)
             return new FormattedPackView(Array.Empty<FormattedSenseGroup>(), Array.Empty<FormattedSenseGroup>(), 0, 0);
@@ -87,78 +86,9 @@ public static class DictionarySenseFormatter
             }
         }
 
-        var allGroups = groups.Select(g => g.Build()).ToArray();
-        int totalSenses = allGroups.Sum(g => g.Senses.Count);
-        int maxCount = Math.Max(1, compactMax);
-        int targetCount = Math.Clamp(compactTarget, 1, maxCount);
-        if (totalSenses <= maxCount) return new FormattedPackView(allGroups, allGroups, totalSenses, totalSenses);
-
-        IReadOnlyList<FormattedSenseGroup> compactGroups = BuildCompactGroups(
-            allGroups, primaryExpression, primaryReading, targetCount, maxCount, out int compactSenses);
-        return new FormattedPackView(compactGroups, allGroups, compactSenses, totalSenses);
+        return DictionaryDefinitions.Format(groups.Select(g => g.Build()).ToArray(),
+            primaryExpression, primaryReading, compactTarget, compactMax);
     }
-
-    private static IReadOnlyList<FormattedSenseGroup> BuildCompactGroups(
-        IReadOnlyList<FormattedSenseGroup> allGroups,
-        string primaryExpr,
-        string? primaryRead,
-        int compactTarget,
-        int compactMax,
-        out int compactSenseCount)
-    {
-        int n = allGroups.Count;
-        var priority = new List<int>(n);
-        for (int i = 0; i < n; i++) if (IsPrimaryGroup(allGroups[i], primaryExpr, primaryRead)) priority.Add(i);
-        for (int i = 0; i < n; i++) if (!IsPrimaryGroup(allGroups[i], primaryExpr, primaryRead)) priority.Add(i);
-
-        var counts = new int[n];
-        var picked = new List<int>(MaxMajorGroupsInCompact);
-        var seenHeadings = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        int total = 0;
-        int majorCap = Math.Min(MaxMajorGroupsInCompact, compactMax);
-
-        foreach (int idx in priority)
-        {
-            if (picked.Count >= majorCap) break;
-            if (!seenHeadings.Add(allGroups[idx].Heading ?? $"__u_{idx}")) continue;
-            counts[idx] = 1;
-            picked.Add(idx);
-            total++;
-        }
-
-        int budget = Math.Clamp(Math.Max(compactTarget, total), 1, compactMax);
-        for (bool progressed = true; total < budget && progressed;)
-        {
-            progressed = false;
-            foreach (int idx in picked)
-            {
-                if (total >= budget) break;
-                if (counts[idx] < allGroups[idx].Senses.Count) { counts[idx]++; total++; progressed = true; }
-            }
-        }
-
-        if (total < budget)
-            foreach (int idx in priority)
-                while (total < budget && counts[idx] < allGroups[idx].Senses.Count) { counts[idx]++; total++; }
-
-        var compact = new List<FormattedSenseGroup>(n);
-        for (int i = 0; i < n; i++)
-        {
-            if (counts[i] <= 0) continue;
-            FormattedSenseGroup src = allGroups[i];
-            IReadOnlyList<FormattedSense> senses = counts[i] == src.Senses.Count ? src.Senses : src.Senses.Take(counts[i]).ToArray();
-            compact.Add(new FormattedSenseGroup(src.Expression, src.Reading, src.Heading, senses));
-        }
-
-        compactSenseCount = total;
-        return compact;
-    }
-
-    private static bool IsPrimaryGroup(FormattedSenseGroup group, string primaryExpr, string? primaryRead) =>
-        string.Equals(group.Expression ?? string.Empty, primaryExpr, StringComparison.Ordinal)
-        && (string.IsNullOrWhiteSpace(primaryRead)
-            ? string.IsNullOrWhiteSpace(group.Reading)
-            : string.IsNullOrWhiteSpace(group.Reading) || string.Equals(group.Reading, primaryRead, StringComparison.Ordinal));
 
     private static string? ResolveHeading(DictionaryTermMatch entry, IReadOnlyDictionary<string, DictionaryTagInfo>? meta)
     {
