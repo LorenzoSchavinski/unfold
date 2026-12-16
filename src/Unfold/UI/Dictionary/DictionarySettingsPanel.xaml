@@ -182,53 +182,63 @@
       <!-- Installed dictionaries -->
       <StackPanel x:Name="InstalledSection" Visibility="Collapsed">
         <Border Style="{StaticResource SettingsDividerStyle}" />
-        <TextBlock Text="Installed dictionaries" Style="{StaticResource SubheaderStyle}" />
-        <ItemsControl x:Name="InstalledPacksList" Focusable="False">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate>
-              <Border Style="{StaticResource SubCardStyle}">
-                <DockPanel>
-                  <CheckBox DockPanel.Dock="Left" VerticalAlignment="Top" Margin="0,1,10,0" Style="{DynamicResource ToggleCheckBoxStyle}"
-                            IsChecked="{Binding Enabled, Mode=OneWay}" Tag="{Binding Id}"
-                            AutomationProperties.Name="{Binding Title}" Click="PackEnabledCheckBox_Click" />
-                  <Button Foreground="{DynamicResource DangerBrush}" DockPanel.Dock="Right" VerticalAlignment="Top" Content="Remove"
-                          Style="{DynamicResource CompactButtonStyle}" Tag="{Binding Id}" Click="RemovePackButton_Click" />
-                  <StackPanel Margin="0,0,10,0">
-                    <StackPanel Orientation="Horizontal">
-                      <TextBlock Text="{Binding Title}" FontSize="{DynamicResource LabelSize}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"
-                                 VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                      <Border Style="{StaticResource PillStyle}">
-                        <TextBlock Text="{Binding Badge}" FontSize="11" Foreground="{DynamicResource AccentTermBrush}" />
-                      </Border>
-                    </StackPanel>
-                    <TextBlock Text="{Binding Stats}" Margin="{DynamicResource LabelGap}" FontSize="{DynamicResource HintSize}" Foreground="{DynamicResource TextSecondaryBrush}" />
-                    <TextBlock x:Name="AttributionText" Text="{Binding Attribution}" Style="{StaticResource SettingsHintStyle}" Margin="0,2,0,0" />
-                    <DockPanel Margin="{DynamicResource DetailGap}" Visibility="{Binding HasUpgradeStatus, Converter={StaticResource BoolToVisibility}}">
-                      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
-                        <Button Content="Retry" Style="{DynamicResource CompactButtonStyle}"
-                                Tag="{Binding Id}" Click="RetryPackUpgrade_Click"
-                                Visibility="{Binding ShowRetryButton, Converter={StaticResource BoolToVisibility}}" />
-                        <Button Content="Reselect&#x2026;" Margin="6,0,0,0" Style="{DynamicResource CompactButtonStyle}"
-                                Tag="{Binding Id}" Click="ReselectPackArchive_Click"
-                                Visibility="{Binding ShowReselectButton, Converter={StaticResource BoolToVisibility}}" />
-                      </StackPanel>
-                      <TextBlock x:Name="UpgradeMessageText" Text="{Binding UpgradeMessage}" FontSize="{DynamicResource HintSize}"
-                                 Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                    </DockPanel>
-                  </StackPanel>
-                </DockPanel>
+        <Expander Style="{StaticResource SettingsSectionExpander}" AutomationProperties.Name="Installed dictionaries">
+          <Expander.Header>
+            <DockPanel>
+              <Border DockPanel.Dock="Right" Style="{StaticResource PillStyle}">
+                <TextBlock Text="{Binding Items.Count, ElementName=InstalledPacksList}"
+                           FontSize="{DynamicResource BadgeSize}" Foreground="{DynamicResource TextSecondaryBrush}" />
               </Border>
-              <DataTemplate.Triggers>
-                <DataTrigger Binding="{Binding Attribution}" Value="">
-                  <Setter TargetName="AttributionText" Property="Visibility" Value="Collapsed" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding IsUpgradeWarning}" Value="True">
-                  <Setter TargetName="UpgradeMessageText" Property="Foreground" Value="{DynamicResource DangerBrush}" />
-                </DataTrigger>
-              </DataTemplate.Triggers>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
+              <TextBlock Style="{StaticResource SubheaderStyle}" Margin="0" Text="Installed dictionaries" TextWrapping="Wrap" />
+            </DockPanel>
+          </Expander.Header>
+          <ItemsControl x:Name="InstalledPacksList" Focusable="False">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border Style="{StaticResource SubCardStyle}">
+                  <DockPanel>
+                    <CheckBox DockPanel.Dock="Left" VerticalAlignment="Top" Margin="0,1,10,0" Style="{DynamicResource ToggleCheckBoxStyle}"
+                              IsChecked="{Binding Enabled, Mode=OneWay}" Tag="{Binding Id}"
+                              AutomationProperties.Name="{Binding Title}" Click="PackEnabledCheckBox_Click" />
+                    <Button Foreground="{DynamicResource DangerBrush}" DockPanel.Dock="Right" VerticalAlignment="Top" Content="Remove"
+                            Style="{DynamicResource CompactButtonStyle}" Tag="{Binding Id}" Click="RemovePackButton_Click" />
+                    <StackPanel Margin="0,0,10,0">
+                      <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="{Binding Title}" FontSize="{DynamicResource LabelSize}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <Border Style="{StaticResource PillStyle}">
+                          <TextBlock Text="{Binding Badge}" FontSize="11" Foreground="{DynamicResource AccentTermBrush}" />
+                        </Border>
+                      </StackPanel>
+                      <TextBlock Text="{Binding Stats}" Margin="{DynamicResource LabelGap}" FontSize="{DynamicResource HintSize}" Foreground="{DynamicResource TextSecondaryBrush}" />
+                      <TextBlock x:Name="AttributionText" Text="{Binding Attribution}" Style="{StaticResource SettingsHintStyle}" Margin="0,2,0,0" />
+                      <DockPanel Margin="{DynamicResource DetailGap}" Visibility="{Binding HasUpgradeStatus, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                          <Button Content="Retry" Style="{DynamicResource CompactButtonStyle}"
+                                  Tag="{Binding Id}" Click="RetryPackUpgrade_Click"
+                                  Visibility="{Binding ShowRetryButton, Converter={StaticResource BoolToVisibility}}" />
+                          <Button Content="Reselect&#x2026;" Margin="6,0,0,0" Style="{DynamicResource CompactButtonStyle}"
+                                  Tag="{Binding Id}" Click="ReselectPackArchive_Click"
+                                  Visibility="{Binding ShowReselectButton, Converter={StaticResource BoolToVisibility}}" />
+                        </StackPanel>
+                        <TextBlock x:Name="UpgradeMessageText" Text="{Binding UpgradeMessage}" FontSize="{DynamicResource HintSize}"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                      </DockPanel>
+                    </StackPanel>
+                  </DockPanel>
+                </Border>
+                <DataTemplate.Triggers>
+                  <DataTrigger Binding="{Binding Attribution}" Value="">
+                    <Setter TargetName="AttributionText" Property="Visibility" Value="Collapsed" />
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding IsUpgradeWarning}" Value="True">
+                    <Setter TargetName="UpgradeMessageText" Property="Foreground" Value="{DynamicResource DangerBrush}" />
+                  </DataTrigger>
+                </DataTemplate.Triggers>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </Expander>
       </StackPanel>
     </StackPanel>
   </Border>

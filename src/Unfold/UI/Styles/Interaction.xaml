@@ -18,6 +18,7 @@
     <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="FocusVisualStyle" Value="{StaticResource ControlFocus}" />
     <Setter Property="SnapsToDevicePixels" Value="True" />
@@ -30,7 +31,7 @@
             <Grid>
               <Border x:Name="HoverOverlay" Background="{TemplateBinding Foreground}"
                       CornerRadius="{DynamicResource TabRadius}" Opacity="0" IsHitTestVisible="False" />
-              <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" />
             </Grid>
           </Border>
           <ControlTemplate.Triggers>
@@ -79,5 +80,38 @@
         <Setter Property="FontWeight" Value="SemiBold" />
       </Trigger>
     </Style.Triggers>
+  </Style>
+
+  <Style x:Key="SettingsSectionExpander" TargetType="Expander">
+    <Setter Property="Focusable" Value="False" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Expander">
+          <StackPanel>
+            <ToggleButton Style="{StaticResource TabButtonBase}" HorizontalContentAlignment="Stretch"
+                          Padding="{DynamicResource ButtonPadding}"
+                          AutomationProperties.Name="{TemplateBinding AutomationProperties.Name}"
+                          IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+              <DockPanel>
+                <Path x:Name="Chevron" Data="M 0,0 L 5,5 L 0,10" Margin="0,0,10,0"
+                      VerticalAlignment="Center" Stroke="{DynamicResource AccentTermBrush}"
+                      StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      StrokeLineJoin="Round" RenderTransformOrigin="0.5,0.5" />
+                <ContentPresenter ContentSource="Header" />
+              </DockPanel>
+            </ToggleButton>
+            <ContentPresenter x:Name="SectionContent" Visibility="Collapsed" Margin="{DynamicResource RelatedGap}" />
+          </StackPanel>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsExpanded" Value="True">
+              <Setter TargetName="SectionContent" Property="Visibility" Value="Visible" />
+              <Setter TargetName="Chevron" Property="RenderTransform">
+                <Setter.Value><RotateTransform Angle="90" /></Setter.Value>
+              </Setter>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
   </Style>
 </ResourceDictionary>
