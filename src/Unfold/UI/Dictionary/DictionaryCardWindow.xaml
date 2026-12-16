@@ -115,6 +115,7 @@
                         <WrapPanel x:Name="WordHeaderPanel" Grid.Column="0" VerticalAlignment="Top" Margin="0,0,8,0">
                             <TextBlock x:Name="HeadwordText" FontSize="{DynamicResource HeadwordFontSize}" LineHeight="{DynamicResource HeadwordLineHeight}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" VerticalAlignment="Top" Margin="0,0,8,0" />
                             <TextBlock x:Name="ReadingText" FontSize="{DynamicResource ReadingFontSize}" LineHeight="{DynamicResource ReadingLineHeight}" Foreground="{DynamicResource AccentTermBrush}" TextWrapping="Wrap" VerticalAlignment="Center" Visibility="Collapsed" />
+                            <TextBlock x:Name="RomanizationText" Margin="6,0,0,0" FontSize="{DynamicResource HeadingFontSize}" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" VerticalAlignment="Center" Visibility="Collapsed" />
                         </WrapPanel>
 
                         <Grid x:Name="KanjiHeaderGrid" Grid.Column="0" Margin="0,0,8,0" Visibility="Collapsed">

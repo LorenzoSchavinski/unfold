@@ -31,12 +31,14 @@ public partial class DictionaryCardWindow : Window
     private bool _expanded;
     private bool _playedEntrance;
     private bool _isNotice;
+    private bool _showRoman;
+    private RomanizationSource _romanSource;
 
     public DictionaryCardWindow(int depth)
     {
         Depth = depth;
         InitializeComponent();
-        SaveErrorBar.Tag = Builder.NonContentTag;
+        SaveErrorBar.Tag = RomanizationText.Tag = Builder.NonContentTag;
         PopupMotionHelper.PrepareEntrance(CardShell, CardSlideTransform);
         Loaded += OnWindowLoaded;
     }
@@ -59,6 +61,10 @@ public partial class DictionaryCardWindow : Window
     public void ApplySettings(AppSettings settings)
     {
         Snap.ApplyAppearance(this, settings.Appearance);
+        if (_showRoman == settings.ShowDictionaryRomanization) return;
+        _showRoman = settings.ShowDictionaryRomanization;
+        if (_kanji is { } kanji) RenderKanjiCore(kanji);
+        else if (_packView is not null) RenderWordViews();
     }
 
     public void SetLookupResult(DictionaryLookupResult result)
@@ -96,8 +102,9 @@ public partial class DictionaryCardWindow : Window
 
         _cardExpr = expr;
         _cardRead = read;
+        _romanSource = new(payload.SourceLanguage);
         _packView = Snap.HydrateFormattedView(payload);
-        RenderCurrentPackView();
+        RenderWordViews();
         EntriesScroll.Visibility = Visibility.Visible;
         (string footerText, string footerTooltip) = Snap.FormatOfflineFooter(payload);
         SetFooter(footerText, footerTooltip);
@@ -183,13 +190,14 @@ public partial class DictionaryCardWindow : Window
         _result = null; _surface = null; _packs = null; _activePack = null;
         _packView = null; _kanji = null; _snapshot = null; FailedSaveIntent = null;
         _cardExpr = _cardRead = SaveErrorText.Text = string.Empty;
+        _romanSource = default;
 
         SaveButton.Visibility = LockButton.Visibility = WordHeaderPanel.Visibility = Visibility.Visible;
         HeadwordText.Inlines.Clear();
         CandidateStrip.Children.Clear();
         EntriesPanel.Children.Clear();
         FooterPacksPanel.Children.Clear();
-        SaveErrorBar.Visibility = KanjiHeaderGrid.Visibility = ReadingText.Visibility =
+        SaveErrorBar.Visibility = KanjiHeaderGrid.Visibility = ReadingText.Visibility = RomanizationText.Visibility =
             CandidateStrip.Visibility = InflectionPill.Visibility = NoticeText.Visibility =
             EntriesScroll.Visibility = KanjiPanel.Visibility = FooterPacksPanel.Visibility =
             FooterText.Visibility = FooterContainer.Visibility = Visibility.Collapsed;
@@ -205,7 +213,15 @@ public partial class DictionaryCardWindow : Window
     private void RenderCurrentPackView()
     {
         if (_packView is null) return;
-        Builder.RenderPackView(EntriesPanel, _packView, _expanded, _cardExpr, _cardRead, ToggleExpand, Resources);
+        Builder.RenderPackView(EntriesPanel, _packView, _expanded, _cardExpr, _cardRead, Roman, ToggleExpand, Resources);
+    }
+
+    private RomanizationSource? Roman => _showRoman ? _romanSource : null;
+
+    private void RenderWordViews()
+    {
+        Snap.RenderRomanization(RomanizationText, ReadingText, _cardExpr, _cardRead, Roman);
+        RenderCurrentPackView();
     }
 
     private void ToggleExpand()
@@ -225,8 +241,9 @@ public partial class DictionaryCardWindow : Window
         KanjiGlyphText.Text = entry.Character;
         KanjiMeaningsText.Text = string.Join(", ", entry.Meanings.Take(MaxKanjiMeanings));
 
-        Builder.FillReadingRow(OnRow, OnChips, entry.Onyomi, Resources);
-        Builder.FillReadingRow(KunRow, KunChips, entry.Kunyomi, Resources);
+        _romanSource = new(Builder.KanjiReadingLanguage);
+        Builder.FillReadingRow(OnRow, OnChips, entry.Onyomi, Roman, Resources);
+        Builder.FillReadingRow(KunRow, KunChips, entry.Kunyomi, Roman, Resources);
         Snap.FillKanjiStats(StatsPanel, entry, Resources);
         KanjiPanel.Visibility = (StatsPanel.Children.Count > 0 || entry.Onyomi.Length > 0 || entry.Kunyomi.Length > 0)
             ? Visibility.Visible : Visibility.Collapsed;

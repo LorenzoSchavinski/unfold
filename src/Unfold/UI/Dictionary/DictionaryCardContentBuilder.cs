@@ -17,9 +17,15 @@ internal sealed record DictionaryPackOption(
     IReadOnlyList<DictionaryTermMatch> Entries,
     DictionaryPackMatch? PackMatch);
 
+// Callers pass null while the romanization setting is off, so disabled cards never reach DictionaryRomanizer.
+internal readonly record struct RomanizationSource(string? Language, IReadOnlyList<string>? HeadTags = null);
+
 internal static class DictionaryCardContentBuilder
 {
     private const string Separator = " · ";
+
+    // Kanji packs carry no source language, and On and Kun readings are Japanese by definition.
+    public const string KanjiReadingLanguage = "ja";
 
     // Marks rendered elements that are layout decoration, not dictionary text, so hover lookups skip them.
     public static readonly object NonContentTag = new();
@@ -91,11 +97,12 @@ internal static class DictionaryCardContentBuilder
         bool isExpanded,
         string cardExpression,
         string cardReading,
+        RomanizationSource? romanization,
         Action onToggleExpand,
         ResourceDictionary resources)
     {
         RenderGroups(container, isExpanded ? view.AllGroups : view.CompactGroups,
-            cardExpression, cardReading, resources);
+            cardExpression, cardReading, romanization, resources);
         if (view.RemainingSenseCount > 0)
         {
             container.Children.Add(CreateExpandToggleButton(isExpanded, view.RemainingSenseCount, onToggleExpand));
@@ -103,7 +110,7 @@ internal static class DictionaryCardContentBuilder
     }
 
     internal static void RenderGroups(Panel container, IReadOnlyList<FormattedSenseGroup> groups,
-        string cardExpression, string cardReading, ResourceDictionary resources)
+        string cardExpression, string cardReading, RomanizationSource? romanization, ResourceDictionary resources)
     {
         container.Children.Clear();
         string? lastHeaderExpr = null;
@@ -121,7 +128,7 @@ internal static class DictionaryCardContentBuilder
                 if (!string.Equals(expr, lastHeaderExpr, StringComparison.Ordinal)
                     || !string.Equals(read, lastHeaderRead, StringComparison.Ordinal))
                 {
-                    body.Children.Add(CreateEntryHeader(expr, read, resources));
+                    body.Children.Add(CreateEntryHeader(expr, read, romanization, resources));
                     lastHeaderExpr = expr;
                     lastHeaderRead = read;
                 }
@@ -218,13 +225,25 @@ internal static class DictionaryCardContentBuilder
     }
 
     public static void FillReadingRow(
-        UIElement row, Panel chips, string[] readings, ResourceDictionary resources)
+        UIElement row, Panel chips, string[] readings, RomanizationSource? romanization, ResourceDictionary resources)
     {
         chips.Children.Clear();
         foreach (string reading in readings)
         {
             Border chip = CreateChip(reading, "ReadingChipTextStyle", resources);
             chip.Padding = new Thickness(8, 3, 8, 3);
+            if (romanization is { } source
+                && DictionaryRomanizer.TryRomanizeReading(reading, source.Language, allowStandaloneParticles: true) is string roman)
+            {
+                TextBlock romanText = CreateRomanizationText("  " + roman);
+                romanText.Style = LocalStyle(resources, "ReadingChipTextStyle");
+                UIElement readingText = chip.Child;
+                var content = new StackPanel { Orientation = Orientation.Horizontal };
+                chip.Child = content;
+                content.Children.Add(readingText);
+                content.Children.Add(romanText);
+            }
+
             chips.Children.Add(chip);
         }
 
@@ -313,7 +332,7 @@ internal static class DictionaryCardContentBuilder
             && !string.Equals(reading, cardReading, StringComparison.Ordinal));
 
     private static TextBlock CreateEntryHeader(
-        string expression, string reading, ResourceDictionary resources)
+        string expression, string reading, RomanizationSource? romanization, ResourceDictionary resources)
     {
         var header = new TextBlock { Style = LocalStyle(resources, "EntryHeaderTextStyle") };
         // Matches the primary reading's line height so the larger reading run never clips.
@@ -327,7 +346,22 @@ internal static class DictionaryCardContentBuilder
             header.Inlines.Add(readingRun);
         }
 
+        if (romanization is { } source
+            && DictionaryRomanizer.TryGetSecondaryRomanization(expression, reading, source.Language) is string roman)
+        {
+            header.Inlines.Add(new InlineUIContainer(CreateRomanizationText($" ({roman})")));
+        }
+
         return header;
+    }
+
+    // Muted and normal weight so the native reading stays the primary text. Its own tagged
+    // TextBlock keeps hover lookups from treating the Latin romanization as card text.
+    private static TextBlock CreateRomanizationText(string text)
+    {
+        var block = new TextBlock { Text = text, FontWeight = FontWeights.Normal, Tag = NonContentTag };
+        block.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
+        return block;
     }
 
     private static Grid CreateSenseRow(int number, FormattedSense sense, ResourceDictionary resources)

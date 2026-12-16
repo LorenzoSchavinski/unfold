@@ -45,8 +45,9 @@ public partial class DictionaryCardWindow
 
         _cardExpr = primary.Expression;
         _cardRead = primary.Reading;
+        _romanSource = new(primary.PackSourceLanguage, primary.Tags);
         _packView = DictionarySenseFormatter.FormatPackView(active.Entries, active.PackMatch, primary.Expression, primary.Reading);
-        RenderCurrentPackView();
+        RenderWordViews();
         EntriesScroll.Visibility = Visibility.Visible;
         Builder.RenderFooterPacks(FooterPacksPanel, FooterText, packs, active.PackId, SelectPack, Resources);
         FooterContainer.Visibility = packs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;

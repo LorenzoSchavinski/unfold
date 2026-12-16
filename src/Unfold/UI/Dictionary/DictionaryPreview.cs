@@ -21,7 +21,7 @@ internal static class DictionaryPreview
         var entries = elements.DictionaryEntries;
         DictionaryCardSnapshotHelper.ApplyTypography(entries.Resources, appearance ?? new AppearanceSettings());
         DictionaryCardContentBuilder.RenderGroups(entries, groups, expression, dict.Reading ?? string.Empty,
-            entries.Resources);
+            null, entries.Resources);
         elements.SummaryText.Visibility = Visibility.Collapsed;
         entries.Visibility = Visibility.Visible;
         return reading;

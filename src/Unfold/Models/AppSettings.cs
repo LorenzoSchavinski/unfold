@@ -119,6 +119,7 @@ public sealed record AppSettings
     public string OutputLanguage { get; init; } = DefaultOutputLanguage;
     public string TranslateLanguage { get; init; } = DefaultTranslateLanguage;
     public bool ShowTranslateToggle { get; init; } = true;
+    public bool ShowDictionaryRomanization { get; init; } = false;
     public bool BionicReadingEnabled { get; init; } = false;
     public bool DebugModeEnabled { get; init; } = false;
     public HoverModifierKey HoverModifier { get; init; } = HoverModifierKey.Alt;

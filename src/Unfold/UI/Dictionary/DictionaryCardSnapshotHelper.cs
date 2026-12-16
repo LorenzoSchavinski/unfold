@@ -196,6 +196,17 @@ public static class DictionaryCardSnapshotHelper
         readingText.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    // A secondary aid only: hidden when it would repeat the headword or the reading already shown.
+    internal static void RenderRomanization(
+        TextBlock romanizationText, TextBlock readingText, string expr, string read, RomanizationSource? source)
+    {
+        string? roman = source is { } s ? DictionaryRomanizer.TryGetSecondaryRomanization(expr, read, s.Language, s.HeadTags) : null;
+        string shown = roman is null || string.Equals(roman, readingText.Text, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(roman, expr, StringComparison.OrdinalIgnoreCase) ? string.Empty : roman;
+        romanizationText.Text = shown;
+        romanizationText.Visibility = shown.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private static string? WordTopic(IReadOnlyList<SavedDictionaryGroup> groups, string packTitle)
     {
         for (int i = 0; i < groups.Count; i++) if (Opt(groups[i].Heading) is string h) return h;
