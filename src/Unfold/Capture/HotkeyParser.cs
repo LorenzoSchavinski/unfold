@@ -19,6 +19,23 @@ public static class HotkeyParser
     private const uint VkRControl = 0xA3;
     private const int MaxFunctionKey = 12;
 
+    internal static HotkeyBinding RegionCapture(AppSettings settings) =>
+        ResolveBinding(settings.SelectionShortcutDisplay, AppSettings.DefaultSelectionShortcutDisplay);
+
+    internal static HotkeyBinding ModeSwitcher(AppSettings settings) =>
+        ResolveBinding(settings.ModeSwitcherShortcut, DefaultModeSwitcherShortcut);
+
+    private static HotkeyBinding ResolveBinding(string shortcut, string defaultShortcut)
+    {
+        if (TryParse(shortcut, out HotkeyBinding binding) ||
+            TryParse(defaultShortcut, out binding))
+        {
+            return binding;
+        }
+
+        throw new InvalidOperationException($"Default shortcut '{defaultShortcut}' must parse.");
+    }
+
     public static bool TryParse(string? raw, out HotkeyBinding binding)
     {
         binding = default;

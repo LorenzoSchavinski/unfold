@@ -13,13 +13,13 @@
                  FontSize="18"
                  FontWeight="Bold"
                  Foreground="{DynamicResource TextPrimaryBrush}" />
-      <TextBlock Text="Understand unfamiliar words anywhere on your screen without leaving what you are reading."
+      <TextBlock Text="Explain uses AI to interpret a word in context. Dictionary looks up words and readings in offline packs without an AI account."
                  Margin="{DynamicResource LabelGap}"
                  FontSize="12.5"
                  Foreground="{DynamicResource TextSecondaryBrush}"
                  TextWrapping="Wrap" />
 
-      <!-- Optional setup notice (only when no provider is ready) -->
+      <!-- Optional setup notice (only when neither mode is ready) -->
       <Border x:Name="SetupNoticeBorder"
               Visibility="Collapsed"
               Margin="0,14,0,0"
@@ -40,7 +40,7 @@
                    VerticalAlignment="Top"
                    Fill="{DynamicResource DangerBrush}" />
           <TextBlock Grid.Column="1"
-                     Text="Sign into Claude or Codex, or download the built-in Local AI in General settings to turn on explanations."
+                     Text="For Explain, choose Local Mini AI, Claude or Codex in General &#x2192; AI Engine. For Dictionary, install a pack in General &#x2192; Dictionaries."
                      FontSize="12"
                      Foreground="{DynamicResource TextPrimaryBrush}"
                      TextWrapping="Wrap" />
@@ -93,13 +93,25 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
-      <TextBlock Margin="4,6,4,0"
-                 FontSize="11.5"
-                 Foreground="{DynamicResource TextMutedBrush}"
-                 TextWrapping="Wrap"
-                 Text="The first unfold takes a few seconds while the AI warms up; lookups after that are fast." />
+      <TextBlock Text="Offline dictionaries" Style="{StaticResource SettingsHeaderStyle}" Margin="{DynamicResource SectionGap}" />
+      <TextBlock Style="{StaticResource SettingsHintStyle}" Margin="{DynamicResource LabelGap}"
+                 Text="In General &#x2192; Dictionaries, download a starter pack or a Wiktionary language pair, or import a Yomitan ZIP. Turn on Show romanization for Latin readings where available. Expand Installed dictionaries to see credits or manage packs." />
+      <TextBlock Style="{StaticResource SettingsHintStyle}" Margin="{DynamicResource DetailGap}"
+                 Hyperlink.RequestNavigate="SourceLink_RequestNavigate">
+        <TextBlock.Resources>
+          <Style TargetType="Hyperlink">
+            <Setter Property="Foreground" Value="{DynamicResource AccentTermBrush}" />
+          </Style>
+        </TextBlock.Resources>
+        <Hyperlink NavigateUri="https://www.edrdg.org/dokuwiki/doku.php?id=wiki_index.php_jmdict-edict_dictionary_project">JMdict</Hyperlink> and
+        <Hyperlink NavigateUri="https://www.edrdg.org/dokuwiki/doku.php?id=wiki_index.php_kanjidic_project">KANJIDIC2</Hyperlink> by
+        <Hyperlink NavigateUri="https://www.edrdg.org/edrdg/licence.html">EDRDG</Hyperlink> and entries by
+        <Hyperlink NavigateUri="https://www.wiktionary.org/">Wiktionary contributors</Hyperlink> are used under
+        <Hyperlink NavigateUri="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</Hyperlink>.
+        Imported packs have their own terms.
+      </TextBlock>
 
-      <!-- Section: TRY IT RIGHT HERE (only when a provider is ready) -->
+      <!-- Section: TRY IT RIGHT HERE (when the active mode is ready) -->
       <StackPanel x:Name="TryItSection" Margin="0,16,0,0">
         <TextBlock Text="TRY IT RIGHT HERE"
                    Margin="4,0,0,6"
@@ -235,7 +247,7 @@
                      LineHeight="17"
                      Foreground="{DynamicResource TextSecondaryBrush}"
                      TextWrapping="Wrap"
-                     Text="Review your recent lookups (hover any word to peek at its saved explanation) and manage saved words." />
+                     Text="Switch modes to see recent and saved entries for each. Hover to preview an entry or click to reopen its card." />
 
           <!-- Debug -->
           <Border Grid.Row="3" Grid.Column="0"

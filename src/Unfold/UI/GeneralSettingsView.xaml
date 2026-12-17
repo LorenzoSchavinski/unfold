@@ -52,7 +52,7 @@
             </ComboBox>
             <TextBlock Text="Provider" Style="{StaticResource SettingsLabelStyle}" />
           </DockPanel>
-          <TextBlock Text="First unfold takes a moment to warm up the engine; lookups after that are fast." Style="{StaticResource SettingsHintStyle}" Margin="{DynamicResource DetailGap}" />
+          <TextBlock Text="The first explanation may take a moment while the AI engine starts. Dictionary works without AI." Style="{StaticResource SettingsHintStyle}" Margin="{DynamicResource DetailGap}" />
           <ContentControl x:Name="LocalAiPanelHost" Margin="0,10,0,4" Visibility="Collapsed" />
           <Grid Margin="0,10,0,0">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>

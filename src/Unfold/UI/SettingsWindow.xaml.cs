@@ -94,7 +94,7 @@ public partial class SettingsWindow : Window
         InitializeComponent();
 
         _settingsStore = settingsStore;
-        _firstRunBanner = new FirstRunBanner(settingsStore, lookupService);
+        _firstRunBanner = new FirstRunBanner(settingsStore, lookupService, dictionaryPackManager);
         _firstRunBanner.DismissRequested += OnGuideDismissRequested;
         WelcomeHost.Content = _firstRunBanner;
 
@@ -117,7 +117,7 @@ public partial class SettingsWindow : Window
         RefreshModeButton();
 
         _activeTabIndex = initialTabIndex is >= 0 and <= 3 ? initialTabIndex : 0;
-        if ((!settingsStore.Current.HasCompletedFirstRun || !_firstRunBanner.HasAnyProviderReady())
+        if ((!settingsStore.Current.HasCompletedFirstRun || !_firstRunBanner.HasLookupSource)
             && initialTabIndex == 0)
         {
             ShowGuide(reopenedFromHelp: false);
