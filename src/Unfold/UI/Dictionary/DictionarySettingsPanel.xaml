@@ -44,7 +44,7 @@
     <StackPanel>
       <!-- Header -->
       <TextBlock Text="Dictionaries" Style="{StaticResource SettingsHeaderStyle}" />
-      <TextBlock Text="Instant offline dictionary for any language using Yomitan .zip packs. Uses your existing hover key when active."
+      <TextBlock Text="Download a pack or import a Yomitan ZIP. Switch to Dictionary with the icon beside General, then use your hover key or region shortcut."
                  Style="{StaticResource SettingsHintStyle}" Margin="0,3,0,12" />
 
       <DockPanel Margin="0,0,0,12">
@@ -79,6 +79,7 @@
                       <TextBlock Text="{Binding Pack.DisplaySize}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
                     </Border>
                   </StackPanel>
+                  <TextBlock Text="{Binding Pack.LicenseNotice}" Style="{StaticResource SettingsHintStyle}" Margin="{DynamicResource LabelGap}" />
                   <TextBlock Text="{Binding Pack.Description}" Style="{StaticResource SettingsHintStyle}" Margin="{DynamicResource LabelGap}" />
                 </StackPanel>
               </DockPanel>
@@ -95,8 +96,9 @@
       <!-- Any-language Wiktionary download -->
       <Border x:Name="WiktionaryCard" Style="{StaticResource SubCardStyle}">
         <StackPanel>
-          <TextBlock Text="Download Any Language (Wiktionary)" FontSize="{DynamicResource LabelSize}" FontWeight="SemiBold"
+          <TextBlock Text="Wiktionary language pairs" FontSize="{DynamicResource LabelSize}" FontWeight="SemiBold"
                      Foreground="{DynamicResource TextPrimaryBrush}" />
+          <TextBlock Text="Wiktionary contributors (CC BY-SA 4.0)" Style="{StaticResource SettingsHintStyle}" />
           <TextBlock x:Name="WiktionaryCatalogHint" Text="Popular pairs shown. Loading full catalog..." Style="{StaticResource SettingsHintStyle}" Margin="0,2,0,8" />
           <Grid>
             <Grid.ColumnDefinitions>
