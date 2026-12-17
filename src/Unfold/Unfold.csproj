@@ -15,10 +15,12 @@
     <RootNamespace>Unfold</RootNamespace>
     <Version>1.2.0</Version>
     <Product>Unfold</Product>
-    <Description>Nested hover explanations for Windows</Description>
+    <Description>Offline dictionaries and contextual explanations for Windows</Description>
   </PropertyGroup>
 
   <ItemGroup>
+    <None Include="../../LICENSE" Link="LICENSE" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="../../notices/*" Link="notices/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <Resource Include="$(ApplicationIcon)" Link="Assets\Unfold.ico" />
   </ItemGroup>
 
