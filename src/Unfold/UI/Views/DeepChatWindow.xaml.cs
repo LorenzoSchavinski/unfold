@@ -6,7 +6,6 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Unfold.Models;
 using Unfold.Services;
@@ -85,6 +84,7 @@ public sealed partial class DeepChatWindow : Window
     {
         string term = string.IsNullOrWhiteSpace(_context.Term) ? string.Empty : _context.Term.Trim();
         TermTitleText.Text = term.Length == 0 ? "Ask Deeper" : term;
+        CardTypography.BindTitle(TermTitleText, _settingsStore.Current.Appearance);
         EmptyStateHint.Text = term.Length == 0
             ? "Ask anything about this card. Its context is already loaded."
             : $"Ask anything about \"{term}\". The card above is already included as context.";
@@ -95,16 +95,7 @@ public sealed partial class DeepChatWindow : Window
             TopicPill.Visibility = Visibility.Visible;
         }
 
-        string app = NormalizeSingleLine(_context.SourceAppTitle);
-        string summary = NormalizeSingleLine(_context.InitialSummary);
-        string contextLine = (app.Length > 0, summary.Length > 0) switch
-        {
-            (true, true) => $"From {app} · {summary}",
-            (true, false) => $"From {app}",
-            (false, true) => summary,
-            _ => string.Empty,
-        };
-
+        string contextLine = FormatSourceLine(_context.SourceAppTitle);
         if (contextLine.Length > 0)
         {
             ContextSummaryText.Text = contextLine;
@@ -162,22 +153,15 @@ public sealed partial class DeepChatWindow : Window
     {
         if (_isClosed) return;
         WindowChromeHelper.ApplyThemeTitleBar(this, _settingsStore.Current.Appearance);
+        CardTypography.BindTitle(TermTitleText, _settingsStore.Current.Appearance);
         foreach (AssistantBubbleEntry entry in _assistantBubbles)
             if (!entry.IsThinking && !entry.IsError && entry.RawText.Length > 0) RenderAssistantText(entry, entry.RawText);
     }
 
     private void InputTextBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        UpdatePlaceholderVisibility();
         if (!_isStreaming) SendButton.IsEnabled = !string.IsNullOrWhiteSpace(InputTextBox.Text);
     }
-
-    private void InputTextBox_FocusChanged(object sender, KeyboardFocusChangedEventArgs e) =>
-        UpdatePlaceholderVisibility();
-
-    private void UpdatePlaceholderVisibility() =>
-        PlaceholderText.Visibility = string.IsNullOrEmpty(InputTextBox.Text) && !InputTextBox.IsKeyboardFocused
-            ? Visibility.Visible : Visibility.Collapsed;
 
     private void InputTextBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -207,7 +191,6 @@ public sealed partial class DeepChatWindow : Window
         if (text.Length == 0 || _isStreaming || _isClosed) return;
 
         InputTextBox.Clear();
-        UpdatePlaceholderVisibility();
         EmptyStateHint.Visibility = Visibility.Collapsed;
         _turns.Add(new DeepChatTurn(true, text));
         AddUserBubble(text);
@@ -376,11 +359,7 @@ public sealed partial class DeepChatWindow : Window
         entry.IsThinking = true;
         entry.BodyText.Text = "Thinking...";
         entry.BodyText.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
-        entry.BodyText.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, 0.42, new Duration(TimeSpan.FromMilliseconds(750)))
-        {
-            AutoReverse = true,
-            RepeatBehavior = RepeatBehavior.Forever,
-        });
+        PopupCardLayoutHelper.StartPulse(entry.BodyText);
         return entry;
     }
 
@@ -414,8 +393,7 @@ public sealed partial class DeepChatWindow : Window
 
         Button retryButton = new()
         {
-            Content = "Retry", Style = (Style)FindResource("SubtleButtonStyle"),
-            Padding = new Thickness(10, 4, 10, 4), FontSize = 11.5,
+            Content = "Retry", Style = (Style)FindResource("CompactButtonStyle"),
             Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left,
         };
         retryButton.Click += (_, _) =>
@@ -447,6 +425,43 @@ public sealed partial class DeepChatWindow : Window
         }
 
         return string.Join(" · ", parts);
+    }
+
+    private static readonly string[] BrowserSuffixes =
+    [
+        "Google Chrome", "Microsoft Edge", "Mozilla Firefox", "Firefox", "Brave",
+        "Opera GX", "Opera", "Vivaldi", "Arc", "Zen Browser", "Floorp",
+        "Waterfox", "Chromium", "Safari", "Tor Browser", "LibreWolf"
+    ];
+
+    private static readonly string[] TitleSeparators = [" - ", " \u2014 ", " \u2013 ", " | "];
+
+    private static string FormatSourceLine(string? sourceAppTitle)
+    {
+        string title = NormalizeSingleLine(sourceAppTitle);
+        if (title.Length == 0 || string.Equals(title, "Words", StringComparison.OrdinalIgnoreCase))
+            return string.Empty;
+
+        foreach (string browser in BrowserSuffixes)
+        {
+            if (string.Equals(title, browser, StringComparison.OrdinalIgnoreCase))
+                return string.Empty;
+
+            foreach (string sep in TitleSeparators)
+            {
+                string suffix = sep + browser;
+                if (title.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                {
+                    title = title[..^suffix.Length].TrimEnd();
+                    break;
+                }
+            }
+        }
+
+        if (title.Length == 0 || string.Equals(title, "Words", StringComparison.OrdinalIgnoreCase))
+            return string.Empty;
+
+        return $"From {title}";
     }
 
     private static string NormalizeSingleLine(string? value) =>
