@@ -21,7 +21,7 @@ public partial class ModeSwitcherWindow : Window
     private const double SealCenterX = 27.0;
     private const double LabelLeft = 66.0;
     private const double LabelFontSize = 15.0;
-    private const double DividerThickness = 0.8;
+    private const double DividerThickness = 1.0;
     private const double ChosenSealScale = 1.07;
     private const double ExitScale = 0.96;
     private const long HoldCommitThresholdMs = 220;

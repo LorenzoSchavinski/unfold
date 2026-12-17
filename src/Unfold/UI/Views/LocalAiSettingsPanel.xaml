@@ -4,66 +4,23 @@
              SnapsToDevicePixels="True"
              UseLayoutRounding="True">
   <UserControl.Resources>
-    <Style x:Key="SegmentRadioStyle" TargetType="RadioButton">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-      <Setter Property="BorderBrush" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="Padding" Value="4,5" />
-      <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
-      <Setter Property="FontSize" Value="11.5" />
-      <Setter Property="FontWeight" Value="Medium" />
-      <Setter Property="HorizontalContentAlignment" Value="Center" />
-      <Setter Property="VerticalContentAlignment" Value="Center" />
-      <Setter Property="Cursor" Value="Hand" />
-      <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-      <Setter Property="SnapsToDevicePixels" Value="True" />
-      <Setter Property="Template">
+    <Style x:Key="SegmentRadioStyle" TargetType="RadioButton" BasedOn="{StaticResource CompactChoiceStyle}">
+      <Setter Property="Padding" Value="4,4" />
+      <Setter Property="ContentTemplate">
         <Setter.Value>
-          <ControlTemplate TargetType="RadioButton">
-            <Border x:Name="Bd"
-                    Background="{TemplateBinding Background}"
-                    BorderBrush="{TemplateBinding BorderBrush}"
-                    BorderThickness="{TemplateBinding BorderThickness}"
-                    CornerRadius="6"
-                    Padding="{TemplateBinding Padding}"
-                    SnapsToDevicePixels="True">
-              <TextBlock Text="{TemplateBinding Content}"
-                         HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                         VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
-                         TextTrimming="CharacterEllipsis" />
-            </Border>
-            <ControlTemplate.Triggers>
-              <MultiTrigger>
-                <MultiTrigger.Conditions>
-                  <Condition Property="IsMouseOver" Value="True" />
-                  <Condition Property="IsChecked" Value="False" />
-                </MultiTrigger.Conditions>
-                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ButtonHoverBrush}" />
-                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-              </MultiTrigger>
-              <Trigger Property="IsChecked" Value="True">
-                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentTermHoverBgBrush}" />
-                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentTermBrush}" />
-                <Setter Property="Foreground" Value="{DynamicResource AccentTermBrush}" />
-                <Setter Property="FontWeight" Value="SemiBold" />
-              </Trigger>
-              <Trigger Property="IsEnabled" Value="False">
-                <Setter Property="Opacity" Value="0.45" />
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
+          <DataTemplate>
+            <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" />
+          </DataTemplate>
         </Setter.Value>
       </Setter>
     </Style>
-
   </UserControl.Resources>
 
-  <Border Padding="12,10"
+  <Border Padding="{DynamicResource InsetPadding}"
           CornerRadius="{DynamicResource SubCardCornerRadius}"
           Background="{DynamicResource SurfaceElevatedBrush}"
           BorderBrush="{DynamicResource BorderSubtleBrush}"
-          BorderThickness="1">
+          BorderThickness="{DynamicResource ThinBorder}">
     <StackPanel>
       <!-- Header row -->
       <DockPanel>
@@ -78,7 +35,7 @@
                    Margin="0,0,6,0"
                    VerticalAlignment="Center" />
           <TextBlock x:Name="StatusText"
-                     FontSize="11.5"
+                     FontSize="{DynamicResource HintSize}"
                      Foreground="{DynamicResource TextSecondaryBrush}"
                      VerticalAlignment="Center" />
         </StackPanel>
@@ -96,7 +53,7 @@
               CornerRadius="8"
               Background="{DynamicResource SurfaceBrush}"
               BorderBrush="{DynamicResource BorderSubtleBrush}"
-              BorderThickness="1">
+              BorderThickness="{DynamicResource ThinBorder}">
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" />
@@ -136,13 +93,13 @@
       </Border>
       <TextBlock x:Name="PresetSubtitleText"
                  Margin="2,5,0,0"
-                 FontSize="11.5"
+                 FontSize="{DynamicResource HintSize}"
                  Foreground="{DynamicResource TextMutedBrush}"
                  TextTrimming="CharacterEllipsis" />
 
       <!-- Custom .gguf model row -->
       <Grid x:Name="CustomModelRow"
-            Margin="0,8,0,0"
+            Margin="{DynamicResource RelatedGap}"
             Visibility="Collapsed">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*" />
@@ -152,14 +109,12 @@
           <TextBox x:Name="CustomModelPathBox"
                    IsReadOnly="True"
                    Style="{DynamicResource DarkTextBoxStyle}"
-                   FontSize="12"
-                   Padding="8,5"
                    HorizontalScrollBarVisibility="Hidden"
                    VerticalScrollBarVisibility="Disabled" />
           <TextBlock x:Name="CustomModelPlaceholderText"
                      Text="No .gguf file selected"
                      Margin="10,0,10,0"
-                     FontSize="12"
+                     FontSize="{DynamicResource LabelSize}"
                      Foreground="{DynamicResource TextMutedBrush}"
                      VerticalAlignment="Center"
                      IsHitTestVisible="False" />
@@ -167,10 +122,8 @@
         <Button x:Name="BrowseModelButton"
                 Grid.Column="1"
                 Margin="8,0,0,0"
-                Padding="10,5"
-                FontSize="12"
                 Content="Browse..."
-                Style="{DynamicResource SubtleButtonStyle}"
+                Style="{DynamicResource CompactButtonStyle}"
                 Click="BrowseModelButton_Click" />
       </Grid>
 
@@ -189,8 +142,8 @@
       </DockPanel>
       <TextBlock x:Name="IdleUnloadHintText"
                  Text="First unfold takes a few seconds to load into GPU/RAM; after that it stays fast and unloads after 30 min idle."
-                 Margin="0,3,0,0"
-                 FontSize="11.5"
+                 Margin="{DynamicResource LabelGap}"
+                 FontSize="{DynamicResource HintSize}"
                  Foreground="{DynamicResource TextMutedBrush}"
                  TextWrapping="Wrap" />
 
@@ -201,20 +154,18 @@
         <DockPanel>
           <Button x:Name="CancelDownloadButton"
                   DockPanel.Dock="Right"
-                  Padding="10,4"
-                  FontSize="11.5"
                   Content="Cancel"
-                  Style="{DynamicResource SubtleButtonStyle}"
+                  Style="{DynamicResource CompactButtonStyle}"
                   Click="CancelDownloadButton_Click" />
           <TextBlock x:Name="DownloadProgressText"
                      Margin="0,0,8,0"
-                     FontSize="11.5"
+                     FontSize="{DynamicResource HintSize}"
                      Foreground="{DynamicResource TextSecondaryBrush}"
                      VerticalAlignment="Center"
                      TextTrimming="CharacterEllipsis" />
         </DockPanel>
         <ProgressBar x:Name="DownloadProgressBar"
-                     Margin="0,6,0,0"
+                     Margin="{DynamicResource DetailGap}"
                      Style="{StaticResource SettingsOperationProgressBarStyle}" />
       </StackPanel>
 
@@ -223,22 +174,16 @@
                  Margin="0,10,0,0"
                  Orientation="Horizontal">
         <Button x:Name="DownloadButton"
-                Padding="12,6"
-                FontSize="12"
                 Style="{DynamicResource PrimaryButtonStyle}"
                 Click="DownloadButton_Click" />
         <Button x:Name="UnloadButton"
                 Margin="8,0,0,0"
-                Padding="10,6"
-                FontSize="12"
                 Content="Unload now"
                 Visibility="Collapsed"
                 Style="{DynamicResource SubtleButtonStyle}"
                 Click="UnloadButton_Click" />
-        <Button x:Name="DeleteModelButton"
+        <Button Foreground="{DynamicResource DangerBrush}" x:Name="DeleteModelButton"
                 Margin="8,0,0,0"
-                Padding="10,6"
-                FontSize="12"
                 Content="Delete model"
                 Visibility="Collapsed"
                 Style="{DynamicResource SubtleButtonStyle}"
@@ -247,8 +192,8 @@
 
       <!-- Collapsible error text -->
       <TextBlock x:Name="ErrorText"
-                 Margin="0,8,0,0"
-                 FontSize="11.5"
+                 Margin="{DynamicResource RelatedGap}"
+                 FontSize="{DynamicResource HintSize}"
                  Foreground="{DynamicResource DangerBrush}"
                  TextWrapping="Wrap"
                  Visibility="Collapsed" />

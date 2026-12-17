@@ -25,7 +25,7 @@
       </StackPanel>
     </DockPanel>
 
-    <TextBlock x:Name="ConflictText" Margin="0,8,0,0" FontSize="11.5" TextWrapping="Wrap"
+    <TextBlock x:Name="ConflictText" Margin="0,8,0,0" FontSize="{DynamicResource HintSize}" TextWrapping="Wrap"
                Foreground="{DynamicResource DangerBrush}" Visibility="Collapsed" />
   </StackPanel>
 </UserControl>

@@ -330,21 +330,8 @@ public partial class DebugLogView : UserControl, IDisposable
         ApplyTabButtonState(RawResponseTabButton, _activeTab == InspectorTab.RawResponse);
     }
 
-    private static void ApplyTabButtonState(Button button, bool isActive)
-    {
-        if (isActive)
-        {
-            button.SetResourceReference(BackgroundProperty, "SurfaceBrush");
-            button.SetResourceReference(ForegroundProperty, "TextPrimaryBrush");
-            button.FontWeight = FontWeights.SemiBold;
-        }
-        else
-        {
-            button.Background = Brushes.Transparent;
-            button.SetResourceReference(ForegroundProperty, "TextSecondaryBrush");
-            button.FontWeight = FontWeights.Normal;
-        }
-    }
+    private static void ApplyTabButtonState(Button button, bool isActive) =>
+        System.Windows.Controls.Primitives.Selector.SetIsSelected(button, isActive);
 
     private void DebugModeCheckBox_Changed(object sender, RoutedEventArgs e)
     {
