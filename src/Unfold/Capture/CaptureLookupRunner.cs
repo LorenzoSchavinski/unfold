@@ -90,10 +90,9 @@ internal sealed class CaptureLookupRunner : IDisposable
 
         if (region is null) return;
 
-        CaptureOptions options = mode == UnfoldMode.Dictionary ? CaptureOptions.Dictionary : CaptureOptions.Default;
         // CaptureRegionAsync owns the frozen bitmap once called; until then the runner disposes it if the pick goes stale.
         EnqueueIfCurrent(new PendingCapture(
-            ct => _regionOcrCapture.CaptureRegionAsync(region, options, ct),
+            ct => _regionOcrCapture.CaptureRegionAsync(region, ct),
             IsHover: false,
             mode,
             pickGeneration,

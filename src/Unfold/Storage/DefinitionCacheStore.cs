@@ -167,8 +167,11 @@ public sealed class DefinitionCacheStore : IDisposable
 
         lock (_gate)
         {
+            // A different summary under the same key is a different meaning, so the old entry's
+            // sentence keys would resolve to the wrong definition. Keys passed to this call are still kept.
             IReadOnlyList<string>? existingContextKeys =
-                _entries.TryGetValue(key, out (CachedDefinitionEntry Entry, long Sequence) existing)
+                _entries.TryGetValue(key, out (CachedDefinitionEntry Entry, long Sequence) existing) &&
+                string.Equals(existing.Entry.Definition.Summary, storedDefinition.Summary, StringComparison.Ordinal)
                     ? existing.Entry.ContextKeys
                     : null;
 
