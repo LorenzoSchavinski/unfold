@@ -136,7 +136,7 @@ public sealed class PopupStackManager : IDisposable
         var window = new CardWindow<ExplainCard>(depth);
         ExplainCard w = window.Card;
         w.ApplyAppearance(_settings.Current.Appearance);
-        var s = new PopupSlot(window, ctx, anchor, OnLockTick, OnGraceTick, isTransientNotice)
+        var s = new PopupSlot(window, ctx, anchor, OnLockFrame, OnGraceTick, isTransientNotice)
         { Parent = parent };
 
         s.DragStartedHandler = () => { s.IsDragging = true; s.StopHoverLock(); s.Card.SetLockProgress(0); s.StopDismissGrace(); };
@@ -320,7 +320,7 @@ public sealed class PopupStackManager : IDisposable
         if (TrySlot(w, out PopupSlot s)) EndHover(s);
     }
 
-    private void OnLockTick(PopupSlot s)
+    private void OnLockFrame(PopupSlot s)
     {
         if (!IsLive(s)) { s.StopHoverLock(); return; }
         if (AdvanceHoverLock(s, _settings.Current)) SyncWatch();

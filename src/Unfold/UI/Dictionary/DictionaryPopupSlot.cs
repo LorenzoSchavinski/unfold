@@ -22,7 +22,7 @@ internal sealed class DictionaryPopupSlot : PopupInteraction<DictionaryPopupSlot
         Query = query;
         Capture = capture;
         ClampAnchor = anchor;
-        HoverLockTimer.Tag = DismissGraceTimer.Tag = AutoDismissTimer.Tag = this;
+        DismissGraceTimer.Tag = AutoDismissTimer.Tag = this;
         Card.ContentChanged += OnContentChanged;
     }
 

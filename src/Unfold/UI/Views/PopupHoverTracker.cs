@@ -9,7 +9,6 @@ namespace Unfold.UI;
 
 internal static class PopupHoverTracker
 {
-    internal static readonly TimeSpan LockTickInterval = TimeSpan.FromMilliseconds(25);
     internal static readonly TimeSpan DismissGrace = TimeSpan.FromMilliseconds(280);
     internal static readonly TimeSpan WatchInterval = TimeSpan.FromMilliseconds(60);
     internal const int FailureNoticeDurationMs = 3200;

@@ -160,7 +160,7 @@ public sealed class DictionaryPopupManager : IDisposable
         window.Card.ApplySettings(_settings.Current);
         DictionaryCard w = window.Card;
         var s = new Slot(window, parent, query, capture, anchor);
-        s.HoverLockTimer.Tick += OnLockTick; s.DismissGraceTimer.Tick += OnGraceTick; s.AutoDismissTimer.Tick += OnAutoDismissTick;
+        s.HoverLockFrame += OnLockFrame; s.DismissGraceTimer.Tick += OnGraceTick; s.AutoDismissTimer.Tick += OnAutoDismissTick;
         s.DragStart = () => { s.IsDragging = true; s.DismissGraceTimer.Stop(); ClearHover(s); };
         s.DragEnd = pt =>
         {
@@ -256,9 +256,9 @@ public sealed class DictionaryPopupManager : IDisposable
         if (SlotFor(w) is Slot s) EndHover(s);
     }
 
-    private void OnLockTick(object? sender, EventArgs e)
+    private void OnLockFrame(object? sender, EventArgs e)
     {
-        if (SlotOf(sender) is not Slot s) return;
+        if (sender is not Slot s) return;
         if (AdvanceHoverLock(s, _settings.Current)) SyncWatch();
     }
 
@@ -300,7 +300,7 @@ public sealed class DictionaryPopupManager : IDisposable
         w.ActiveViewChanged -= OnActiveViewChanged;
         w.LockToggleRequested -= OnToggleLock; w.SaveToggleRequested -= OnSaveToggle; w.RetrySaveRequested -= OnRetrySave;
         w.PointerEnteredCard -= OnEnter; w.PointerLeftCard -= OnLeave; w.DragStarted -= s.DragStart; w.DragEnded -= s.DragEnd;
-        s.HoverLockTimer.Tick -= OnLockTick; s.DismissGraceTimer.Tick -= OnGraceTick; s.AutoDismissTimer.Tick -= OnAutoDismissTick;
+        s.HoverLockFrame -= OnLockFrame; s.DismissGraceTimer.Tick -= OnGraceTick; s.AutoDismissTimer.Tick -= OnAutoDismissTick;
         _reopened.Forget(s); s.Dispose();
     }
 }

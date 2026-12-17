@@ -17,7 +17,7 @@ internal sealed class PopupSlot : PopupInteraction<PopupSlot, ExplainCard>, IDis
         CardWindow<ExplainCard> window,
         CaptureContext context,
         ScreenPoint anchorPoint,
-        Action<PopupSlot> onHoverLockTick,
+        Action<PopupSlot> onHoverLockFrame,
         Action<PopupSlot> onDismissGraceTick,
         bool isTransientNotice) : base(window, anchorPoint)
     {
@@ -25,9 +25,9 @@ internal sealed class PopupSlot : PopupInteraction<PopupSlot, ExplainCard>, IDis
         IsTransientNotice = isTransientNotice;
         ClampAnchorPoint = context.AnchorPoint;
         LookupCts = new CancellationTokenSource();
-        _hoverLockHandler = (_, _) => onHoverLockTick(this);
+        _hoverLockHandler = (_, _) => onHoverLockFrame(this);
         _dismissGraceHandler = (_, _) => onDismissGraceTick(this);
-        HoverLockTimer.Tick += _hoverLockHandler;
+        HoverLockFrame += _hoverLockHandler;
         DismissGraceTimer.Tick += _dismissGraceHandler;
     }
 
@@ -158,7 +158,7 @@ internal sealed class PopupSlot : PopupInteraction<PopupSlot, ExplainCard>, IDis
     {
         StopAllTimers();
         StopAutoDismiss();
-        HoverLockTimer.Tick -= _hoverLockHandler;
+        HoverLockFrame -= _hoverLockHandler;
         DismissGraceTimer.Tick -= _dismissGraceHandler;
 
         ResetTranslation();

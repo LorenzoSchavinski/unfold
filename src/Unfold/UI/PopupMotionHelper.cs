@@ -53,25 +53,27 @@ internal static class PopupMotionHelper
     public static void SetLockProgressVisual(Border sweepBorder, Border cardBorder, double progress01)
     {
         double p = Math.Clamp(progress01, 0.0, 1.0);
-        if (p <= 0.001)
+        double width = cardBorder.ActualWidth;
+        double midY = cardBorder.ActualHeight / 2;
+        if (p <= 0 || width <= 0 || midY <= 0)
         {
             sweepBorder.Visibility = Visibility.Collapsed;
             sweepBorder.Clip = null;
             return;
         }
 
-        sweepBorder.Visibility = Visibility.Visible;
-        double width = cardBorder.ActualWidth;
-        double height = cardBorder.ActualHeight;
-        if (width > 0 && height > 0)
+        // Reveal equal lengths of the upper and lower border from the left midpoint.
+        double reach = (width + midY) * p * p * (3 - 2 * p);
+        var clip = new StreamGeometry();
+        using (var path = clip.Open())
         {
-            var clip = new RectangleGeometry(new Rect(0, 0, width * p, height));
-            clip.Freeze();
-            sweepBorder.Clip = clip;
-            return;
+            path.BeginFigure(new Point(0, midY - reach), true, true);
+            path.LineTo(new Point(reach, midY), false, false);
+            path.LineTo(new Point(0, midY + reach), false, false);
         }
-
-        sweepBorder.Clip = null;
+        clip.Freeze();
+        sweepBorder.Clip = clip;
+        sweepBorder.Visibility = Visibility.Visible;
     }
 
     internal static void PlayLockPulse(UIElement pinButton, Border shadowHost)
