@@ -202,7 +202,7 @@ public partial class DebugLogView : UserControl, IDisposable
         {
             EmptyTitleText.Text = "No requests recorded yet";
             EmptySubtitleText.Text =
-                "Trigger a hover lookup, selection shortcut, or translation to inspect its full prompt and response here.";
+                "Use Explain with hover or region capture, or translate an answer, to inspect the request and response here.";
         }
     }
 

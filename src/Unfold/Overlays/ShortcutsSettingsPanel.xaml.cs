@@ -38,8 +38,8 @@ public partial class ShortcutsSettingsPanel : UserControl, IDisposable
         _isLoading = true;
         try
         {
-            ShowShortcut(RegionCaptureComboBox, RegionCapturePresets, CurrentRegionCapture(settings));
-            ShowShortcut(ModeSwitcherComboBox, ModeSwitcherPresets, CurrentModeSwitcher(settings));
+            ShowShortcut(RegionCaptureComboBox, RegionCapturePresets, HotkeyParser.RegionCapture(settings).CanonicalDisplay);
+            ShowShortcut(ModeSwitcherComboBox, ModeSwitcherPresets, HotkeyParser.ModeSwitcher(settings).CanonicalDisplay);
         }
         finally
         {
@@ -76,7 +76,7 @@ public partial class ShortcutsSettingsPanel : UserControl, IDisposable
             return;
         }
 
-        if (shortcut == CurrentModeSwitcher(_settingsStore.Current))
+        if (shortcut == HotkeyParser.ModeSwitcher(_settingsStore.Current).CanonicalDisplay)
         {
             RejectConflict($"{shortcut} is already the mode switcher shortcut.");
             return;
@@ -93,7 +93,7 @@ public partial class ShortcutsSettingsPanel : UserControl, IDisposable
             return;
         }
 
-        if (shortcut == CurrentRegionCapture(_settingsStore.Current))
+        if (shortcut == HotkeyParser.RegionCapture(_settingsStore.Current).CanonicalDisplay)
         {
             RejectConflict($"{shortcut} is already the region capture shortcut.");
             return;
@@ -121,14 +121,4 @@ public partial class ShortcutsSettingsPanel : UserControl, IDisposable
 
         comboBox.SelectedItem = current;
     }
-
-    private static string CurrentRegionCapture(AppSettings settings) =>
-        ToCanonical(settings.SelectionShortcutDisplay, AppSettings.DefaultSelectionShortcutDisplay);
-
-    private static string CurrentModeSwitcher(AppSettings settings) =>
-        ToCanonical(settings.ModeSwitcherShortcut, AppSettings.DefaultModeSwitcherShortcut);
-
-    // Mirrors GlobalInputMonitor: an unparseable saved shortcut is registered as the default.
-    private static string ToCanonical(string shortcut, string defaultShortcut) =>
-        HotkeyParser.TryParse(shortcut, out HotkeyBinding binding) ? binding.CanonicalDisplay : defaultShortcut;
 }

@@ -122,21 +122,8 @@ public sealed class GlobalInputMonitor : IDisposable
             return;
         }
 
-        _hotkeyHost.RegisterSelectionLookup(
-            ResolveBinding(settings.SelectionShortcutDisplay, AppSettings.DefaultSelectionShortcutDisplay));
-        _hotkeyHost.RegisterModeSwitcher(
-            ResolveBinding(settings.ModeSwitcherShortcut, HotkeyParser.DefaultModeSwitcherShortcut));
-    }
-
-    private static HotkeyBinding ResolveBinding(string shortcut, string defaultShortcut)
-    {
-        if (HotkeyParser.TryParse(shortcut, out HotkeyBinding binding) ||
-            HotkeyParser.TryParse(defaultShortcut, out binding))
-        {
-            return binding;
-        }
-
-        throw new InvalidOperationException($"Default shortcut '{defaultShortcut}' must parse.");
+        _hotkeyHost.RegisterSelectionLookup(HotkeyParser.RegionCapture(settings));
+        _hotkeyHost.RegisterModeSwitcher(HotkeyParser.ModeSwitcher(settings));
     }
 
     private void HandleSelectionLookupPressed()

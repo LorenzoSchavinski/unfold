@@ -1,5 +1,10 @@
 using System;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Linq;
+using System.Windows.Navigation;
+using Unfold.Capture;
+using Unfold.Dictionary;
 using System.Windows;
 using System.Windows.Controls;
 using Unfold.Models;
@@ -12,49 +17,67 @@ public sealed partial class FirstRunBanner : UserControl
 {
     private sealed record FeatureCard(string Badge, string Title, string Description);
 
+    private readonly DictionaryPackManager _packs;
     private readonly SettingsStore _settingsStore;
     private readonly UnfoldLookupService _lookupService;
 
     public event Action? DismissRequested;
 
-    public FirstRunBanner(SettingsStore settingsStore, UnfoldLookupService lookupService)
+    public FirstRunBanner(SettingsStore settingsStore, UnfoldLookupService lookupService, DictionaryPackManager packs)
     {
         _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
         _lookupService = lookupService ?? throw new ArgumentNullException(nameof(lookupService));
+        _packs = packs ?? throw new ArgumentNullException(nameof(packs));
         InitializeComponent();
         RefreshState();
     }
 
-    public bool HasAnyProviderReady()
-        => _lookupService.GetProviderAvailabilities().Any(static p => p.IsAvailable);
+    public bool HasLookupSource { get; private set; }
 
     public void RefreshState(bool reopenedFromHelp = false)
     {
-        bool anyProviderReady = HasAnyProviderReady();
         AppSettings settings = _settingsStore.Current;
+        bool canExplain = _lookupService.GetProviderAvailabilities().Any(static p => p.IsAvailable);
+        bool canLookUp = _packs.HasEnabledPacks();
+        HasLookupSource = canExplain || canLookUp;
+        SetupNoticeBorder.Visibility = HasLookupSource ? Visibility.Collapsed : Visibility.Visible;
+        TryItSection.Visibility = (settings.ActiveMode == UnfoldMode.Dictionary ? canLookUp : canExplain)
+            ? Visibility.Visible : Visibility.Collapsed;
 
-        string hoverKey = settings.HoverModifier.ToString();
-        string selectionShortcut = string.IsNullOrWhiteSpace(settings.SelectionShortcutDisplay)
-            ? AppSettings.DefaultSelectionShortcutDisplay
-            : settings.SelectionShortcutDisplay.Trim();
-
-        SetupNoticeBorder.Visibility = anyProviderReady ? Visibility.Collapsed : Visibility.Visible;
-        TryItSection.Visibility = anyProviderReady ? Visibility.Visible : Visibility.Collapsed;
-
+        string region = HotkeyParser.RegionCapture(settings).CanonicalDisplay;
+        string mode = HotkeyParser.ModeSwitcher(settings).CanonicalDisplay;
         FeatureCards.ItemsSource = new FeatureCard[]
         {
-            new($"Hold {hoverKey} + Hover", "Unfold any word",
-                "Point at a word in any app, chat, browser, or PDF to get a short explanation in context."),
-            new(selectionShortcut, "Explain a phrase",
-                "Highlight a full phrase or tricky line anywhere and press the shortcut to explain it."),
-            new("Rest or Pin", "Lock & stack deeper",
-                "Keep your pointer on a card (or click Pin) to lock it open, then hover underlined words inside it to keep unfolding."),
-            new("Save · Translate", "Adapt as you learn",
-                "Click Save on words you want to keep for offline review, or tap the language pill for instant translation."),
+            new(mode, "Switch modes",
+                "Press the shortcut and click Explain or Dictionary. You can also click the icon beside General."),
+            new($"Hold {settings.HoverModifier}", "Look up a word",
+                "Point at a word on screen. Hold the same key over a word inside a card to explore it."),
+            new(region, "Select a region",
+                "Drag a box around text, even in a picture. Press Esc to cancel."),
+            new("Pin", "Keep a card open",
+                "Click Pin or rest the pointer on a card with Auto pin enabled. Drag the header to move it."),
+            new("Save", "Keep an answer",
+                "Save closes the card. Reopen the displayed answer or dictionary entry in Words \u2192 Saved."),
+            new("Explain", "Translate an answer",
+                "Click the language button to translate. Click again to return to the original."),
         };
-        TryPromptText.Text = $"Hold {hoverKey} and hover any word below, or press {selectionShortcut} and drag a box around a phrase:";
-        GeneralTabDescText.Text = "Change your hover key, shortcut, AI engine, speed, language, or start with Windows.";
+        TryPromptText.Text = $"Hold {settings.HoverModifier} over a word below or press {region} and drag a box around it.";
+        GeneralTabDescText.Text = "Manage dictionaries, AI engines, languages, shortcuts and pinning.";
         DismissButton.Content = reopenedFromHelp ? "Back to Settings" : "Start using Unfold";
+    }
+
+    private void SourceLink_RequestNavigate(object sender, RequestNavigateEventArgs e)
+    {
+        e.Handled = true;
+        if (e.Uri.Scheme != Uri.UriSchemeHttps) return;
+        try
+        {
+            Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true })?.Dispose();
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+        {
+            MessageBox.Show(Window.GetWindow(this), $"Could not open {e.Uri}.", "Unfold");
+        }
     }
 
     private void DismissButton_Click(object sender, RoutedEventArgs e)
