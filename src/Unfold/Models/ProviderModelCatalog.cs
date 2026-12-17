@@ -61,25 +61,6 @@ public static class ProviderModelCatalog
         return null;
     }
 
-    public static IReadOnlyList<string> ClaudeModels { get; } =
-    [
-        "claude-haiku-5-5",
-        "claude-sonnet-5-5",
-        "claude-opus-5-5",
-        "claude-fable-5-2"
-    ];
-
-    public static IReadOnlyList<string> CodexModels { get; } =
-    [
-        "gpt-6-luna",
-        "gpt-6.2-sol",
-        "gpt-6.2-astra",
-        "gpt-6.1-sol",
-        "gpt-6.1-terra",
-        "gpt-6-astra",
-        "gpt-5.4-mini"
-    ];
-
     public static IReadOnlyList<string> EffortLevels { get; } =
     [
         "minimal",

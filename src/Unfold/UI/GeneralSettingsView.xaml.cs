@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -31,6 +33,7 @@ public partial class GeneralSettingsView : UserControl, IDisposable
     private readonly DictionarySettingsPanel _dictionaryPanel;
     private readonly ShortcutsSettingsPanel _shortcutsPanel;
     private readonly DragCompletedEventHandler _sliderDragCompletedHandler;
+    private readonly CancellationTokenSource _modelRefreshCts = new();
 
     private bool _isLoading;
     private bool _isUpdatingSettings;
@@ -61,8 +64,9 @@ public partial class GeneralSettingsView : UserControl, IDisposable
             DictionaryPanelHost.Content = _dictionaryPanel;
             _shortcutsPanel = new ShortcutsSettingsPanel(_settingsStore);
             ShortcutsPanelHost.Content = _shortcutsPanel;
-            ClaudeModelComboBox.ItemsSource = ProviderModelCatalog.ClaudeModels;
-            CodexModelComboBox.ItemsSource = ProviderModelCatalog.CodexModels;
+            CliModelCache cachedModels = CliModelCatalog.LoadCached();
+            ClaudeModelComboBox.ItemsSource = cachedModels.ClaudeModels;
+            CodexModelComboBox.ItemsSource = cachedModels.CodexModels;
             EffortComboBox.ItemsSource = ProviderModelCatalog.EffortLevels;
             OutputLanguageComboBox.ItemsSource = ProviderModelCatalog.OutputLanguages;
             TranslateLanguageComboBox.ItemsSource = ProviderModelCatalog.TranslateLanguages;
@@ -74,6 +78,7 @@ public partial class GeneralSettingsView : UserControl, IDisposable
 
             ApplySettingsToUi(_settingsStore.Current);
             RefreshProviderAvailability();
+            _ = RefreshCliModelsAsync();
         }
         finally
         {
@@ -104,6 +109,8 @@ public partial class GeneralSettingsView : UserControl, IDisposable
         }
 
         _isDisposed = true;
+        _modelRefreshCts.Cancel();
+        _modelRefreshCts.Dispose();
         _settingsStore.SettingsChanged -= OnSettingsChanged;
         HoverTriggerDelaySlider.RemoveHandler(Thumb.DragCompletedEvent, _sliderDragCompletedHandler);
         HoverLockSpeedSlider.RemoveHandler(Thumb.DragCompletedEvent, _sliderDragCompletedHandler);
@@ -256,15 +263,31 @@ public partial class GeneralSettingsView : UserControl, IDisposable
             UpdateSettings(s => s with { HoverModifier = HoverModifiers[i] });
     }
 
-    private void UpdateLocalAiPanelVisibility(AiProviderKind provider)
+    private async Task RefreshCliModelsAsync()
     {
-        LocalAiPanelHost.Visibility = provider == AiProviderKind.LocalMiniAi
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-        WebSearchOptionPanel.Visibility = provider == AiProviderKind.LocalMiniAi
-            ? Visibility.Collapsed
-            : Visibility.Visible;
+        try
+        {
+            CliModelCache updated = await Task.Run(() => CliModelCatalog.RefreshAsync(_modelRefreshCts.Token), _modelRefreshCts.Token);
+            if (_isDisposed || Dispatcher.HasShutdownStarted) return;
+
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (_isDisposed) return;
+                bool wasLoading = _isLoading;
+                _isLoading = true;
+                try
+                {
+                    UpdateModelComboItems(ClaudeModelComboBox, updated.ClaudeModels, _settingsStore.Current.ClaudeModel);
+                    UpdateModelComboItems(CodexModelComboBox, updated.CodexModels, _settingsStore.Current.CodexModel);
+                }
+                finally { _isLoading = wasLoading; }
+            });
+        }
+        catch (OperationCanceledException) { }
     }
+
+    private void UpdateLocalAiPanelVisibility(AiProviderKind provider) =>
+        ApplyProviderRowVisibility(provider, LocalAiPanelHost, AiEngineDivider, ClaudeModelRow, CodexModelRow, EffortRow, SpeedModeRow, WebSearchOptionPanel);
 
     private void StringComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {

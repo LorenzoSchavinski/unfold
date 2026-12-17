@@ -32,6 +32,14 @@ internal static class ClaudeCliProtocol
         "CLAUDE_AGENT_SDK_VERSION",
     ];
 
+    internal static void RemoveInheritedSessionVariables(ProcessStartInfo startInfo)
+    {
+        foreach (string name in StrippedEnvironmentVariables)
+        {
+            startInfo.Environment.Remove(name);
+        }
+    }
+
     internal static string NormalizeModel(string? model)
     {
         if (string.IsNullOrWhiteSpace(model)) return string.Empty;
@@ -119,11 +127,7 @@ internal static class ClaudeCliProtocol
         };
 
         // Strip host Electron/Claude session vars so nested launches do not conflict while keeping auth.
-        foreach (string name in StrippedEnvironmentVariables)
-        {
-            startInfo.Environment.Remove(name);
-        }
-
+        RemoveInheritedSessionVariables(startInfo);
         startInfo.Environment["CLAUDE_CODE_ENTRYPOINT"] = "unfold";
 
         List<string> baseArgs = BuildBaseArguments(options, effort);
