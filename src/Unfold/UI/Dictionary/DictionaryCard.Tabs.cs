@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using Unfold.Dictionary;
@@ -20,27 +19,57 @@ public partial class DictionaryCard
         return true;
     }
 
-    private void ShowSurface(DictionaryLookupResult result, string surface)
+    private void ShowSurface(DictionaryLookupResult result, string surface, DictionarySnapshotPayload? saved = null)
     {
-        List<DictionaryTermMatch> matches = result.Matches
-            .Where(m => string.Equals(m.MatchedSurface, surface, StringComparison.Ordinal)).ToList();
-        IReadOnlyList<DictionaryPackOption> packs = Builder.BuildPackOptions(matches, result.Packs);
-        string activePackId = packs.Count > 1 && s_preferredPackId is not null
-            && packs.Any(p => string.Equals(p.PackId, s_preferredPackId, StringComparison.Ordinal))
-            ? s_preferredPackId : packs[0].PackId;
-        ShowPack(result, surface, packs, activePackId);
+        var matches = result.Matches.Where(m => m.MatchedSurface == surface).ToList();
+        var packs = Builder.BuildPackOptions(matches, result.Packs);
+        string original = saved?.PackId ?? string.Empty;
+        if (saved is not null && !packs.Any(p => p.PackId == original))
+        {
+            // The saved answer remains available even if its dictionary was removed.
+            var (footer, tooltip) = Snap.FormatOfflineFooter(saved);
+            packs.Insert(0, new(original, Builder.CleanPackTitle(saved.PackTitle), tooltip, footer, [], null));
+        }
+
+        void ShowPack(string id)
+        {
+            if (saved is not null && id == original)
+            {
+                if (!ReferenceEquals(_snapshot, saved)) SetSavedSnapshot(saved, deferWordTabs: true);
+            }
+            else
+            {
+                ResetContent();
+                if (saved is null)
+                {
+                    _result = result;
+                    _surface = surface;
+                    RenderCandidateStrip(result, surface);
+                }
+                else CurrentQuery = surface;
+                RenderPack(packs.First(p => p.PackId == id), surface);
+            }
+
+            if (saved?.KanjiTab is { } tab) RenderSavedTabs(saved, tab, false, () => ShowPack(id));
+            if (saved is not null && packs.Count == 1) return;
+            Builder.RenderFooterPacks(FooterPacksPanel, Frame.SourceLabel, packs, id, SelectPack, Resources);
+            Frame.Footer.Visibility = Visibility.Visible;
+        }
+
+        void SelectPack(string id)
+        {
+            if (saved is null) s_preferredPackId = id;
+            SelectCandidate(() => ShowPack(id));
+        }
+
+        ShowPack(saved is not null ? original : packs.FirstOrDefault(p => p.PackId == s_preferredPackId)?.PackId ?? packs[0].PackId);
     }
 
-    private void ShowPack(DictionaryLookupResult result, string surface, IReadOnlyList<DictionaryPackOption> packs, string activePackId)
+    private void RenderPack(DictionaryPackOption active, string surface)
     {
-        ResetContent();
-        _result = result; _surface = surface; _packs = packs;
-        DictionaryPackOption active = packs.First(p => string.Equals(p.PackId, activePackId, StringComparison.Ordinal));
         _activePack = active;
         DictionaryTermMatch primary = active.Entries[0];
-
         Snap.RenderHeadword(HeadwordText, ReadingText, primary.Expression, primary.Reading);
-        RenderCandidateStrip(result, surface);
         RenderInflection(surface, primary.InflectionReasons);
 
         _cardExpr = primary.Expression;
@@ -49,16 +78,7 @@ public partial class DictionaryCard
         _packView = DictionarySenseFormatter.FormatPackView(active.Entries, active.PackMatch, primary.Expression, primary.Reading);
         RenderWordViews();
         EntriesScroll.Visibility = Visibility.Visible;
-        Builder.RenderFooterPacks(FooterPacksPanel, Frame.SourceLabel, packs, active.PackId, SelectPack, Resources);
-        Frame.Footer.Visibility = packs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         EntriesScroll.ScrollToTop();
-    }
-
-    private void SelectPack(string packId)
-    {
-        if (_result is not { } r || _surface is not { } s || _packs is not { } p) return;
-        s_preferredPackId = packId;
-        SelectCandidate(() => ShowPack(r, s, p, packId));
     }
 
     private void ShowLookupKanji(DictionaryLookupResult result, DictionaryKanjiMatch kanji)
@@ -95,26 +115,26 @@ public partial class DictionaryCard
     private void AddKanjiPill(string character, bool active, Action select) =>
         AddTab($"Kanji: {character}", active, select);
 
-    internal void AddKanjiTab(DictionarySnapshotPayload word, SavedKanjiSnapshot kanji)
+    internal void AddAlternatives(DictionarySnapshotPayload word, DictionaryLookupResult result, DictionaryKanjiMatch? kanji)
     {
         if (!ReferenceEquals(_snapshot, word)) return;
-        _snapshot = word with { KanjiTab = kanji };
-        RenderSavedTabs(_snapshot, kanji, showingKanji: false);
+        if (kanji is not null) _snapshot = word = word with { KanjiTab = Snap.SnapshotKanji(kanji) };
+        ShowSurface(result, word.InflectionSurface ?? word.Expression, word);
         NotifyContentChanged();
     }
 
-    private void RenderSavedTabs(DictionarySnapshotPayload payload, SavedKanjiSnapshot kanji, bool showingKanji)
+    private void RenderSavedTabs(DictionarySnapshotPayload payload, SavedKanjiSnapshot kanji, bool showingKanji, Action? returnToWord = null)
     {
         if (payload.Kanji is null)
         {
-            AddTab(payload.InflectionSurface ?? payload.Expression, !showingKanji, () => SetSavedSnapshot(payload));
+            AddTab(payload.InflectionSurface ?? payload.Expression, !showingKanji, returnToWord ?? (() => SetSavedSnapshot(payload)));
         }
 
         AddKanjiPill(kanji.Character, showingKanji, () =>
         {
             ResetContent();
             RenderKanjiCore(Snap.HydrateKanjiMatch(kanji));
-            RenderSavedTabs(payload, kanji, showingKanji: true);
+            RenderSavedTabs(payload, kanji, showingKanji: true, returnToWord);
         });
     }
 

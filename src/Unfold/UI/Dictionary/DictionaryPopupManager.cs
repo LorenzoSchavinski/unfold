@@ -85,21 +85,30 @@ public sealed class DictionaryPopupManager : IDisposable
 
     private void RestoreSnapshot(Slot slot, WordRecordHeader header, DictionarySnapshotPayload payload)
     {
-        slot.Card.SetSavedSnapshot(payload);
+        slot.Card.SetSavedSnapshot(payload, deferWordTabs: true);
         slot.SetLocked(true);
         Saving.RefreshSavedState(_words, slot.Card, null, header.DedupeKey);
-        if (payload is { Kanji: null, KanjiTab: null }) _ = LoadKanjiTabAsync(slot, payload);
+        if (payload.Kanji is null) _ = LoadAlternativesAsync(slot, payload);
     }
 
-    private async Task LoadKanjiTabAsync(Slot slot, DictionarySnapshotPayload payload)
+    private async Task LoadAlternativesAsync(Slot slot, DictionarySnapshotPayload payload)
     {
+        DictionaryLookupResult result;
+        DictionaryKanjiMatch? kanji;
         try
         {
-            var match = await Task.Run(() => _lookup.LookupFirstKanji(payload.Expression));
-            if (match is not null && !_disposed && _slots.Contains(slot))
-                slot.Card.AddKanjiTab(payload, DictionaryCardSnapshotHelper.SnapshotKanji(match));
+            (result, kanji) = await Task.Run(() =>
+                (_lookup.Lookup(payload.InflectionSurface ?? payload.Expression),
+                 payload.KanjiTab is null ? _lookup.LookupFirstKanji(payload.Expression) : null));
         }
-        catch (Exception ex) { AppErrorLog.Write("Dictionary.LoadKanjiTab", ex); }
+        catch (Exception ex)
+        {
+            AppErrorLog.Write("Dictionary.LoadAlternatives", ex);
+            result = DictionaryLookupResult.NoPacks(payload.Expression);
+            kanji = null;
+        }
+        if (!_disposed && _slots.Contains(slot))
+            slot.Card.AddAlternatives(payload, result, kanji);
     }
 
     public void ShowCaptureFailureNotice(string title, string guidance, ScreenPoint anchor, bool isHover = false)

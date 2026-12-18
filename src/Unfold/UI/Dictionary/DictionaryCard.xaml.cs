@@ -19,7 +19,6 @@ public partial class DictionaryCard : LookupCard
 
     private DictionaryLookupResult? _result;
     private string? _surface;
-    private IReadOnlyList<DictionaryPackOption>? _packs;
     private DictionaryPackOption? _activePack;
     private FormattedPackView? _packView;
     private DictionaryKanjiMatch? _kanji;
@@ -65,7 +64,7 @@ public partial class DictionaryCard : LookupCard
         ShowSurface(result, result.Matches[0].MatchedSurface);
     }
 
-    public void SetSavedSnapshot(DictionarySnapshotPayload payload)
+    public void SetSavedSnapshot(DictionarySnapshotPayload payload, bool deferWordTabs = false)
     {
         ArgumentNullException.ThrowIfNull(payload);
         ResetContent();
@@ -81,7 +80,7 @@ public partial class DictionaryCard : LookupCard
         string expr = string.IsNullOrWhiteSpace(payload.Expression) ? payload.Query : payload.Expression;
         string read = payload.Reading ?? string.Empty;
         CurrentQuery = string.IsNullOrWhiteSpace(payload.Query) ? expr : payload.Query;
-        if (payload.KanjiTab is { } tab) RenderSavedTabs(payload, tab, showingKanji: false);
+        if (!deferWordTabs && payload.KanjiTab is { } tab) RenderSavedTabs(payload, tab, showingKanji: false);
         Snap.RenderHeadword(HeadwordText, ReadingText, expr, read);
         RenderInflection(string.IsNullOrWhiteSpace(payload.InflectionSurface) ? CurrentQuery : payload.InflectionSurface, payload.InflectionReasons);
 
@@ -122,7 +121,7 @@ public partial class DictionaryCard : LookupCard
     private void ResetContent()
     {
         IsNotice = _expanded = false;
-        _result = null; _surface = null; _packs = null; _activePack = null;
+        _result = null; _surface = null; _activePack = null;
         _packView = null; _kanji = null; _snapshot = null; FailedSaveIntent = null;
         _cardExpr = _cardRead = Frame.ErrorText.Text = string.Empty;
         _romanSource = default;

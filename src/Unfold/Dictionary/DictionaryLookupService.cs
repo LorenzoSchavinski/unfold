@@ -26,6 +26,7 @@ public sealed class DictionaryLookupService
     public DictionaryLookupService(DictionaryPackManager packManager) => _packManager = packManager;
 
     public DictionaryLookupResult Lookup(CaptureContext context) => Run(context.CursorSpan, context.Term);
+    internal DictionaryLookupResult Lookup(string term) => Run(null, term);
 
     public DictionaryLookupResult LookupTerm(string term) => Run(null, term);
 

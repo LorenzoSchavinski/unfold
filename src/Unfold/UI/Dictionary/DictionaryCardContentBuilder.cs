@@ -31,7 +31,7 @@ internal static class DictionaryCardContentBuilder
     // Marks rendered elements that are layout decoration, not dictionary text, so hover lookups skip them.
     public static readonly object NonContentTag = new();
 
-    public static IReadOnlyList<DictionaryPackOption> BuildPackOptions(
+    public static List<DictionaryPackOption> BuildPackOptions(
         IReadOnlyList<DictionaryTermMatch> surfaceMatches,
         IReadOnlyDictionary<string, DictionaryPackMatch>? packs = null)
     {
