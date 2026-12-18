@@ -220,7 +220,7 @@ internal static class DictionaryCardContentBuilder
 
         packsPanel.Visibility = Visibility.Collapsed;
         DictionaryPackOption single = packs[0];
-        fallbackText.Text = single.FooterSummary;
+        SourceLinks.SetText(fallbackText, single.FooterSummary);
         fallbackText.ToolTip = single.Tooltip;
         fallbackText.Visibility = Visibility.Visible;
     }
@@ -288,6 +288,8 @@ internal static class DictionaryCardContentBuilder
 
     internal static string FormatPackFooter(string? packId, string label, string title, string? author, string? attribution)
     {
+        if (packId is not null && PackUpgradePlanner.IsWiktionaryPackId(packId))
+            return $"{label}{Separator}[Wiktionary]({DictionaryPackCatalog.WiktionaryUrl})";
         if (DictionaryPackCatalog.FindStarterPack(packId)?.FooterLabel is string shortName) return shortName;
 
         string? detail = !string.IsNullOrWhiteSpace(attribution) ? attribution.Trim()
@@ -372,7 +374,8 @@ internal static class DictionaryCardContentBuilder
             Tag = NonContentTag
         });
 
-        var glossText = new CardText { Style = LocalStyle(resources, "GlossTextStyle"), Text = sense.Gloss };
+        var glossText = new CardText { Style = LocalStyle(resources, "GlossTextStyle") };
+        SourceLinks.SetText(glossText, sense.Gloss);
         if (sense.Warnings.Count == 0)
         {
             Grid.SetColumn(glossText, 1);

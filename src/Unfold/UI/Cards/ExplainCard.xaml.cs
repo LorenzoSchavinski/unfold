@@ -1,7 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
-using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -366,13 +364,7 @@ public partial class ExplainCard : LookupCard
 
     private void DocsLinkButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!PopupSlot.TryGetHttpsUri(_officialDocsUrl, out Uri? uri) || uri is null) return;
-        try
-        {
-            using Process? process = Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
-        }
-        catch (Win32Exception) { }
-        catch (InvalidOperationException) { }
+        if (SourceLinks.ParseHttps(_officialDocsUrl) is Uri uri) SourceLinks.Open(uri);
     }
 
     private void AskDeeperButton_Click(object sender, RoutedEventArgs e)

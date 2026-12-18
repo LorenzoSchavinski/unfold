@@ -45,6 +45,14 @@ internal static class SummaryInlineRenderer
 
         FontWeight baseWeight = target.FontWeight;
         Dictionary<string, string> termLookup = BuildTermLookup(relatedTerms, isKnown);
+        SourceLinks.Append(target, summary, text => AppendSummary(inlines, text, termLookup, bionicReading,
+            baseWeight, onTermHoverStart, onTermHoverEnd, onTermClick));
+    }
+
+    private static void AppendSummary(
+        InlineCollection inlines, string summary, Dictionary<string, string> termLookup, bool bionicReading,
+        FontWeight baseWeight, Action<string> onTermHoverStart, Action onTermHoverEnd, Action<string> onTermClick)
+    {
         if (termLookup.Count == 0)
         {
             AppendPlainText(inlines, summary, bionicReading, baseWeight);

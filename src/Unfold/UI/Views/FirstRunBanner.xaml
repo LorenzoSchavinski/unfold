@@ -1,6 +1,7 @@
 <UserControl x:Class="Unfold.UI.Views.FirstRunBanner"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:dict="clr-namespace:Unfold.Dictionary"
              SnapsToDevicePixels="True"
              UseLayoutRounding="True">
   <ScrollViewer VerticalScrollBarVisibility="Visible"
@@ -103,10 +104,10 @@
             <Setter Property="Foreground" Value="{DynamicResource AccentTermBrush}" />
           </Style>
         </TextBlock.Resources>
-        <Hyperlink NavigateUri="https://www.edrdg.org/dokuwiki/doku.php?id=wiki_index.php_jmdict-edict_dictionary_project">JMdict</Hyperlink> and
-        <Hyperlink NavigateUri="https://www.edrdg.org/dokuwiki/doku.php?id=wiki_index.php_kanjidic_project">KANJIDIC2</Hyperlink> by
+        <Hyperlink NavigateUri="{x:Static dict:DictionaryPackCatalog.JmdictUrl}">JMdict</Hyperlink> and
+        <Hyperlink NavigateUri="{x:Static dict:DictionaryPackCatalog.KanjidicUrl}">KANJIDIC2</Hyperlink> by
         <Hyperlink NavigateUri="https://www.edrdg.org/edrdg/licence.html">EDRDG</Hyperlink> and entries by
-        <Hyperlink NavigateUri="https://www.wiktionary.org/">Wiktionary contributors</Hyperlink> are used under
+        <Hyperlink NavigateUri="{x:Static dict:DictionaryPackCatalog.WiktionaryUrl}">Wiktionary contributors</Hyperlink> are used under
         <Hyperlink NavigateUri="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</Hyperlink>.
         Imported packs have their own terms.
       </TextBlock>

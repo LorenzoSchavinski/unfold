@@ -189,7 +189,7 @@ public partial class DictionaryCard : LookupCard
     {
         FooterPacksPanel.Children.Clear();
         FooterPacksPanel.Visibility = Visibility.Collapsed;
-        Frame.SourceLabel.Text = text;
+        SourceLinks.SetText(Frame.SourceLabel, text);
         Frame.SourceLabel.ToolTip = string.IsNullOrWhiteSpace(tooltip) ? text : tooltip;
         Frame.SourceLabel.Visibility = Frame.Footer.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }

@@ -176,22 +176,6 @@ internal sealed class PopupSlot : PopupInteraction<PopupSlot, ExplainCard>, IDis
         return new ScreenPoint(pt.X, pt.Y);
     }
 
-    public static bool TryGetHttpsUri(string? rawUrl, out Uri? uri)
-    {
-        if (!string.IsNullOrWhiteSpace(rawUrl) &&
-            Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out Uri? parsed) &&
-            string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
-            string.IsNullOrEmpty(parsed.UserInfo) &&
-            !parsed.IsLoopback)
-        {
-            uri = parsed;
-            return true;
-        }
-
-        uri = null;
-        return false;
-    }
-
     public static string BuildFollowUpPrompt(UnfoldDefinition definition) =>
         string.IsNullOrWhiteSpace(definition.FollowUpPrompt)
             ? $"In the context of {definition.Topic}, can you explain {definition.Term} more deeply?"

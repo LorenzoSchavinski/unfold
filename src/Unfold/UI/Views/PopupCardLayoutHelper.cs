@@ -345,15 +345,12 @@ internal static class PopupCardLayoutHelper
         Button docsLinkButton, Button askDeeperButton, Panel extrasActionsPanel, Panel extrasPanel, bool hasSavedChat = false)
     {
         bool showExample = settings.ShowQuickExample && !string.IsNullOrWhiteSpace(exampleContent);
-        exampleText.Text = showExample ? exampleContent!.Trim() : string.Empty;
+        SourceLinks.SetText(exampleText, showExample ? exampleContent!.Trim() : string.Empty);
         exampleBorder.Visibility = showExample ? Visibility.Visible : Visibility.Collapsed;
 
-        string? docsUrl;
-        Uri? docsUri = null;
-        bool showDocs = settings.ShowOfficialDocsLink && PopupSlot.TryGetHttpsUri(def.OfficialDocsUrl, out docsUri);
-        if (showDocs && docsUri is not null)
+        Uri? docsUri = settings.ShowOfficialDocsLink ? SourceLinks.ParseHttps(def.OfficialDocsUrl) : null;
+        if (docsUri is not null)
         {
-            docsUrl = docsUri.AbsoluteUri;
             docsLinkButton.Content = string.IsNullOrWhiteSpace(def.OfficialDocsLabel)
                 ? "Official docs" : def.OfficialDocsLabel.Trim();
             docsLinkButton.ToolTip = docsUri.AbsoluteUri;
@@ -361,7 +358,6 @@ internal static class PopupCardLayoutHelper
         }
         else
         {
-            docsUrl = null;
             docsLinkButton.ToolTip = null;
             docsLinkButton.Visibility = Visibility.Collapsed;
         }
@@ -370,9 +366,9 @@ internal static class PopupCardLayoutHelper
         string followUpPrompt = showAskDeeper ? PopupSlot.BuildFollowUpPrompt(def) : string.Empty;
         askDeeperButton.Content = hasSavedChat ? "Continue chat" : "Ask deeper in chat";
         askDeeperButton.Visibility = showAskDeeper ? Visibility.Visible : Visibility.Collapsed;
-        extrasActionsPanel.Visibility = (showDocs || showAskDeeper) ? Visibility.Visible : Visibility.Collapsed;
-        extrasPanel.Visibility = (showExample || showDocs || showAskDeeper) ? Visibility.Visible : Visibility.Collapsed;
-        return (docsUrl, followUpPrompt);
+        extrasActionsPanel.Visibility = (docsUri is not null || showAskDeeper) ? Visibility.Visible : Visibility.Collapsed;
+        extrasPanel.Visibility = (showExample || docsUri is not null || showAskDeeper) ? Visibility.Visible : Visibility.Collapsed;
+        return (docsUri?.AbsoluteUri, followUpPrompt);
     }
 
     private static void ApplyButtonStyle(Button button, string content, bool isEnabled,

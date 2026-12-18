@@ -5,6 +5,10 @@ namespace Unfold.Dictionary;
 
 public static class DictionaryPackCatalog
 {
+    public static readonly Uri JmdictUrl = new("https://www.edrdg.org/dokuwiki/doku.php?id=wiki_index.php_jmdict-edict_dictionary_project");
+    public static readonly Uri KanjidicUrl = new("https://www.edrdg.org/dokuwiki/doku.php?id=wiki_index.php_kanjidic_project");
+    public static readonly Uri WiktionaryUrl = new("https://www.wiktionary.org/");
+
     public const string YomitanDirectoryUrl = "https://yomitan.wiki/dictionaries/";
     public const string MultilingualHubUrl = "https://yomidevs.github.io/wiktionary-to-yomitan/download/";
 
@@ -51,7 +55,7 @@ public static class DictionaryPackCatalog
             Sha256: "4add45e77058773d9ec18934f5ac6bd19720871999272f9e5fc321cfb7dd55c2",
             DisplaySize: "~15 MB",
             LicenseNotice: "EDRDG JMdict (CC BY-SA 4.0)",
-            FooterLabel: "JMdict"),
+            FooterLabel: $"[JMdict]({JmdictUrl})"),
         new DictionaryStarterPack(
             Id: "kanjidic-english",
             Title: "Japanese Kanji → English (KANJIDIC)",
@@ -63,7 +67,7 @@ public static class DictionaryPackCatalog
             Sha256: "c8842d90c3c890ca2c767ff6da472bf01784270a8e529cd2dbdfb829b7711dc5",
             DisplaySize: "~704 KB",
             LicenseNotice: "EDRDG KANJIDIC2 (CC BY-SA 4.0)",
-            FooterLabel: "KANJIDIC"),
+            FooterLabel: $"[KANJIDIC]({KanjidicUrl})"),
     };
 
     public static DictionaryStarterPack? FindStarterPack(string? id)
