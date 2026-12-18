@@ -169,7 +169,7 @@ public static class DictionaryCardSnapshotHelper
     internal static void RenderRomanization(
         TextBlock romanizationText, TextBlock readingText, string expr, string read, RomanizationSource? source)
     {
-        string? roman = source is { } s ? DictionaryRomanizer.TryGetSecondaryRomanization(expr, read, s.Language, s.HeadTags) : null;
+        string? roman = source is { } s ? DictionaryRomanizer.TryGetSecondaryRomanization(expr, read, s.Language) : null;
         string shown = roman is null || string.Equals(roman, readingText.Text, StringComparison.OrdinalIgnoreCase)
             || string.Equals(roman, expr, StringComparison.OrdinalIgnoreCase) ? string.Empty : roman;
         romanizationText.Text = shown;

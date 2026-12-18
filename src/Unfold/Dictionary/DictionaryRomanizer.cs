@@ -52,15 +52,12 @@ public static class DictionaryRomanizer
     private readonly record struct ScriptScan(
         Script Primary,
         bool HasLatinLetter,
-        bool HasNonLatinLetter,
-        bool HasHiragana,
-        bool HasKatakana);
+        bool HasNonLatinLetter);
 
     public static string? TryGetSecondaryRomanization(
         string? expression,
         string? nativeReading,
-        string? sourceLanguage,
-        IReadOnlyList<string>? tags = null)
+        string? sourceLanguage)
     {
         ScriptScan expressionScan = Scan(expression);
         ScriptScan readingScan = Scan(nativeReading);
@@ -79,12 +76,12 @@ public static class DictionaryRomanizer
 
         if (readingScan.HasNonLatinLetter)
         {
-            return TryRomanizeReading(nativeReading, sourceLanguage, tags);
+            return TryRomanizeReading(nativeReading, sourceLanguage);
         }
 
         if (string.IsNullOrWhiteSpace(nativeReading) && expressionScan.HasNonLatinLetter)
         {
-            return TryRomanizeReading(expression, sourceLanguage, tags);
+            return TryRomanizeReading(expression, sourceLanguage);
         }
 
         return null;
@@ -94,7 +91,6 @@ public static class DictionaryRomanizer
     public static string? TryRomanizeReading(
         string? reading,
         string? sourceLanguage,
-        IReadOnlyList<string>? tags = null,
         bool allowStandaloneParticles = false)
     {
         if (string.IsNullOrWhiteSpace(reading))
@@ -103,14 +99,12 @@ public static class DictionaryRomanizer
         }
 
         string input = reading.Trim();
-        ScriptScan scan = Scan(input);
-        if (IsPureHiragana(scan)
-            && ((!allowStandaloneParticles && IsStandaloneParticle(input)) || HasParticleTag(tags)))
+        if (!allowStandaloneParticles && IsStandaloneParticle(input))
         {
             return null;
         }
 
-        TransliteratorHandle? handle = OpenTransliterator(scan.Primary, NormalizeLanguage(sourceLanguage));
+        TransliteratorHandle? handle = OpenTransliterator(Scan(input).Primary, NormalizeLanguage(sourceLanguage));
         if (handle is null)
         {
             return null;
@@ -127,31 +121,8 @@ public static class DictionaryRomanizer
         return output;
     }
 
-    private static bool IsPureHiragana(ScriptScan scan) =>
-        scan.Primary == Script.Kana && scan.HasHiragana && !scan.HasKatakana && !scan.HasLatinLetter;
-
     // は, へ and を read differently as particles; ICU would give the lexical reading.
     private static bool IsStandaloneParticle(string input) => input is "は" or "へ" or "を";
-
-    private static bool HasParticleTag(IReadOnlyList<string>? tags)
-    {
-        if (tags is null)
-        {
-            return false;
-        }
-
-        foreach (string tag in tags)
-        {
-            string trimmed = tag.Trim();
-            if (string.Equals(trimmed, "prt", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(trimmed, "particle", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
 
     private static string NormalizeLanguage(string? language)
     {
@@ -241,8 +212,6 @@ public static class DictionaryRomanizer
         Script primary = Script.Neutral;
         bool hasLatinLetter = false;
         bool hasNonLatinLetter = false;
-        bool hasHiragana = false;
-        bool hasKatakana = false;
 
         foreach (Rune rune in text.EnumerateRunes())
         {
@@ -267,12 +236,6 @@ public static class DictionaryRomanizer
             {
                 hasLatinLetter |= script == Script.Latin;
                 hasNonLatinLetter |= script != Script.Latin;
-                if (script == Script.Kana)
-                {
-                    bool hiragana = rune.Value is >= 0x3040 and <= 0x309F;
-                    hasHiragana |= hiragana;
-                    hasKatakana |= !hiragana;
-                }
             }
 
             // Latin letters and inherited marks pass through ICU untouched.
@@ -284,7 +247,7 @@ public static class DictionaryRomanizer
             primary = primary == Script.Neutral || primary == script ? script : Script.Unsupported;
         }
 
-        return new ScriptScan(primary, hasLatinLetter, hasNonLatinLetter, hasHiragana, hasKatakana);
+        return new ScriptScan(primary, hasLatinLetter, hasNonLatinLetter);
     }
 
     private static bool IsAllowedNeutral(UnicodeCategory category) => category is

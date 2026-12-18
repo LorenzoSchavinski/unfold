@@ -19,7 +19,7 @@ internal sealed record DictionaryPackOption(
     DictionaryPackMatch? PackMatch);
 
 // Callers pass null while the romanization setting is off, so disabled cards never reach DictionaryRomanizer.
-internal readonly record struct RomanizationSource(string? Language, IReadOnlyList<string>? HeadTags = null);
+internal readonly record struct RomanizationSource(string? Language);
 
 internal static class DictionaryCardContentBuilder
 {

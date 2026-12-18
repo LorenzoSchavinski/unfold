@@ -45,7 +45,7 @@ public partial class DictionaryCard
 
         _cardExpr = primary.Expression;
         _cardRead = primary.Reading;
-        _romanSource = new(primary.PackSourceLanguage, primary.Tags);
+        _romanSource = new(primary.PackSourceLanguage);
         _packView = DictionarySenseFormatter.FormatPackView(active.Entries, active.PackMatch, primary.Expression, primary.Reading);
         RenderWordViews();
         EntriesScroll.Visibility = Visibility.Visible;
