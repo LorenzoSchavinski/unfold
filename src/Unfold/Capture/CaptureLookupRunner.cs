@@ -92,7 +92,7 @@ internal sealed class CaptureLookupRunner : IDisposable
 
         // CaptureRegionAsync owns the frozen bitmap once called; until then the runner disposes it if the pick goes stale.
         EnqueueIfCurrent(new PendingCapture(
-            ct => _regionOcrCapture.CaptureRegionAsync(region, ct),
+            ct => _regionOcrCapture.CaptureRegionAsync(region, mode, ct),
             IsHover: false,
             mode,
             pickGeneration,

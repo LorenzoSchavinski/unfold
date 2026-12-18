@@ -50,7 +50,7 @@
 | To do this | Use |
 | --- | --- |
 | Look up a word | Hold <kbd>Alt</kbd> and hover, even inside another card. |
-| Select a region | Press <kbd>Alt</kbd> + <kbd>S</kbd> and drag around the text. |
+| Select a region | Press <kbd>Alt</kbd> + <kbd>S</kbd> and drag around the text. Explain also sends nearby text to your selected provider for context. |
 | Switch modes | Press <kbd>Alt</kbd> + <kbd>M</kbd> and choose a mode. |
 | Keep a card open | Click **Pin**. Drag the header to move it. |
 | Translate an answer | Click the language button. Click again to restore the original. |

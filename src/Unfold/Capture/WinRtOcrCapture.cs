@@ -22,8 +22,6 @@ namespace Unfold.Capture;
 
 public sealed class WinRtOcrCapture : ITextCaptureSource
 {
-    private const int CropWidth = 560;
-    private const int CropHeight = 220;
     private const int UpscaleFactor = 2;
     private const double ExactHitTolerancePx = 2.0;
     private const double MaxHorizontalDistancePx = 12.0;
@@ -80,8 +78,8 @@ public sealed class WinRtOcrCapture : ITextCaptureSource
                 return (null, CaptureFailureReason.CaptureBlocked);
             }
 
-            int cropWidth = Math.Min(CropWidth, boundsWidth);
-            int cropHeight = Math.Min(CropHeight, boundsHeight);
+            int cropWidth = Math.Min(OcrTextLayout.ContextWidth, boundsWidth);
+            int cropHeight = Math.Min(OcrTextLayout.ContextHeight, boundsHeight);
 
             int cropLeft = Math.Clamp(physicalPoint.PhysicalX - (cropWidth / 2), bounds.Left, bounds.Right - cropWidth);
             int cropTop = Math.Clamp(physicalPoint.PhysicalY - (cropHeight / 2), bounds.Top, bounds.Bottom - cropHeight);

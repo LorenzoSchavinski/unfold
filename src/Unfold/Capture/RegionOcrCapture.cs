@@ -46,13 +46,14 @@ internal sealed class RegionOcrCapture
 
     public async Task<CaptureAttemptResult> CaptureRegionAsync(
         RegionCaptureResult region,
+        UnfoldMode mode,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(region);
 
         try
         {
-            return await Task.Run(() => RecognizeRegionAsync(region, cancellationToken), cancellationToken)
+            return await Task.Run(() => RecognizeRegionAsync(region, mode, cancellationToken), cancellationToken)
                 .ConfigureAwait(false);
         }
         finally
@@ -63,6 +64,7 @@ internal sealed class RegionOcrCapture
 
     private async Task<CaptureAttemptResult> RecognizeRegionAsync(
         RegionCaptureResult region,
+        UnfoldMode mode,
         CancellationToken cancellationToken)
     {
         Stopwatch stopwatch = Stopwatch.StartNew();
@@ -104,11 +106,17 @@ internal sealed class RegionOcrCapture
                 return Failed(CaptureFailureReason.NoTextInRegion, region.AnchorPoint, NoTextDetail);
             }
 
-            string fullText = string.Join("\n", read.Lines);
+            string paragraph = string.Join("\n", read.Lines);
+            if (mode == UnfoldMode.Explain)
+            {
+                string? nearby = await ReadContextAsync(region.FrozenDesktop, sourceRect, term, engine,
+                    isExplicitSelection, cancellationToken).ConfigureAwait(false);
+                paragraph = TermTextSanitizer.ExtractParagraphWindow(nearby ?? paragraph, term);
+            }
 
             var context = new CaptureContext(
                 term,
-                fullText,
+                paragraph,
                 region.SourceAppTitle,
                 region.AnchorPoint,
                 CaptureTriggerKind.Selection,
@@ -123,15 +131,49 @@ internal sealed class RegionOcrCapture
         }
     }
 
+    private static async Task<string?> ReadContextAsync(
+        Bitmap desktop, Rectangle selection, string term, OcrEngine engine, bool isExplicitSelection,
+        CancellationToken cancellationToken)
+    {
+        Rectangle nearby = selection;
+        nearby.Inflate(OcrTextLayout.ContextWidth / 2, OcrTextLayout.ContextHeight / 2);
+        nearby.Intersect(new Rectangle(Point.Empty, desktop.Size));
+        if (nearby == selection) return null;
+
+        try
+        {
+            // Enlarging small text helps OCR, but can split larger glyphs into fragments.
+            // Only accept context that independently reproduces the selected text.
+            bool upscale = CanUpscale(nearby);
+            while (true)
+            {
+                RegionRead read = await ReadCropAsync(desktop, nearby, engine, isExplicitSelection,
+                    copies: 1, cancellationToken, upscale).ConfigureAwait(false);
+                string lines = string.Join("\n", read.Lines);
+                if (lines.Contains(term, StringComparison.OrdinalIgnoreCase)) return lines;
+                if (read.SingleLine.Contains(term, StringComparison.OrdinalIgnoreCase)) return read.SingleLine;
+                if (!upscale) return null;
+                upscale = false;
+            }
+        }
+        catch (Exception ex) when (ex is ExternalException or ArgumentException)
+        {
+            // Context OCR can fail independently of a successful selection.
+            cancellationToken.ThrowIfCancellationRequested();
+            return null;
+        }
+    }
+
     private static CaptureAttemptResult Failed(CaptureFailureReason reason, ScreenPoint anchorPoint, string? detail) =>
         new(null, reason, anchorPoint, detail);
 
     private static async Task<RegionRead> ReadCropAsync(
         Bitmap desktop, Rectangle sourceRect, OcrEngine engine, bool isExplicitSelection,
-        int copies, CancellationToken cancellationToken)
+        int copies, CancellationToken cancellationToken, bool upscale = true)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         using var memoryStream = new MemoryStream();
-        WritePaddedUpscaledCropToBmp(desktop, sourceRect, memoryStream, copies);
+        WritePaddedUpscaledCropToBmp(desktop, sourceRect, memoryStream, copies, upscale);
         memoryStream.Position = 0;
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -243,7 +285,7 @@ internal sealed class RegionOcrCapture
         return lines;
     }
 
-    // WinRT OCR inserts spurious spaces between adjacent CJK/kana words; mixed text like "Hello ê¢äE" keeps its space.
+    // WinRT OCR inserts spurious spaces between adjacent CJK/kana words; mixed scripts keep their spacing.
     private static string JoinCjkAware(IEnumerable<string> parts)
     {
         var sb = new StringBuilder();
@@ -270,11 +312,7 @@ internal sealed class RegionOcrCapture
 
     private static string BuildTerm(string singleLine)
     {
-        string trimmed = singleLine.Trim();
-        bool isSingleWord = !trimmed.Any(char.IsWhiteSpace);
-        string term = isSingleWord
-            ? TermTextSanitizer.CleanTerm(trimmed, allowSingleCharacter: true)
-            : OcrRecognizerSelector.HasLetterOrDigit(trimmed) ? trimmed : string.Empty;
+        string term = TermTextSanitizer.CleanTerm(singleLine, allowSingleCharacter: true);
 
         if (term.Length <= MaxTermLength)
         {
@@ -285,7 +323,11 @@ internal sealed class RegionOcrCapture
         return term[..cut].TrimEnd();
     }
 
-    private static void WritePaddedUpscaledCropToBmp(Bitmap desktop, Rectangle sourceRect, Stream destination, int copies)
+    private static bool CanUpscale(Rectangle crop) =>
+        Math.Max(crop.Width, crop.Height) < UpscaleMaxCropDimensionPx;
+
+    private static void WritePaddedUpscaledCropToBmp(
+        Bitmap desktop, Rectangle sourceRect, Stream destination, int copies, bool upscale)
     {
         int gap = copies == 2 ? BorderPaddingPx : 0;
         int paddedWidth = copies * sourceRect.Width + (copies - 1) * gap + 2 * BorderPaddingPx;
@@ -293,7 +335,7 @@ internal sealed class RegionOcrCapture
 
         // Large crops already carry enough pixels for OCR, so they skip the upscale to keep memory flat;
         // every selection must also stay within the OCR engine's size limit, so the scale shrinks to fit.
-        double baseScale = Math.Max(sourceRect.Width, sourceRect.Height) >= UpscaleMaxCropDimensionPx
+        double baseScale = !upscale || !CanUpscale(sourceRect)
             ? 1.0
             : copies == 2 ? 1.5 : UpscaleFactor;
         double scale = Math.Min(baseScale, (double)OcrEngine.MaxImageDimension / Math.Max(paddedWidth, paddedHeight));

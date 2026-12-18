@@ -7,6 +7,9 @@ namespace Unfold.Capture;
 
 internal static class OcrTextLayout
 {
+    internal const int ContextWidth = 560;
+    internal const int ContextHeight = 220;
+
     // Maps a horizontal fraction of a word box to the UTF-16 start of the rune under it, weighting runes by visual
     // width so wide glyphs in mixed words such as "愛love" do not shift the offset. Never lands on a low surrogate.
     public static int GetRuneStartAtFraction(string text, double fraction)
