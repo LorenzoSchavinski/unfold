@@ -30,9 +30,9 @@ internal static class PopupHoverTracker
 
     public static bool SameTerm(PopupSlot s, string term)
     {
-        string incoming = KnownWordsStore.NormalizeTerm(term);
-        return incoming == KnownWordsStore.NormalizeTerm(s.Context.Term) ||
-               incoming == KnownWordsStore.NormalizeTerm(s.Card.CurrentTerm);
+        string incoming = WordsJournalCodec.NormalizeTerm(term);
+        return incoming == WordsJournalCodec.NormalizeTerm(s.Context.Term) ||
+               incoming == WordsJournalCodec.NormalizeTerm(s.Card.CurrentTerm);
     }
 
     public static bool HasUnlockedRootFor(IReadOnlyList<PopupSlot> slots, CaptureContext context)

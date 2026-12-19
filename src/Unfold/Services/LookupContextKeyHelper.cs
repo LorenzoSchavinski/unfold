@@ -69,8 +69,8 @@ internal static class LookupContextKeyHelper
 
         Put(def, contextKey);
         if (string.IsNullOrWhiteSpace(hint)) return;
-        string nh = KnownWordsStore.NormalizeTerm(hint);
-        if (nh.Length > 0 && !string.Equals(nh, KnownWordsStore.NormalizeTerm(def.Topic), StringComparison.Ordinal))
+        string nh = WordsJournalCodec.NormalizeTerm(hint);
+        if (nh.Length > 0 && !string.Equals(nh, WordsJournalCodec.NormalizeTerm(def.Topic), StringComparison.Ordinal))
         {
             Put(def with { Topic = hint.Trim() }, contextKey);
         }
@@ -124,7 +124,7 @@ internal static class LookupContextKeyHelper
         if (superseded is null) return null;
 
         static bool Eq(string a, string b) =>
-            string.Equals(KnownWordsStore.NormalizeTerm(a), KnownWordsStore.NormalizeTerm(b), StringComparison.Ordinal);
+            string.Equals(WordsJournalCodec.NormalizeTerm(a), WordsJournalCodec.NormalizeTerm(b), StringComparison.Ordinal);
 
         List<string>? inheritedContextKeys = null;
         void RemoveAndCollect(string term, string topic) =>
