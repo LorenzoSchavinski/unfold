@@ -11,7 +11,6 @@ public readonly record struct CaptureOptions(
     bool AllowSingleCharacter = false,
     bool CaptureCursorSpan = false)
 {
-    public static CaptureOptions Default => new(false, false);
     public static CaptureOptions Dictionary => new(true, true);
 }
 

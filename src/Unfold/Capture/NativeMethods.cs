@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -21,7 +20,6 @@ internal static class NativeMethods
     internal const int VK_SHIFT = 0x10;
     internal const int VK_CONTROL = 0x11;
     internal const int VK_MENU = 0x12;
-    internal const int VK_C = 0x43;
     internal const int VK_LSHIFT = 0xA0;
     internal const int VK_RSHIFT = 0xA1;
     internal const int VK_LMENU = 0xA4;
@@ -44,9 +42,6 @@ internal static class NativeMethods
     internal const uint MONITOR_DEFAULTTONEAREST = 2;
     internal const int MDT_EFFECTIVE_DPI = 0;
     internal const uint GA_ROOT = 2;
-
-    private const uint INPUT_KEYBOARD = 1;
-    private const uint KEYEVENTF_KEYUP = 0x0002;
 
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOZORDER = 0x0004;
@@ -97,55 +92,6 @@ internal static class NativeMethods
         public uint flags;
         public uint time;
         public IntPtr dwExtraInfo;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct INPUT
-    {
-        public uint type;
-        public InputUnion U;
-    }
-
-    [StructLayout(LayoutKind.Explicit)]
-    internal struct InputUnion
-    {
-        [FieldOffset(0)]
-        public MOUSEINPUT mi;
-
-        [FieldOffset(0)]
-        public KEYBDINPUT ki;
-
-        [FieldOffset(0)]
-        public HARDWAREINPUT hi;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct MOUSEINPUT
-    {
-        public int dx;
-        public int dy;
-        public uint mouseData;
-        public uint dwFlags;
-        public uint time;
-        public IntPtr dwExtraInfo;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct KEYBDINPUT
-    {
-        public ushort wVk;
-        public ushort wScan;
-        public uint dwFlags;
-        public uint time;
-        public IntPtr dwExtraInfo;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct HARDWAREINPUT
-    {
-        public uint uMsg;
-        public ushort wParamL;
-        public ushort wParamH;
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
@@ -219,12 +165,6 @@ internal static class NativeMethods
         int dpiType,
         out uint dpiX,
         out uint dpiY);
-
-    [DllImport("user32.dll")]
-    internal static extern uint GetClipboardSequenceNumber();
-
-    [DllImport("user32.dll", SetLastError = true)]
-    internal static extern uint SendInput(uint nInputs, [In] INPUT[] pInputs, int cbSize);
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -397,67 +337,5 @@ internal static class NativeMethods
         }
 
         return GetWindowRect(hWnd, out RECT rect) ? rect : default;
-    }
-
-    internal static void SendCtrlC()
-    {
-        var inputs = new List<INPUT>(10);
-
-        if (IsKeyDown(VK_LSHIFT))
-        {
-            inputs.Add(CreateKeyInput((ushort)VK_LSHIFT, KEYEVENTF_KEYUP));
-        }
-
-        if (IsKeyDown(VK_RSHIFT))
-        {
-            inputs.Add(CreateKeyInput((ushort)VK_RSHIFT, KEYEVENTF_KEYUP));
-        }
-
-        if (IsKeyDown(VK_SHIFT))
-        {
-            inputs.Add(CreateKeyInput((ushort)VK_SHIFT, KEYEVENTF_KEYUP));
-        }
-
-        if (IsKeyDown(VK_LMENU))
-        {
-            inputs.Add(CreateKeyInput((ushort)VK_LMENU, KEYEVENTF_KEYUP));
-        }
-
-        if (IsKeyDown(VK_RMENU))
-        {
-            inputs.Add(CreateKeyInput((ushort)VK_RMENU, KEYEVENTF_KEYUP));
-        }
-
-        if (IsKeyDown(VK_MENU))
-        {
-            inputs.Add(CreateKeyInput((ushort)VK_MENU, KEYEVENTF_KEYUP));
-        }
-
-        inputs.Add(CreateKeyInput((ushort)VK_CONTROL, 0));
-        inputs.Add(CreateKeyInput((ushort)VK_C, 0));
-        inputs.Add(CreateKeyInput((ushort)VK_C, KEYEVENTF_KEYUP));
-        inputs.Add(CreateKeyInput((ushort)VK_CONTROL, KEYEVENTF_KEYUP));
-
-        INPUT[] buffer = inputs.ToArray();
-        SendInput((uint)buffer.Length, buffer, Marshal.SizeOf<INPUT>());
-    }
-
-    private static INPUT CreateKeyInput(ushort virtualKey, uint flags)
-    {
-        return new INPUT
-        {
-            type = INPUT_KEYBOARD,
-            U = new InputUnion
-            {
-                ki = new KEYBDINPUT
-                {
-                    wVk = virtualKey,
-                    wScan = 0,
-                    dwFlags = flags,
-                    time = 0,
-                    dwExtraInfo = IntPtr.Zero,
-                },
-            },
-        };
     }
 }

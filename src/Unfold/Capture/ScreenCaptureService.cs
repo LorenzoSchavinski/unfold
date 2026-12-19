@@ -11,16 +11,13 @@ namespace Unfold.Capture;
 public sealed class ScreenCaptureService : IDisposable
 {
     private readonly IReadOnlyList<ITextCaptureSource> _hoverSources;
-    private readonly SelectionCapture _selectionCapture;
     private bool _disposed;
 
-    public ScreenCaptureService(IReadOnlyList<ITextCaptureSource> hoverSources, SelectionCapture selectionCapture)
+    public ScreenCaptureService(IReadOnlyList<ITextCaptureSource> hoverSources)
     {
         ArgumentNullException.ThrowIfNull(hoverSources);
-        ArgumentNullException.ThrowIfNull(selectionCapture);
 
         _hoverSources = hoverSources;
-        _selectionCapture = selectionCapture;
     }
 
     public static ScreenCaptureService CreateDefault(SettingsStore settingsStore)
@@ -33,17 +30,7 @@ public sealed class ScreenCaptureService : IDisposable
             new WinRtOcrCapture(settingsStore)
         ];
 
-        return new ScreenCaptureService(sources, new SelectionCapture());
-    }
-
-    public async Task<CaptureContext?> CaptureHoverAsync(
-        ScreenPoint physicalPoint,
-        CancellationToken cancellationToken,
-        CaptureOptions options = default)
-    {
-        CaptureAttemptResult result = await CaptureHoverWithFeedbackAsync(physicalPoint, cancellationToken, options)
-            .ConfigureAwait(false);
-        return result.Context;
+        return new ScreenCaptureService(sources);
     }
 
     public async Task<CaptureAttemptResult> CaptureHoverWithFeedbackAsync(
@@ -120,19 +107,6 @@ public sealed class ScreenCaptureService : IDisposable
         };
 
         return new CaptureAttemptResult(null, finalReason, physicalPoint);
-    }
-
-    public async Task<CaptureContext?> CaptureSelectionAsync(CancellationToken cancellationToken)
-    {
-        CaptureAttemptResult result = await CaptureSelectionWithFeedbackAsync(cancellationToken)
-            .ConfigureAwait(false);
-        return result.Context;
-    }
-
-    public Task<CaptureAttemptResult> CaptureSelectionWithFeedbackAsync(CancellationToken cancellationToken)
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        return _selectionCapture.CaptureSelectionWithFeedbackAsync(cancellationToken);
     }
 
     public void Dispose()
