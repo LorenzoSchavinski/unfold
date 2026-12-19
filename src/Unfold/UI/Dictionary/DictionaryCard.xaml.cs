@@ -60,7 +60,11 @@ public partial class DictionaryCard : LookupCard
         }
 
         CurrentQuery = result.QueryDisplay;
-        if (result.Matches.Count == 0 && result.HoveredKanji is { } kanji) { ShowLookupKanji(result, kanji); return; }
+        if (result.HoveredKanji is { } kanji && (result.Matches.Count == 0 || result.QueryDisplay == kanji.Entry.Character))
+        {
+            ShowLookupKanji(result, kanji);
+            return;
+        }
         ShowSurface(result, result.Matches[0].MatchedSurface);
     }
 
@@ -73,7 +77,7 @@ public partial class DictionaryCard : LookupCard
         {
             CurrentQuery = kanji.Character;
             RenderKanjiCore(Snap.HydrateKanjiMatch(kanji));
-            RenderSavedTabs(payload, kanji, showingKanji: true);
+            if (!deferWordTabs) RenderSavedTabs(payload, kanji, showingKanji: true);
             return;
         }
 

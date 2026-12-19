@@ -88,7 +88,7 @@ public sealed class DictionaryPopupManager : IDisposable
         slot.Card.SetSavedSnapshot(payload, deferWordTabs: true);
         slot.SetLocked(true);
         Saving.RefreshSavedState(_words, slot.Card, null, header.DedupeKey);
-        if (payload.Kanji is null) _ = LoadAlternativesAsync(slot, payload);
+        _ = LoadAlternativesAsync(slot, payload);
     }
 
     private async Task LoadAlternativesAsync(Slot slot, DictionarySnapshotPayload payload)
@@ -99,7 +99,7 @@ public sealed class DictionaryPopupManager : IDisposable
         {
             (result, kanji) = await Task.Run(() =>
                 (_lookup.Lookup(payload.InflectionSurface ?? payload.Expression),
-                 payload.KanjiTab is null ? _lookup.LookupFirstKanji(payload.Expression) : null));
+                 payload.Kanji is null && payload.KanjiTab is null ? _lookup.LookupFirstKanji(payload.Expression) : null));
         }
         catch (Exception ex)
         {

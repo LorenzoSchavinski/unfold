@@ -23,19 +23,20 @@ public partial class DictionaryCard
     {
         var matches = result.Matches.Where(m => m.MatchedSurface == surface).ToList();
         var packs = Builder.BuildPackOptions(matches, result.Packs);
-        string original = saved?.PackId ?? string.Empty;
-        if (saved is not null && !packs.Any(p => p.PackId == original))
+        var savedWord = saved is { Kanji: null } ? saved : null;
+        string original = savedWord?.PackId ?? string.Empty;
+        if (savedWord is not null && !packs.Any(p => p.PackId == original))
         {
             // The saved answer remains available even if its dictionary was removed.
-            var (footer, tooltip) = Snap.FormatOfflineFooter(saved);
-            packs.Insert(0, new(original, Builder.CleanPackTitle(saved.PackTitle), tooltip, footer, [], null));
+            var (footer, tooltip) = Snap.FormatOfflineFooter(savedWord);
+            packs.Insert(0, new(original, Builder.CleanPackTitle(savedWord.PackTitle), tooltip, footer, [], null));
         }
 
         void ShowPack(string id)
         {
-            if (saved is not null && id == original)
+            if (savedWord is not null && id == original)
             {
-                if (!ReferenceEquals(_snapshot, saved)) SetSavedSnapshot(saved, deferWordTabs: true);
+                if (!ReferenceEquals(_snapshot, savedWord)) SetSavedSnapshot(savedWord, deferWordTabs: true);
             }
             else
             {
@@ -50,8 +51,9 @@ public partial class DictionaryCard
                 RenderPack(packs.First(p => p.PackId == id), surface);
             }
 
-            if (saved?.KanjiTab is { } tab) RenderSavedTabs(saved, tab, false, () => ShowPack(id));
-            if (saved is not null && packs.Count == 1) return;
+            if (saved is not null && (saved.Kanji ?? saved.KanjiTab) is { } tab)
+                RenderSavedTabs(saved, tab, false, () => ShowPack(id));
+            if (savedWord is not null && packs.Count == 1) return;
             Builder.RenderFooterPacks(FooterPacksPanel, Frame.SourceLabel, packs, id, SelectPack, Resources);
             Frame.Footer.Visibility = Visibility.Visible;
         }
@@ -62,7 +64,7 @@ public partial class DictionaryCard
             SelectCandidate(() => ShowPack(id));
         }
 
-        ShowPack(saved is not null ? original : packs.FirstOrDefault(p => p.PackId == s_preferredPackId)?.PackId ?? packs[0].PackId);
+        ShowPack(savedWord is not null ? original : packs.FirstOrDefault(p => p.PackId == s_preferredPackId)?.PackId ?? packs[0].PackId);
     }
 
     private void RenderPack(DictionaryPackOption active, string surface)
@@ -118,22 +120,34 @@ public partial class DictionaryCard
     internal void AddAlternatives(DictionarySnapshotPayload word, DictionaryLookupResult result, DictionaryKanjiMatch? kanji)
     {
         if (!ReferenceEquals(_snapshot, word)) return;
-        if (kanji is not null) _snapshot = word = word with { KanjiTab = Snap.SnapshotKanji(kanji) };
-        ShowSurface(result, word.InflectionSurface ?? word.Expression, word);
+        if (word.Kanji is { } savedKanji)
+        {
+            bool hasWord = result.Matches.Any(m => m.MatchedSurface == word.Expression);
+            RenderSavedTabs(word, savedKanji, true, hasWord ? () => ShowSurface(result, word.Expression, word) : null);
+        }
+        else
+        {
+            if (kanji is not null) _snapshot = word = word with { KanjiTab = Snap.SnapshotKanji(kanji) };
+            ShowSurface(result, word.InflectionSurface ?? word.Expression, word);
+        }
         NotifyContentChanged();
     }
 
     private void RenderSavedTabs(DictionarySnapshotPayload payload, SavedKanjiSnapshot kanji, bool showingKanji, Action? returnToWord = null)
     {
-        if (payload.Kanji is null)
+        if (returnToWord is not null || payload.Kanji is null)
         {
             AddTab(payload.InflectionSurface ?? payload.Expression, !showingKanji, returnToWord ?? (() => SetSavedSnapshot(payload)));
         }
 
         AddKanjiPill(kanji.Character, showingKanji, () =>
         {
-            ResetContent();
-            RenderKanjiCore(Snap.HydrateKanjiMatch(kanji));
+            if (payload.Kanji is not null) SetSavedSnapshot(payload, deferWordTabs: true);
+            else
+            {
+                ResetContent();
+                RenderKanjiCore(Snap.HydrateKanjiMatch(kanji));
+            }
             RenderSavedTabs(payload, kanji, showingKanji: true, returnToWord);
         });
     }
