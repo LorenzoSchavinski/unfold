@@ -17,7 +17,6 @@ public static class CompiledPackFormat
     public const int CurrentIndexVersion = 3;
 
     public const int FormatVersion = 1;
-    public const int EntriesFormatVersionV1 = 1;
     public const int EntriesFormatVersionV2 = 2;
     public const int EntriesFormatVersionV3 = 3;
 

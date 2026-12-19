@@ -59,9 +59,7 @@ public sealed class DictionaryPackManager : IDisposable
     internal bool IsDisposed => _disposed;
 
     public void StartBackgroundUpgrades() { ThrowIfDisposed(); _upgradeCoordinator.StartBackgroundUpgrades(); }
-    public Task WaitForBackgroundUpgradesAsync() => _upgradeCoordinator.WaitForBackgroundUpgradesAsync();
     public PackUpgradeState? GetUpgradeState(string packId) { ThrowIfDisposed(); return _upgradeCoordinator.GetUpgradeState(packId); }
-    public IReadOnlyDictionary<string, PackUpgradeState> GetUpgradeStates() { ThrowIfDisposed(); return _upgradeCoordinator.GetUpgradeStates(); }
 
     public Task<DictionaryPackManifest?> RetryUpgradeAsync(
         string packId,
@@ -86,13 +84,6 @@ public sealed class DictionaryPackManager : IDisposable
     {
         ThrowIfDisposed();
         return PackFileHelpers.ScanInstalledPacks(DictionariesDirectory).Select(pack => pack.Manifest).ToArray();
-    }
-
-    public bool IsStarterPackInstalled(string starterPackId)
-    {
-        ThrowIfDisposed();
-        return TryGetPackDirectory(starterPackId, out string packDirectory)
-            && PackFileHelpers.LoadManifest(packDirectory) is { IsStarterPack: true };
     }
 
     public bool HasEnabledPacks() => GetInstalledPacks().Any(pack => pack.Enabled);

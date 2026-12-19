@@ -131,9 +131,6 @@ public sealed class CompiledPackReader : IDisposable
     private static readonly IReadOnlyDictionary<string, DictionaryTagInfo> EmptyTagMetadata =
         new Dictionary<string, DictionaryTagInfo>(0, StringComparer.OrdinalIgnoreCase);
 
-    private static readonly IReadOnlyDictionary<string, string> EmptyTagLabels =
-        new Dictionary<string, string>(0, StringComparer.OrdinalIgnoreCase);
-
     private readonly object _sync = new();
     private DiskKeyIndexReader? _keyIndex;
     private bool _keyIndexLoaded;
@@ -167,19 +164,6 @@ public sealed class CompiledPackReader : IDisposable
                 if (_disposed) return EmptyTagMetadata;
                 EnsureTagsLoadedLocked();
                 return _tagMetadata ?? EmptyTagMetadata;
-            }
-        }
-    }
-
-    public IReadOnlyDictionary<string, string> TagLabels
-    {
-        get
-        {
-            lock (_sync)
-            {
-                if (_disposed) return EmptyTagLabels;
-                EnsureTagsLoadedLocked();
-                return _tagLabels ?? EmptyTagLabels;
             }
         }
     }

@@ -18,7 +18,6 @@ internal sealed class PackUpgradeCoordinator
     private readonly object _stateLock = new();
     private readonly Dictionary<string, PackUpgradeState> _states = new(StringComparer.OrdinalIgnoreCase);
     private int _backgroundStarted;
-    private Task _backgroundTask = Task.CompletedTask;
 
     public PackUpgradeCoordinator(
         DictionaryPackManager manager,
@@ -35,19 +34,12 @@ internal sealed class PackUpgradeCoordinator
         if (_manager.IsDisposed || Interlocked.CompareExchange(ref _backgroundStarted, 1, 0) != 0)
             return;
 
-        _backgroundTask = Task.Run(() => RunBackgroundUpgradesAsync(_manager.DisposeToken));
+        _ = Task.Run(() => RunBackgroundUpgradesAsync(_manager.DisposeToken));
     }
-
-    public Task WaitForBackgroundUpgradesAsync() => _backgroundTask;
 
     public PackUpgradeState? GetUpgradeState(string packId)
     {
         lock (_stateLock) return _states.TryGetValue(packId, out PackUpgradeState? state) ? state : null;
-    }
-
-    public IReadOnlyDictionary<string, PackUpgradeState> GetUpgradeStates()
-    {
-        lock (_stateLock) return new Dictionary<string, PackUpgradeState>(_states, StringComparer.OrdinalIgnoreCase);
     }
 
     public void ClearState(string packId)

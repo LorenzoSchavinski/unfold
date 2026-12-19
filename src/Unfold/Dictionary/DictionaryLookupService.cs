@@ -28,8 +28,6 @@ public sealed class DictionaryLookupService
     public DictionaryLookupResult Lookup(CaptureContext context) => Run(context.CursorSpan, context.Term);
     internal DictionaryLookupResult Lookup(string term) => Run(null, term);
 
-    public DictionaryLookupResult LookupTerm(string term) => Run(null, term);
-
     internal DictionaryKanjiMatch? LookupFirstKanji(string expression)
     {
         foreach (Rune rune in expression.EnumerateRunes())
