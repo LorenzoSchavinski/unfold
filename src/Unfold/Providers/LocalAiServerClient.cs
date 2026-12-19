@@ -38,7 +38,6 @@ public sealed class LocalAiServerClient : IDisposable
     public event Action? StateChanged;
 
     public bool IsRunning { get { lock (_lock) return LocalAiServerProcessHelper.IsAlive(_process); } }
-    public string? LoadedModelPath { get { lock (_lock) return LocalAiServerProcessHelper.IsAlive(_process) ? _modelPath : null; } }
     public bool ActualUseGpu { get { lock (_lock) return LocalAiServerProcessHelper.IsAlive(_process) && _actualUseGpu; } }
     private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 

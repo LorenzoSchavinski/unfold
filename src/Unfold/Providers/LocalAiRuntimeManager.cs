@@ -186,28 +186,6 @@ public sealed class LocalAiRuntimeManager : IDisposable
         }
     }
 
-    public async Task EnsureCpuRuntimeAsync(
-        Action<LocalAiDownloadProgress>? onProgress,
-        CancellationToken cancellationToken)
-    {
-        ThrowIfDisposed();
-
-        await _downloadGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            ThrowIfDisposed();
-
-            await DownloadAndInstallRuntimeAsync(useVulkan: false, onProgress, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        finally
-        {
-            ReleaseDownloadGate();
-        }
-
-        StateChanged?.Invoke();
-    }
-
     public bool TryDeleteModel(LocalAiPresetKind presetKind)
     {
         if (presetKind == LocalAiPresetKind.Custom)

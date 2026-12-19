@@ -109,9 +109,7 @@ public sealed record AppSettings
     private const string DefaultReadingLanguage = "Auto";
     private const string DefaultOutputLanguage = "English";
     private const string DefaultTranslateLanguage = "Portuguese (Brazil)";
-    private const string DefaultLearningToggleShortcutDisplay = "Ctrl+Shift+L";
 
-    public bool LearningModeEnabled { get; init; } = true;
     public UnfoldMode ActiveMode { get; init; } = UnfoldMode.Explain;
     public AiProviderKind Provider { get; init; } = AiProviderKind.Auto;
     public string ClaudeModel { get; init; } = DefaultClaudeModel;
@@ -137,7 +135,6 @@ public sealed record AppSettings
     public bool AllowWebSearch { get; init; } = true;
     public int MaxPopupDepth { get; init; } = 4;
     public string SelectionShortcutDisplay { get; init; } = DefaultSelectionShortcutDisplay;
-    public string LearningToggleShortcutDisplay { get; init; } = DefaultLearningToggleShortcutDisplay;
     public string ModeSwitcherShortcut { get; init; } = DefaultModeSwitcherShortcut;
     public bool StartWithWindows { get; init; } = false;
     public bool HasCompletedFirstRun { get; init; } = false;
@@ -166,9 +163,6 @@ public sealed record AppSettings
         SelectionShortcutDisplay = string.IsNullOrWhiteSpace(SelectionShortcutDisplay)
             ? DefaultSelectionShortcutDisplay
             : SelectionShortcutDisplay.Trim(),
-        LearningToggleShortcutDisplay = string.IsNullOrWhiteSpace(LearningToggleShortcutDisplay)
-            ? DefaultLearningToggleShortcutDisplay
-            : LearningToggleShortcutDisplay.Trim(),
         ModeSwitcherShortcut = string.IsNullOrWhiteSpace(ModeSwitcherShortcut)
             ? DefaultModeSwitcherShortcut
             : ModeSwitcherShortcut.Trim(),

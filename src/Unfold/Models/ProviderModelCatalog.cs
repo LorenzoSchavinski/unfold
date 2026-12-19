@@ -93,18 +93,6 @@ public static class ProviderModelCatalog
         "Japanese"
     ];
 
-    public static IReadOnlyList<string> FontFamilies { get; } =
-    [
-        "Segoe UI Variable Text",
-        "Segoe UI",
-        "Inter",
-        "Cascadia Mono",
-        "Consolas",
-        "Calibri",
-        "Georgia",
-        "Arial"
-    ];
-
     public static IReadOnlyList<string> FontWeights { get; } =
     [
         "Light",
