@@ -26,9 +26,6 @@ public sealed class DeepChatService
 
     public DeepChatSession CreateSession(DeepChatContext context, IReadOnlyList<DeepChatTurn>? initialHistory = null) =>
         new(context ?? throw new ArgumentNullException(nameof(context)), _settings, _router, _debug, initialHistory);
-
-    public static string BuildClipboardPrompt(DeepChatContext context, IReadOnlyList<DeepChatTurn> turns) =>
-        DeepChatCodexRunner.BuildClipboardPrompt(context, turns);
 }
 
 public sealed class DeepChatSession : IDisposable

@@ -124,10 +124,6 @@ public sealed class UnfoldLookupService : IDisposable
         }
     }
 
-    public void CancelSpeculativePreloads() => _preloads.CancelAll();
-
-    public void CancelSpeculativePreloadsForTerm(string term) => _preloads.CancelForTerm(term);
-
     public IReadOnlyList<ProviderAvailability> GetProviderAvailabilities() => _router.GetAvailabilities();
     public bool IsCurrentEngineWarm() => _router.IsEngineWarm(_settings.Current);
     public bool SupportsWebSearch() => _router.SupportsWebSearch(_settings.Current);

@@ -33,45 +33,6 @@ internal static class DeepChatCodexRunner
     private const StringComparison IgnoreCase = StringComparison.OrdinalIgnoreCase;
     private static readonly char[] UnsafeCmdChars = ['"', '%', '\r', '\n', '\0', '&', '|', '<', '>', '^'];
 
-    internal static string BuildClipboardPrompt(DeepChatContext context, IReadOnlyList<DeepChatTurn> turns)
-    {
-        ArgumentNullException.ThrowIfNull(context);
-        ArgumentNullException.ThrowIfNull(turns);
-
-        var sb = new StringBuilder();
-        AppendLineIfPresent(sb, "Term", context.Term);
-        AppendLineIfPresent(sb, "Topic", context.Topic);
-        AppendLineIfPresent(sb, "Source", context.SourceAppTitle);
-        AppendLineIfPresent(sb, "Summary", context.InitialSummary);
-        if (HasText(context.SurroundingContext))
-        {
-            sb.AppendLine("Context:").AppendLine(context.SurroundingContext!.Trim());
-        }
-
-        if (sb.Length > 0)
-        {
-            sb.AppendLine();
-        }
-
-        if (turns.Count == 0)
-        {
-            return sb.ToString().TrimEnd();
-        }
-
-        sb.AppendLine("Conversation:");
-        foreach (DeepChatTurn turn in turns)
-        {
-            if (HasText(turn.Text))
-            {
-                sb.Append(turn.IsUser ? "User: " : "Assistant: ")
-                    .AppendLine(turn.Text.Trim())
-                    .AppendLine();
-            }
-        }
-
-        return sb.ToString().TrimEnd();
-    }
-
     internal static string BuildSystemPrompt(DeepChatContext context, AppSettings settings, bool allowWebSearch)
     {
         string rawLang = (HasText(context.OutputLanguage) ? context.OutputLanguage : settings.OutputLanguage ?? string.Empty).Trim();

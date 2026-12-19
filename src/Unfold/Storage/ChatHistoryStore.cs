@@ -139,21 +139,6 @@ public sealed class ChatHistoryStore
         Changed?.Invoke();
     }
 
-    public void ClearAll()
-    {
-        bool startFlush;
-        lock (_gate)
-        {
-            _threads = new List<SavedChatThread>();
-            _saveVersion++;
-            startFlush = !_flushScheduled;
-            _flushScheduled = true;
-        }
-
-        if (startFlush) ScheduleFlush();
-        Changed?.Invoke();
-    }
-
     public void Flush()
     {
         lock (_ioGate)

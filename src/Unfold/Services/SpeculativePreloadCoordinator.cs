@@ -57,16 +57,10 @@ internal sealed class SpeculativePreloadCoordinator : IDisposable
         return null;
     }
 
-    public void CancelAll() => CancelForTerms(static _ => true);
-
-    public void CancelForTerm(string term)
-    {
-        string normalized = WordsJournalCodec.NormalizeTerm(term);
-        CancelForTerms(t => string.Equals(t, normalized, StringComparison.Ordinal));
-    }
+    private void CancelAll() => CancelForTerms(static _ => true);
 
     /// <param name="shouldCancel">Receives the normalized term of each active preload.</param>
-    public void CancelForTerms(Func<string, bool> shouldCancel)
+    private void CancelForTerms(Func<string, bool> shouldCancel)
     {
         List<CancellationTokenSource> matches = new();
         lock (_gate)

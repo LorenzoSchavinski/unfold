@@ -48,7 +48,6 @@ internal sealed class InFlightLookupEntry
     public TaskCompletionSource<UnfoldDefinition> Tcs { get; }
     public CancellationTokenSource EntryCts { get; }
     public bool IsPreloadOnly { get { lock (_gate) return _isPreloadOnly; } }
-    public bool HasActiveWaiters { get { lock (_gate) return _activeUserWaiters + _activePreloadWaiters > 0; } }
     public bool HasActiveUserWaiters { get { lock (_gate) return _activeUserWaiters > 0; } }
 
     public bool TryAttachWaiter(

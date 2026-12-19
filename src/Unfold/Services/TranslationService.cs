@@ -137,15 +137,6 @@ public sealed class TranslationService : IDisposable
         return translatedLocally;
     }
 
-    public void ClearCache()
-    {
-        lock (_cacheLock)
-        {
-            _cache.Clear();
-            _cacheOrder.Clear();
-        }
-    }
-
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
