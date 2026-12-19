@@ -146,7 +146,10 @@ public partial class KnownWordsView : UserControl, IDisposable
         RecentTabButton.Content = $"Recent ({recentCount})";
         SavedTabButton.Content = $"Saved ({savedCount})";
         ClearRecentButton.IsEnabled = recentCount > 0;
+        ClearRecentButton.Visibility = collection == WordCollectionKind.Recent ? Visibility.Visible : Visibility.Collapsed;
         RemoveAllSavedButton.IsEnabled = savedCount > 0;
+        ExportAnkiButton.Visibility = mode == UnfoldMode.Dictionary && collection == WordCollectionKind.Saved && savedCount > 0
+            ? Visibility.Visible : Visibility.Collapsed;
         KnownWordsSearchTextBox.Tag = KnownWordsPreviewHelper.SearchPlaceholder(mode, collection);
         ModeHintText.Text = ModeHint(mode);
 

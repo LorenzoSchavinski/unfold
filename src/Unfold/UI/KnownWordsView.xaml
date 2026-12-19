@@ -197,6 +197,16 @@
         </Grid.ColumnDefinitions>
         <Button Foreground="{DynamicResource DangerBrush}" x:Name="ClearRecentButton" Grid.Column="0" Content="Clear recent history"
                 Style="{DynamicResource SubtleButtonStyle}" Click="ClearRecentButton_Click" />
+        <Button x:Name="ExportAnkiButton" Grid.Column="0" AutomationProperties.Name="Export to Anki"
+                Foreground="{DynamicResource AccentTermBrush}" Visibility="Collapsed"
+                Style="{DynamicResource SubtleButtonStyle}"
+                ToolTip="Export all saved dictionary entries as a TSV file" Click="ExportAnkiButton_Click">
+          <StackPanel Orientation="Horizontal">
+            <Path Data="M7,0 V9 M3,5 L7,9 11,5 M1,9 V13 H13 V9" Stroke="{Binding Foreground, ElementName=ExportAnkiButton}"
+                  StrokeThickness="1.4" Margin="0,0,7,0" VerticalAlignment="Center" />
+            <TextBlock Text="Export to Anki" />
+          </StackPanel>
+        </Button>
         <Button x:Name="RemoveAllSavedButton" Grid.Column="2" Content="Remove all saved words"
                 Foreground="{DynamicResource DangerBrush}" Style="{DynamicResource SubtleButtonStyle}"
                 Click="RemoveAllSavedButton_Click" />
