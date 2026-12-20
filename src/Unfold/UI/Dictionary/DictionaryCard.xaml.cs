@@ -55,7 +55,10 @@ public partial class DictionaryCard : LookupCard
     {
         if (!result.HasAnyResult)
         {
-            SetNotice(result.QueryDisplay, result.HasEnabledPacks ? "No dictionary entry found." : "No dictionary packs are enabled.");
+            if (result.HasEnabledPacks)
+                SetNotice(result.QueryDisplay, "No entry found in enabled dictionaries.");
+            else
+                SetNotice("No dictionary enabled", "Open Settings > General > Dictionaries. Download a dictionary or turn on one you already installed.");
             return;
         }
 

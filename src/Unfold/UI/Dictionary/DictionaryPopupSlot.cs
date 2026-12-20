@@ -34,13 +34,9 @@ internal sealed class DictionaryPopupSlot : PopupInteraction<DictionaryPopupSlot
     public Action<ScreenPoint>? DragEnd { get; set; }
     public void ShowLookupResult(DictionaryLookupResult result)
     {
-        if (!result.HasEnabledPacks)
-            ShowNotice("No dictionary installed",
-                "Open Settings → General → Dictionaries to download a starter pack or add a Yomitan .zip.", NoPacksNoticeDurationMs);
-        else if (!result.HasAnyResult)
-            ShowNotice(result.QueryDisplay, "No entry found in installed dictionaries.", NotFoundNoticeDurationMs);
-        else
-            Card.SetLookupResult(result);
+        Card.SetLookupResult(result);
+        if (!result.HasAnyResult)
+            StartNoticeTimer(result.HasEnabledPacks ? NotFoundNoticeDurationMs : NoPacksNoticeDurationMs);
     }
 
     public void ShowLookupFailure(string message) => ShowNotice("Dictionary lookup failed", message, PopupHoverTracker.FailureNoticeDurationMs);
@@ -50,8 +46,13 @@ internal sealed class DictionaryPopupSlot : PopupInteraction<DictionaryPopupSlot
     // Notice status is set only here so every notice card is excluded from hover locking.
     private void ShowNotice(string title, string guidance, int durationMs)
     {
-        IsTransientNotice = true;
         Card.SetNotice(title, guidance);
+        StartNoticeTimer(durationMs);
+    }
+
+    private void StartNoticeTimer(int durationMs)
+    {
+        IsTransientNotice = true;
         AutoDismissTimer.Interval = TimeSpan.FromMilliseconds(durationMs);
         AutoDismissTimer.Start();
     }
