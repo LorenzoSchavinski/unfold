@@ -12,7 +12,6 @@ internal sealed class CompiledPackWriter : IDisposable
     private readonly BinaryWriter _entries;
     private readonly DiskKeyIndexBuilder _keyBuilder;
     private readonly Dictionary<string, DictionaryKanjiEntry> _kanji = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _entryKeys = new(StringComparer.Ordinal);
     private int _termCount;
     private bool _entriesClosed;
 
@@ -30,20 +29,7 @@ internal sealed class CompiledPackWriter : IDisposable
         long offset = _entries.BaseStream.Position;
         CompiledPackFormat.WriteTermRecordV3(_entries, entry);
         _termCount++;
-
-        string expressionKey = DictionaryTextNormalizer.NormalizeKey(entry.Expression);
-        string readingKey = DictionaryTextNormalizer.NormalizeKey(entry.Reading);
-        _entryKeys.Clear();
-        _entryKeys.Add(expressionKey);
-        _entryKeys.Add(DictionaryTextNormalizer.KatakanaToHiragana(expressionKey));
-        _entryKeys.Add(readingKey);
-        _entryKeys.Add(DictionaryTextNormalizer.KatakanaToHiragana(readingKey));
-
-        var posting = new DictionaryKeyPosting(offset, entry.PosMask, entry.Score, entry.Sequence, entry.Flags);
-        foreach (string key in _entryKeys)
-        {
-            if (key.Length > 0) _keyBuilder.Add(key, posting);
-        }
+        _keyBuilder.AddTerm(entry, offset);
     }
 
     public void AddKanji(DictionaryKanjiEntry entry)
@@ -77,9 +63,7 @@ internal sealed class CompiledPackWriter : IDisposable
         if (_termCount == 0)
             File.Delete(Path.Combine(_packDirectory, CompiledPackFormat.EntriesFileName));
         else
-            keyCount = _keyBuilder.Complete(
-                Path.Combine(_packDirectory, CompiledPackFormat.KeysFileName),
-                Path.Combine(_packDirectory, DiskKeyIndexFormat.PostingsFileName));
+            keyCount = _keyBuilder.Complete(_packDirectory);
 
         if (_kanji.Count > 0) WriteKanji();
         return (_termCount, _kanji.Count, keyCount);
@@ -149,8 +133,16 @@ public sealed class CompiledPackReader : IDisposable
     {
         PackDirectory = packDirectory;
         Manifest = manifest;
+        if (PackUpgradePlanner.IsWiktionaryPackId(manifest.Id))
+        {
+            string path = Path.Combine(packDirectory, FallbackPack.DirectoryName);
+            if (Directory.Exists(path) && PackFileHelpers.LoadManifest(path) is { } extra && extra.Id == FallbackPack.Id(manifest.Id))
+                Fallback = new CompiledPackReader(path, extra) { PrimaryId = manifest.Id };
+        }
     }
 
+    internal CompiledPackReader? Fallback { get; }
+    internal string? PrimaryId { get; private init; }
     public DictionaryPackManifest Manifest { get; }
 
     public string PackDirectory { get; }
@@ -340,6 +332,7 @@ public sealed class CompiledPackReader : IDisposable
     {
         lock (_sync)
         {
+            Fallback?.Dispose();
             _disposed = true;
             Unload();
         }

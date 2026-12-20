@@ -102,19 +102,7 @@ internal sealed class PackUpgradeCoordinator
             try
             {
                 Directory.CreateDirectory(stagingDir);
-                var options = new YomitanImportOptions(
-                    SourceKind: PackSourceKinds.Manual,
-                    SourceFilePath: zipPath,
-                    DisplayOrder: manifest.DisplayOrder,
-                    Enabled: manifest.Enabled);
-
-                IProgress<DictionaryDownloadProgress> combined = CreateProgressBridge(
-                    packId, PackUpgradeAction.ReimportLocalZip, "Reimporting dictionary...", progress);
-
-                await Task.Run(
-                    () => new YomitanZipImporter().ImportZip(zipPath, stagingDir, packId, isStarterPack: false, combined, ct, options),
-                    ct).ConfigureAwait(false);
-
+                await ReimportLocalZipAsync(manifest, zipPath, stagingDir, progress, ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 DictionaryPackManifest verified = PackUpgradePlanner.VerifyStagedPack(stagingDir, packId);
                 _manager.CommitStagedPack(packId, stagingDir);
@@ -223,12 +211,14 @@ internal sealed class PackUpgradeCoordinator
                         await ReimportManagedAsync(plan, stagingDir, progress, ct).ConfigureAwait(false);
                         break;
                     case PackUpgradeAction.ReimportLocalZip:
-                        await ReimportLocalZipAsync(plan, stagingDir, progress, ct).ConfigureAwait(false);
+                        await ReimportLocalZipAsync(manifest, plan.LocalZipPath, stagingDir, progress, ct).ConfigureAwait(false);
                         break;
                 }
 
                 ct.ThrowIfCancellationRequested();
                 DictionaryPackManifest verified = PackUpgradePlanner.VerifyStagedPack(stagingDir, packId);
+                verified = FallbackPack.Preserve(packDir, stagingDir, verified, plan.Action == PackUpgradeAction.RebuildIndexLocally);
+                ct.ThrowIfCancellationRequested();
                 _manager.CommitStagedPack(packId, stagingDir);
                 SetIdleState(packId);
                 return verified;
@@ -268,7 +258,10 @@ internal sealed class PackUpgradeCoordinator
         DictionaryPackManifest manifest = plan.Manifest;
         string? downloadUrl = plan.ManagedDownloadUrl;
         if (string.IsNullOrWhiteSpace(downloadUrl))
-            downloadUrl = await ResolveWiktionaryDownloadUrlAsync(manifest.Id, cancellationToken).ConfigureAwait(false);
+        {
+            await WiktionaryCatalogClient.FetchAllMainPairsAsync(cancellationToken).ConfigureAwait(false);
+            downloadUrl = WiktionaryCatalogClient.FindPair(manifest.Id)?.DownloadUrl;
+        }
         if (string.IsNullOrWhiteSpace(downloadUrl))
             throw new InvalidOperationException($"Could not resolve download URL for '{manifest.Title}'.");
 
@@ -317,14 +310,11 @@ internal sealed class PackUpgradeCoordinator
     }
 
     private async Task ReimportLocalZipAsync(
-        PackUpgradePlan plan,
+        DictionaryPackManifest manifest, string? zipPath,
         string stagingDir,
         IProgress<DictionaryDownloadProgress>? progress,
         CancellationToken cancellationToken)
     {
-        DictionaryPackManifest manifest = plan.Manifest;
-        string zipPath = plan.LocalZipPath
-            ?? throw new FileNotFoundException("Original dictionary .zip archive is no longer available.");
         if (!File.Exists(zipPath))
             throw new FileNotFoundException("Original dictionary .zip archive was not found.", zipPath);
 
@@ -339,20 +329,6 @@ internal sealed class PackUpgradeCoordinator
         await Task.Run(
             () => new YomitanZipImporter().ImportZip(zipPath, stagingDir, manifest.Id, isStarterPack: false, combined, cancellationToken, options),
             cancellationToken).ConfigureAwait(false);
-    }
-
-    private static async Task<string?> ResolveWiktionaryDownloadUrlAsync(string packId, CancellationToken cancellationToken)
-    {
-        IReadOnlyList<WiktionaryLanguagePair> pairs = await WiktionaryCatalogClient
-            .FetchAllMainPairsAsync(cancellationToken)
-            .ConfigureAwait(false);
-        foreach (WiktionaryLanguagePair pair in pairs)
-        {
-            if (string.Equals(WiktionaryCatalogClient.BuildPackId(pair.SourceCode, pair.TargetCode), packId, StringComparison.OrdinalIgnoreCase))
-                return pair.DownloadUrl;
-        }
-
-        return null;
     }
 
     private IProgress<DictionaryDownloadProgress> CreateProgressBridge(

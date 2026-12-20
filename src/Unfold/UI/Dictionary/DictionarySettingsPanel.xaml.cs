@@ -234,7 +234,7 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
     {
         WiktionaryLanguagePair? pair = SelectedPair;
         WiktionaryPairView.Content = pair is null ? null
-            : new WiktionaryPairRow(pair, _installedPackIds.Contains(WiktionaryCatalogClient.BuildPackId(pair.SourceCode, pair.TargetCode)));
+            : new WiktionaryPairRow(pair, _installedPackIds.Contains(pair.PackId));
     }
 
     private void SourceLanguageComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -264,7 +264,7 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
             return;
         }
 
-        string packId = WiktionaryCatalogClient.BuildPackId(pair.SourceCode, pair.TargetCode);
+        string packId = pair.PackId;
         await RunOperationAsync(new PackOperation("Preparing download...", "Installed", async (progress, token) =>
             await _packManager.InstallRemotePackAsync(packId, pair.DownloadUrl, null, isStarterPack: false, progress, token)));
     }
@@ -346,7 +346,7 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
                 cts.Token);
             if (!_isDisposed && manifest is not null)
             {
-                ShowInfo($"{operation.SuccessVerb} {manifest.Title}.");
+                ShowInfo($"{operation.SuccessVerb} {manifest.Title}. {manifest.InstallWarning}".TrimEnd());
             }
         }
         catch (OperationCanceledException)

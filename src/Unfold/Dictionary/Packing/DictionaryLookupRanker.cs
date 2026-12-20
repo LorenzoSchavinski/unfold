@@ -32,7 +32,10 @@ public readonly record struct DecodedHitRankKey(
     int Score,
     int Sequence,
     long EntryOffset,
-    int PackIndex);
+    int PackIndex)
+{
+    internal bool IsFallback { get; init; }
+}
 
 public static class DictionaryLookupRanker
 {
@@ -175,6 +178,8 @@ public static class DictionaryLookupRanker
     {
         int r = y.SurfaceLength.CompareTo(x.SurfaceLength);
         if (r != 0) return r;
+        r = x.IsFallback.CompareTo(y.IsFallback);
+        if (r != 0) return r;
         r = (y.ReasonCount == 0).CompareTo(x.ReasonCount == 0);
         if (r != 0) return r;
         r = x.IsKanaFolded.CompareTo(y.IsKanaFolded);
@@ -279,7 +284,7 @@ public static class DictionaryLookupRanker
             var e = item.Entry;
             var rankKey = BuildDecodedRankKey(
                 item.Surface, item.MatchedKey, item.QueryCase, item.Reasons.Count, item.IsKanaFolded, e, item.Posting, item.PackIndex);
-            return (item.PackIndex, item.Surface, e.Expression, e.Flags, rankKey);
+            return (item.PackIndex, item.Surface, e.Expression, e.Flags, rankKey with { IsFallback = item.Reader.PrimaryId is not null });
         });
 
         var matches = new List<DictionaryTermMatch>();
@@ -292,6 +297,8 @@ public static class DictionaryLookupRanker
         foreach (var item in ranked)
         {
             var entry = item.Entry;
+            // Primary results for this surface have already been admitted in rank order.
+            if (item.Reader.PrimaryId is { } primary && countsByPackSurface.ContainsKey((primary, item.Surface))) continue;
             var manifest = item.Reader.Manifest;
             bool surfaceAdmitted = admittedSurfaces.Contains(item.Surface);
             var psKey = (manifest.Id, item.Surface);

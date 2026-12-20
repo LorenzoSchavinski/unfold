@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -77,31 +76,16 @@ public static class PackUpgradePlanner
             if (entriesVersion < CompiledPackFormat.EntriesFormatVersionV3)
                 throw new InvalidDataException($"Cannot locally rebuild index for entries format v{entriesVersion}.");
 
-            var entryKeys = new HashSet<string>(StringComparer.Ordinal);
             using var keyBuilder = new DiskKeyIndexBuilder(stagingDir);
             while (stream.Position < stream.Length)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 long offset = stream.Position;
                 DictionaryTermEntry entry = CompiledPackFormat.ReadTermRecord(reader, entriesVersion, tagBank: null);
-                string expressionKey = DictionaryTextNormalizer.NormalizeKey(entry.Expression);
-                string readingKey = DictionaryTextNormalizer.NormalizeKey(entry.Reading);
-                entryKeys.Clear();
-                entryKeys.Add(expressionKey);
-                entryKeys.Add(DictionaryTextNormalizer.KatakanaToHiragana(expressionKey));
-                entryKeys.Add(readingKey);
-                entryKeys.Add(DictionaryTextNormalizer.KatakanaToHiragana(readingKey));
-
-                var posting = new DictionaryKeyPosting(offset, entry.PosMask, entry.Score, entry.Sequence, entry.Flags);
-                foreach (string key in entryKeys)
-                {
-                    if (key.Length > 0) keyBuilder.Add(key, posting);
-                }
+                keyBuilder.AddTerm(entry, offset);
             }
 
-            keyCount = keyBuilder.Complete(
-                Path.Combine(stagingDir, CompiledPackFormat.KeysFileName),
-                Path.Combine(stagingDir, DiskKeyIndexFormat.PostingsFileName));
+            keyCount = keyBuilder.Complete(stagingDir);
         }
 
         DictionaryPackManifest updated = manifest with
@@ -189,16 +173,7 @@ public static class PackUpgradePlanner
         if (!string.IsNullOrWhiteSpace(manifest.SourceUrl))
             return manifest.SourceUrl;
 
-        foreach (WiktionaryLanguagePair pair in WiktionaryCatalogClient.BuiltInPopularPairs)
-        {
-            if (string.Equals(
-                    WiktionaryCatalogClient.BuildPackId(pair.SourceCode, pair.TargetCode),
-                    manifest.Id,
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                return pair.DownloadUrl;
-            }
-        }
+        if (WiktionaryCatalogClient.FindPair(manifest.Id) is { } pair) return pair.DownloadUrl;
 
         if (!string.IsNullOrWhiteSpace(manifest.SourceLanguage)
             && !string.IsNullOrWhiteSpace(manifest.TargetLanguage)

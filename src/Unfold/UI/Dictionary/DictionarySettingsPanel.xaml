@@ -131,7 +131,7 @@
                   <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="Download size" Style="{StaticResource SettingsHintStyle}" VerticalAlignment="Center" />
                     <Border Style="{StaticResource PillStyle}">
-                      <TextBlock Text="{Binding Pair.DisplaySize}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+                      <TextBlock Text="{Binding Pair.DisplaySize}" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
                     </Border>
                   </StackPanel>
                 </DockPanel>

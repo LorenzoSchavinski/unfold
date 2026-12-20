@@ -60,11 +60,12 @@ public partial class DictionaryCard
 
         void SelectPack(string id)
         {
-            if (saved is null) s_preferredPackId = id;
+            if (saved is null) s_preferredPackId = FallbackPack.PrimaryId(id);
             SelectCandidate(() => ShowPack(id));
         }
 
-        ShowPack(savedWord is not null ? original : packs.FirstOrDefault(p => p.PackId == s_preferredPackId)?.PackId ?? packs[0].PackId);
+        ShowPack(savedWord is not null ? original :
+            packs.FirstOrDefault(p => FallbackPack.PrimaryId(p.PackId) == s_preferredPackId)?.PackId ?? packs[0].PackId);
     }
 
     private void RenderPack(DictionaryPackOption active, string surface)

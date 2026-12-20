@@ -73,7 +73,11 @@ public sealed record DictionaryPackManifest(
     int DisplayOrder = int.MaxValue,
     string? Author = null,
     string? SourceHomeUrl = null
-);
+)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? InstallWarning { get; init; }
+}
 
 public sealed record DictionaryStarterPack(
     string Id,

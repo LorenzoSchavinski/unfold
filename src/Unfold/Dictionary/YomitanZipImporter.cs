@@ -47,14 +47,14 @@ internal sealed class YomitanZipImporter
         bool isStarterPack,
         IProgress<DictionaryDownloadProgress>? progress,
         CancellationToken cancellationToken,
-        YomitanImportOptions? options = null)
+        YomitanImportOptions? options = null, string root = "", bool saveManifest = true)
     {
         using ZipArchive archive = ZipFile.OpenRead(zipPath);
         List<ZipArchiveEntry> rootEntries = archive.Entries
-            .Where(entry => entry.FullName.Length > 0 && entry.FullName.IndexOf('/') < 0 && entry.FullName.IndexOf('\\') < 0)
+            .Where(entry => entry.Name.Length > 0 && entry.FullName == root + entry.Name)
             .ToList();
 
-        ZipArchiveEntry indexEntry = rootEntries.FirstOrDefault(entry => string.Equals(entry.FullName, "index.json", StringComparison.OrdinalIgnoreCase))
+        ZipArchiveEntry indexEntry = rootEntries.FirstOrDefault(entry => string.Equals(entry.Name, "index.json", StringComparison.OrdinalIgnoreCase))
             ?? throw new InvalidDataException("Zip archive has no index.json at its root, so it is not a Yomitan dictionary.");
         YomitanIndex index = ReadIndex(indexEntry);
 
@@ -148,7 +148,7 @@ internal sealed class YomitanZipImporter
             Author: index.Author,
             SourceHomeUrl: index.Url);
 
-        JsonFileStore.SaveAtomic(Path.Combine(destinationDirectory, CompiledPackFormat.ManifestFileName), manifest);
+        if (saveManifest) JsonFileStore.SaveAtomic(Path.Combine(destinationDirectory, CompiledPackFormat.ManifestFileName), manifest);
         return manifest;
     }
 
@@ -203,7 +203,7 @@ internal sealed class YomitanZipImporter
         List<(long Number, ZipArchiveEntry Entry)> banks = new();
         foreach (ZipArchiveEntry entry in rootEntries)
         {
-            Match match = pattern.Match(entry.FullName);
+            Match match = pattern.Match(entry.Name);
             if (match.Success && long.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out long number))
             {
                 banks.Add((number, entry));

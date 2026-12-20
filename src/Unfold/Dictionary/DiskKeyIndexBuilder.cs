@@ -19,6 +19,7 @@ internal sealed class DiskKeyIndexBuilder : IDisposable
     private const int RunReadBufferBytes = 16 * 1024;
     private const string RunFilePattern = "keyrun-*.tmp";
 
+    private readonly HashSet<string> _entryKeys = new(StringComparer.Ordinal);
     private readonly string _runDirectory;
     private byte[] _keyBytes = new byte[InitialChunkKeyBytes];
     private ChunkRecord[] _records = new ChunkRecord[InitialChunkRecords];
@@ -30,6 +31,27 @@ internal sealed class DiskKeyIndexBuilder : IDisposable
     {
         _runDirectory = Path.Combine(workingDirectory, $"{RunDirectoryPrefix}{Guid.NewGuid():N}");
     }
+
+    internal DictionaryKeyPosting AddTerm(DictionaryTermEntry entry, long offset)
+    {
+        _entryKeys.Clear();
+        AddForms(entry.Expression);
+        AddForms(entry.Reading);
+        var posting = new DictionaryKeyPosting(offset, entry.PosMask, entry.Score, entry.Sequence, entry.Flags);
+        foreach (string key in _entryKeys) Add(key, posting);
+        return posting;
+
+        void AddForms(string text)
+        {
+            string key = DictionaryTextNormalizer.NormalizeKey(text);
+            _entryKeys.Add(key);
+            _entryKeys.Add(DictionaryTextNormalizer.KatakanaToHiragana(key));
+        }
+    }
+
+    internal int Complete(string directory) => Complete(
+        Path.Combine(directory, CompiledPackFormat.KeysFileName),
+        Path.Combine(directory, DiskKeyIndexFormat.PostingsFileName));
 
     public void Add(string normalizedKey, DictionaryKeyPosting posting)
     {

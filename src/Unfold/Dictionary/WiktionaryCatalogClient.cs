@@ -10,7 +10,11 @@ using System.Threading.Tasks;
 
 namespace Unfold.Dictionary;
 
-public sealed record WiktionaryLanguagePair(string SourceCode, string TargetCode, string DisplaySize, string DownloadUrl);
+public sealed record WiktionaryLanguagePair(string SourceCode, string TargetCode, string DisplaySize, string DownloadUrl)
+{
+    internal string PackId { get; } = WiktionaryCatalogClient.BuildPackId(SourceCode, TargetCode);
+    internal FallbackPack? Fallback { get; init; }
+}
 
 public sealed class WiktionaryCatalogClient
 {
@@ -161,9 +165,15 @@ public sealed class WiktionaryCatalogClient
         }
     }
 
+    internal static WiktionaryLanguagePair? FindPair(string id) =>
+        (Volatile.Read(ref cachedMainPairs) ?? BuiltInPopularPairs).FirstOrDefault(p => p.PackId.Equals(id, StringComparison.OrdinalIgnoreCase));
+
     private static List<WiktionaryLanguagePair> ParseMainPairs(JsonElement root)
     {
         JsonElement sources = root.GetProperty("dicts").GetProperty("main").GetProperty("sources");
+        JsonElement glossary = default;
+        if (root.GetProperty("dicts").TryGetProperty("glossary", out var section))
+            section.TryGetProperty("sources", out glossary);
         var pairs = new List<WiktionaryLanguagePair>();
         foreach (JsonProperty source in sources.EnumerateObject())
         {
@@ -171,7 +181,9 @@ public sealed class WiktionaryCatalogClient
             {
                 string displaySize = target.Value.GetString()
                     ?? throw new InvalidDataException($"Missing size for Wiktionary pair {source.Name}->{target.Name}.");
-                pairs.Add(CreatePair(source.Name, target.Name, displaySize));
+                string? extra = glossary.ValueKind == JsonValueKind.Object && glossary.TryGetProperty(source.Name, out var lang)
+                    && lang.GetProperty("targets").TryGetProperty(target.Name, out var size) ? size.GetString() : null;
+                pairs.Add(CreatePair(source.Name, target.Name, displaySize, extra));
             }
         }
 
@@ -194,8 +206,11 @@ public sealed class WiktionaryCatalogClient
         return index < 0 ? CommonLanguageOrder.Length : index;
     }
 
-    private static WiktionaryLanguagePair CreatePair(string sourceCode, string targetCode, string displaySize)
+    private static WiktionaryLanguagePair CreatePair(string sourceCode, string targetCode, string displaySize, string? glossarySize = null)
     {
-        return new WiktionaryLanguagePair(sourceCode, targetCode, displaySize, BuildDownloadUrl(sourceCode, targetCode));
+        string url = BuildDownloadUrl(sourceCode, targetCode);
+        var fallback = FallbackPack.Select(sourceCode, targetCode, url, glossarySize);
+        if (fallback is not null) displaySize += $" + {fallback.Size} ({fallback.Name})";
+        return new WiktionaryLanguagePair(sourceCode, targetCode, displaySize, url) { Fallback = fallback };
     }
 }

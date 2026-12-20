@@ -12,6 +12,12 @@ Offline copies include the [JMdict documentation](JMdict.txt), [KANJIDIC documen
 
 The language packs contain entries by [Wiktionary contributors](https://www.wiktionary.org/). See an entry's history on its source wiki for individual authors. [Wiktextract](https://github.com/tatuylonen/wiktextract) extracts the data published by [Kaikki](https://kaikki.org/). [Wiktionary to Yomitan](https://github.com/yomidevs/wiktionary-to-yomitan) converts it into [downloadable packs](https://huggingface.co/datasets/daxida/wty-release). Unfold uses the text under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). See [Wiktionary copyright information](https://en.wiktionary.org/wiki/Wiktionary:Copyrights) and the notices in each pack.
 
+## Additional sources for missing words
+
+Some pairs download a second pack directly from its publisher. Unfold checks it when the main pack has no answer for the same text. Wiktionary glossary packs use the Wiktionary terms above.
+
+[Elementare](https://github.com/elementare/jmdict_portuguese) provides a Portuguese adaptation of JMdict under [GPL v3](https://github.com/elementare/jmdict_portuguese/blob/master/LICENSE). The original JMdict credits and licence appear above.
+
 ## How Unfold uses the data
 
 Unfold indexes entries locally, groups meanings, shortens previews and can generate romanized readings. Adapted dictionary content remains under the applicable source license. Attribution does not imply endorsement.

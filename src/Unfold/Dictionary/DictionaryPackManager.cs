@@ -103,7 +103,7 @@ public sealed class DictionaryPackManager : IDisposable
             foreach (string staleId in _readers.Keys.Where(id => !enabledIds.Contains(id)).ToArray())
                 ReleaseReaderLocked(staleId);
 
-            var readers = new CompiledPackReader[enabled.Length];
+            var readers = new List<CompiledPackReader>(enabled.Length);
             for (int i = 0; i < enabled.Length; i++)
             {
                 (string directory, DictionaryPackManifest manifest) = enabled[i];
@@ -113,7 +113,8 @@ public sealed class DictionaryPackManager : IDisposable
                     _readers[manifest.Id] = reader;
                 }
 
-                readers[i] = reader;
+                readers.Add(reader);
+                if (reader.Fallback is { } extra) readers.Add(extra);
             }
 
             _enabledReaders = readers;
@@ -367,6 +368,10 @@ public sealed class DictionaryPackManager : IDisposable
             DictionaryPackManifest manifest = await Task.Run(
                 () => new YomitanZipImporter().ImportZip(zipPath, stagingDirectory, packId, isStarterPack, progress, cancellationToken, options),
                 cancellationToken).ConfigureAwait(false);
+
+            if (options.SourceUrl is { } url && WiktionaryCatalogClient.FindPair(packId) is { Fallback: { } extra } pair
+                && pair.DownloadUrl == url)
+                manifest = await extra.InstallAsync(this, pair, manifest, stagingDirectory, progress, cancellationToken).ConfigureAwait(false);
 
             cancellationToken.ThrowIfCancellationRequested();
             CommitStagedPack(packId, stagingDirectory);
