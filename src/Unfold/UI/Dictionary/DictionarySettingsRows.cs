@@ -11,7 +11,7 @@ internal sealed record LanguageOption(string Code, string Label)
     public static LanguageOption[] FromCodes(IEnumerable<string> codes) => codes
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .Select(code => new LanguageOption(code, WiktionaryCatalogClient.GetLanguageDisplayName(code)))
-        .OrderBy(option => option.Label, StringComparer.CurrentCultureIgnoreCase)
+        .OrderBy(option => option.Label, StringComparer.OrdinalIgnoreCase)
         .ToArray();
 }
 

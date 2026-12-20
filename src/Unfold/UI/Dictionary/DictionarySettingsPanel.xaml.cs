@@ -162,7 +162,8 @@ public partial class DictionarySettingsPanel : UserControl, IDisposable
         WiktionaryLanguagePair[] pairs;
         try
         {
-            pairs = (await WiktionaryCatalogClient.FetchAllMainPairsAsync(cancellationToken)).ToArray();
+            pairs = (await WiktionaryCatalogClient.FetchAllMainPairsAsync(cancellationToken))
+                .Where(WiktionaryCatalogClient.IsPickerPair).ToArray();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

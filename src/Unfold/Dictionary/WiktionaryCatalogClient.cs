@@ -27,54 +27,14 @@ public sealed class WiktionaryCatalogClient
     private static readonly SemaphoreSlim FetchLock = new(1, 1);
     private static IReadOnlyList<WiktionaryLanguagePair>? cachedMainPairs;
 
-    // Most used languages are listed first in pickers; the rest follow alphabetically.
-    private static readonly string[] CommonLanguageOrder = { "en", "pt", "ja", "es", "fr", "de", "it", "zh", "ko", "ru" };
-
+    // English names from the catalog publisher's assets/languages.json, also available offline.
     private static readonly Dictionary<string, string> LanguageNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["en"] = "English",
-        ["pt"] = "Portuguese",
-        ["ja"] = "Japanese",
-        ["es"] = "Spanish",
-        ["fr"] = "French",
-        ["de"] = "German",
-        ["it"] = "Italian",
-        ["zh"] = "Chinese",
-        ["ko"] = "Korean",
-        ["ru"] = "Russian",
-        ["ar"] = "Arabic",
-        ["nl"] = "Dutch",
-        ["pl"] = "Polish",
-        ["tr"] = "Turkish",
-        ["sv"] = "Swedish",
-        ["hi"] = "Hindi",
-        ["vi"] = "Vietnamese",
-        ["th"] = "Thai",
-        ["uk"] = "Ukrainian",
-        ["cs"] = "Czech",
-        ["el"] = "Greek",
-        ["he"] = "Hebrew",
-        ["id"] = "Indonesian",
-        ["fi"] = "Finnish",
-        ["no"] = "Norwegian",
-        ["da"] = "Danish",
-        ["ro"] = "Romanian",
-        ["hu"] = "Hungarian",
-        ["la"] = "Latin",
-        ["ca"] = "Catalan",
-        ["bg"] = "Bulgarian",
-        ["hr"] = "Croatian",
-        ["sr"] = "Serbian",
-        ["sk"] = "Slovak",
-        ["lt"] = "Lithuanian",
-        ["lv"] = "Latvian",
-        ["et"] = "Estonian",
-        ["sl"] = "Slovenian",
-        ["fa"] = "Persian",
-        ["tl"] = "Tagalog",
-        ["ms"] = "Malay",
-        ["eo"] = "Esperanto",
-        ["simple"] = "Simple English",
+        ["en"] = "English", ["pt"] = "Portuguese", ["ja"] = "Japanese", ["es"] = "Spanish", ["fr"] = "French",
+        ["de"] = "German", ["it"] = "Italian", ["zh"] = "Chinese", ["ko"] = "Korean", ["ru"] = "Russian",
+        ["ar"] = "Arabic", ["hi"] = "Hindi", ["nl"] = "Dutch", ["pl"] = "Polish", ["tr"] = "Turkish",
+        ["sv"] = "Swedish", ["no"] = "Norwegian", ["da"] = "Danish", ["fi"] = "Finnish", ["uk"] = "Ukrainian",
+        ["vi"] = "Vietnamese", ["id"] = "Indonesian", ["th"] = "Thai", ["el"] = "Greek", ["he"] = "Hebrew",
     };
 
     public static IReadOnlyList<WiktionaryLanguagePair> BuiltInPopularPairs { get; } = new[]
@@ -127,6 +87,9 @@ public sealed class WiktionaryCatalogClient
         return $"{BaseDownloadUrl}/{source}/{target}/wty-{source}-{target}.zip";
     }
 
+    internal static bool IsPickerPair(WiktionaryLanguagePair pair) =>
+        LanguageNames.ContainsKey(pair.SourceCode) && LanguageNames.ContainsKey(pair.TargetCode);
+
     public static string GetLanguageDisplayName(string isoCode)
     {
         string code = isoCode.ToUpperInvariant();
@@ -155,7 +118,7 @@ public sealed class WiktionaryCatalogClient
             await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
             using JsonDocument document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            IReadOnlyList<WiktionaryLanguagePair> pairs = SortPairs(ParseMainPairs(document.RootElement));
+            IReadOnlyList<WiktionaryLanguagePair> pairs = ParseMainPairs(document.RootElement);
             Volatile.Write(ref cachedMainPairs, pairs);
             return pairs;
         }
@@ -188,22 +151,6 @@ public sealed class WiktionaryCatalogClient
         }
 
         return pairs;
-    }
-
-    private static IReadOnlyList<WiktionaryLanguagePair> SortPairs(IEnumerable<WiktionaryLanguagePair> pairs)
-    {
-        return pairs
-            .OrderBy(pair => GetCommonRank(pair.SourceCode))
-            .ThenBy(pair => GetLanguageDisplayName(pair.SourceCode), StringComparer.OrdinalIgnoreCase)
-            .ThenBy(pair => GetCommonRank(pair.TargetCode))
-            .ThenBy(pair => GetLanguageDisplayName(pair.TargetCode), StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-    }
-
-    private static int GetCommonRank(string isoCode)
-    {
-        int index = Array.FindIndex(CommonLanguageOrder, code => string.Equals(code, isoCode, StringComparison.OrdinalIgnoreCase));
-        return index < 0 ? CommonLanguageOrder.Length : index;
     }
 
     private static WiktionaryLanguagePair CreatePair(string sourceCode, string targetCode, string displaySize, string? glossarySize = null)

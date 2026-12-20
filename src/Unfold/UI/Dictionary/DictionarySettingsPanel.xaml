@@ -96,11 +96,18 @@
       <!-- Any-language Wiktionary download -->
       <Border x:Name="WiktionaryCard" Style="{StaticResource SubCardStyle}">
         <StackPanel>
-          <TextBlock Text="Wiktionary language pairs" FontSize="{DynamicResource LabelSize}" FontWeight="SemiBold"
-                     Foreground="{DynamicResource TextPrimaryBrush}" />
-          <TextBlock Text="Wiktionary contributors (CC BY-SA 4.0)" Style="{StaticResource SettingsHintStyle}" />
-          <TextBlock x:Name="WiktionaryCatalogHint" Text="Popular pairs shown. Loading full catalog..." Style="{StaticResource SettingsHintStyle}" Margin="0,2,0,8" />
           <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="Wiktionary language pairs" FontSize="{DynamicResource LabelSize}" FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextPrimaryBrush}" />
+            <TextBlock Grid.Column="1" Text="Wiktionary contributors (CC BY-SA 4.0)" Style="{StaticResource SettingsHintStyle}"
+                       Margin="12,0,0,0" TextAlignment="Right" VerticalAlignment="Center" />
+          </Grid>
+          <TextBlock x:Name="WiktionaryCatalogHint" Text="Popular pairs shown. Loading full catalog..." Style="{StaticResource SettingsHintStyle}" Margin="{DynamicResource LabelGap}" />
+          <Grid Margin="{DynamicResource RelatedGap}">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="Auto" />
               <ColumnDefinition Width="*" />
