@@ -24,12 +24,18 @@ internal sealed class CompiledPackWriter : IDisposable
         _keyBuilder = new DiskKeyIndexBuilder(packDirectory);
     }
 
-    public void AddTerm(DictionaryTermEntry entry)
+    public DictionaryKeyPosting AddTerm(DictionaryTermEntry entry)
     {
         long offset = _entries.BaseStream.Position;
         CompiledPackFormat.WriteTermRecordV3(_entries, entry);
         _termCount++;
-        _keyBuilder.AddTerm(entry, offset);
+        return _keyBuilder.AddTerm(entry, offset);
+    }
+
+    internal void AddAlias(string alias, DictionaryKeyPosting posting)
+    {
+        string key = DictionaryTextNormalizer.NormalizeKey(alias);
+        if (key.Length > 0) _keyBuilder.Add(key, posting);
     }
 
     public void AddKanji(DictionaryKanjiEntry entry)

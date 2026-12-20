@@ -18,6 +18,8 @@ Some pairs download a second pack directly from its publisher. Unfold checks it 
 
 [Elementare](https://github.com/elementare/jmdict_portuguese) provides a Portuguese adaptation of JMdict under [GPL v3](https://github.com/elementare/jmdict_portuguese/blob/master/LICENSE). The original JMdict credits and licence appear above.
 
+[KOReader dictionaries](https://github.com/DanielGregorini/koreader-dicts/releases/tag/v1.5.0) by Daniel Gregorini and contributors supply translations and inflected forms. See the source credits and CC BY-SA 4.0 licence included in each archive. [FreeDict](https://freedict.org/downloads/) supplies Italian and Russian translations into Portuguese from WikDict. See each archive for its contributors and licence. Unfold extracts translations and indexes them locally.
+
 ## How Unfold uses the data
 
 Unfold indexes entries locally, groups meanings, shortens previews and can generate romanized readings. Adapted dictionary content remains under the applicable source license. Attribution does not imply endorsement.

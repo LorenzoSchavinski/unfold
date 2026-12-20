@@ -24,6 +24,7 @@ internal record FallbackPack(string Name, string Size, string Url, string Home, 
                 "https://github.com/elementare/jmdict_portuguese", "583a167a25598be83ee238b12a90ace4ddddfbbe703ee530d7a38b8f77bc1ba3",
                 $"jmdict_portuguese-{ElementareRevision}/", "Elementare / EDRDG JMdict");
 
+        if (target == "pt" && StarDictPack.Select(source) is { } pack) return pack;
         return glossarySize is null ? null : new("Wiktionary glossary", glossarySize,
             url[..^4] + "-gloss.zip", DictionaryPackCatalog.MultilingualHubUrl);
     }
@@ -41,8 +42,10 @@ internal record FallbackPack(string Name, string Size, string Url, string Home, 
             Directory.CreateDirectory(path);
             string id = Id(main.Id);
             progress?.Report(new(main.Id, $"Importing {Name}...", 0, 0, 0, true));
-            extra = await Task.Run(() => new YomitanZipImporter().ImportZip(
-                archive, path, id, false, progress, token, root: Root, saveManifest: false), token).ConfigureAwait(false);
+            extra = await Task.Run(() => this is StarDictPack star
+                ? star.Import(archive, path, id, token)
+                : new YomitanZipImporter().ImportZip(archive, path, id, false, progress, token,
+                    root: Root, saveManifest: false), token).ConfigureAwait(false);
 
             extra = extra with
             {

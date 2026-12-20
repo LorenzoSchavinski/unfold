@@ -31,8 +31,8 @@ public static class DictionaryPackCatalog
             Kind: DictionaryPackKind.Terms,
             DownloadUrl: WiktionaryLatestDictUrl + "en/pt/wty-en-pt.zip",
             Sha256: "",
-            DisplaySize: "~1.0 MB",
-            LicenseNotice: "Wiktionary (CC BY-SA 4.0)"),
+            DisplaySize: "~16 MB including KOReader",
+            LicenseNotice: "Wiktionary and KOReader (CC BY-SA 4.0)"),
         new DictionaryStarterPack(
             Id: "wty-en-en",
             Title: "English Definitions (Wiktionary)",
