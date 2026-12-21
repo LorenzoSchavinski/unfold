@@ -18,6 +18,8 @@ public static class ThemeApplicator
     private static readonly Color FallbackLockAccent = Color.FromArgb(0xFF, 0x6E, 0xE7, 0xB7);
     private static readonly Color DangerLight = Color.FromArgb(0xFF, 0xDC, 0x26, 0x26);
     private static readonly Color DangerDark = Color.FromArgb(0xFF, 0xEF, 0x6B, 0x73);
+    private static ResourceDictionary? _activeThemeDictionary;
+    private static AppearanceSettings? _lastApplied;
 
     public static FontFamily DefaultFontFamily { get; } = new("Segoe UI Variable Text, Segoe UI");
 
@@ -32,6 +34,10 @@ public static class ThemeApplicator
         }
 
         AppearanceSettings clean = appearance.Sanitize();
+        if (clean == _lastApplied && _activeThemeDictionary is not null)
+        {
+            return;
+        }
 
         Color surface = ParseColor(clean.SurfaceColorHex, FallbackSurface);
         Color elevated = ParseColor(clean.ElevatedColorHex, FallbackElevated);
@@ -54,26 +60,34 @@ public static class ThemeApplicator
             ? Blend(elevated, Colors.Black, 0.10)
             : Blend(elevated, Colors.White, 0.12);
 
-        ResourceDictionary resources = app.Resources;
-        SetBrush(resources, "SurfaceBrush", surface);
-        SetBrush(resources, "SurfaceElevatedBrush", elevated);
-        SetBrush(resources, "WindowBgBrush", windowBg);
-        SetBrush(resources, "BorderSubtleBrush", border);
-        SetBrush(resources, "BorderLockedBrush", lockAccent);
-        SetBrush(resources, "TextPrimaryBrush", textPrimary);
-        SetBrush(resources, "TextSecondaryBrush", textSecondary);
-        SetBrush(resources, "TextMutedBrush", textMuted);
-        SetBrush(resources, "AccentTermBrush", accent);
-        SetBrush(resources, "AccentTermHoverBgBrush", accentHoverBg);
-        SetBrush(resources, "AccentMintBrush", lockAccent);
-        SetBrush(resources, "ButtonBgBrush", buttonBg);
-        SetBrush(resources, "ButtonHoverBrush", buttonHover);
-        SetBrush(resources, "DangerBrush", isLight ? DangerLight : DangerDark);
+        var next = new ResourceDictionary();
+        SetBrush(next, "SurfaceBrush", surface);
+        SetBrush(next, "SurfaceElevatedBrush", elevated);
+        SetBrush(next, "WindowBgBrush", windowBg);
+        SetBrush(next, "BorderSubtleBrush", border);
+        SetBrush(next, "BorderLockedBrush", lockAccent);
+        SetBrush(next, "TextPrimaryBrush", textPrimary);
+        SetBrush(next, "TextSecondaryBrush", textSecondary);
+        SetBrush(next, "TextMutedBrush", textMuted);
+        SetBrush(next, "AccentTermBrush", accent);
+        SetBrush(next, "AccentTermHoverBgBrush", accentHoverBg);
+        SetBrush(next, "AccentMintBrush", lockAccent);
+        SetBrush(next, "ButtonBgBrush", buttonBg);
+        SetBrush(next, "ButtonHoverBrush", buttonHover);
+        SetBrush(next, "DangerBrush", isLight ? DangerLight : DangerDark);
 
-        resources["AppFontFamily"] = CreateFontFamily(clean.FontFamily);
-        resources["PopupBodyFontSize"] = clean.PopupFontSize;
-        resources["PopupBodyFontWeight"] = ParseFontWeight(clean.PopupFontWeight);
-        resources["PopupCardWidth"] = clean.PopupWidth;
+        next["AppFontFamily"] = CreateFontFamily(clean.FontFamily);
+        next["PopupBodyFontSize"] = clean.PopupFontSize;
+        next["PopupBodyFontWeight"] = ParseFontWeight(clean.PopupFontWeight);
+        next["PopupCardWidth"] = clean.PopupWidth;
+
+        // Swap one merged dictionary so WPF runs a single resource invalidation instead of 18.
+        var merged = app.Resources.MergedDictionaries;
+        int index = _activeThemeDictionary is not null ? merged.IndexOf(_activeThemeDictionary) : -1;
+        if (index >= 0) merged[index] = next;
+        else merged.Add(next);
+        _activeThemeDictionary = next;
+        _lastApplied = clean;
     }
 
     public static FontWeight ParseFontWeight(string name)

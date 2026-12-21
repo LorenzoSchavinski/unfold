@@ -262,10 +262,9 @@ public partial class SettingsWindow : Window
         }
 
         WindowChromeHelper.ApplyThemeTitleBar(this, _settingsStore.Current.Appearance);
-        UnfoldMode previousMode = _displayedMode;
-        RefreshModeButton();
-        if (_displayedMode != previousMode)
+        if (_settingsStore.Current.ActiveMode != _displayedMode)
         {
+            RefreshModeButton();
             ShowModeHint();
         }
 
