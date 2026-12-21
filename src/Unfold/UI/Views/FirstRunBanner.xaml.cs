@@ -57,7 +57,7 @@ public sealed partial class FirstRunBanner : UserControl
             new("Pin", "Keep a card open",
                 "Click Pin or rest the pointer on a card with Auto pin enabled. Drag the header to move it."),
             new("Save", "Keep an answer",
-                "Save closes the card. Reopen the displayed answer or dictionary entry in Words \u2192 Saved."),
+                "Save closes the card. Reopen entries in Words \u2192 Saved, or export saved dictionary words to Anki."),
             new("Explain", "Translate an answer",
                 "Click the language button to translate. Click again to return to the original."),
         };

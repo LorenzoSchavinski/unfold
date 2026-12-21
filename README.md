@@ -54,9 +54,10 @@
 | Switch modes | Press <kbd>Alt</kbd> + <kbd>M</kbd> and choose a mode. |
 | Keep a card open | Click **Pin**. Drag the header to move it. |
 | Translate an answer | Click the language button. Click again to restore the original. |
-| Ask another question | Enable **Ask deeper in chat** under **General → Popup Extras**. |
+| Ask another question | Click **Ask deeper in chat** on an Explain card. |
 | Check an unfamiliar name | With Claude or Codex, click **Search web**. |
 | Keep an entry | Click **Save** to close the card and revisit it in **Words → Saved**. |
+| Export to Anki | In **Words → Saved** (Dictionary mode), click **Export to Anki**. |
 
 Open **Words → Recent** for each mode's history. Click the tray icon to change shortcuts, auto pinning or appearance.
 

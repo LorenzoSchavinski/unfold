@@ -129,7 +129,7 @@ public sealed record AppSettings
     public bool AutoPinEnabled { get; init; } = true;
     public int HoverLockDelayMs { get; init; } = 550;
     public bool ShowQuickExample { get; init; } = false;
-    public bool ShowAskDeeperButton { get; init; } = false;
+    public bool ShowAskDeeperButton { get; init; } = true;
     public bool ShowOfficialDocsLink { get; init; } = false;
     public bool PreloadNestedTerms { get; init; } = false;
     public bool AllowWebSearch { get; init; } = true;
