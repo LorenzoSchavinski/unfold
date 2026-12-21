@@ -14,6 +14,10 @@ internal static class LookupContextKeyHelper
     private const int ContextWindowRadius = 4;
     private const int FallbackTokenCount = 10;
     private const int CharWindowRadius = 24;
+    private const int AnchorSideMaxChars = 32;
+    private const int MinSideCompareChars = 4;
+    private const int StarvedAnchorMaxChars = 12;
+    private const int RichAnchorMinChars = 24;
 
     public static string? BuildContextKey(string? term, string? sourceAppTitle, string? surroundingParagraph)
     {
@@ -24,10 +28,36 @@ internal static class LookupContextKeyHelper
             return null;
         }
 
-        byte[] bytes = Encoding.UTF8.GetBytes($"{normalizedTitle}\n{localSnippet}");
-        byte[] hash = SHA256.HashData(bytes);
-        return "ctx:" + Convert.ToHexString(hash.AsSpan(0, 8)).ToLowerInvariant();
+        return "ctx:" + HashHex($"{normalizedTitle}\n{localSnippet}");
     }
+
+    public static ContextAnchor? BuildContextAnchor(string? term, string? sourceAppTitle, string? surroundingParagraph)
+    {
+        string title = NormalizeTitle(sourceAppTitle);
+        if (title.Length == 0) return null;
+
+        string titleHash = HashHex(title);
+        string compactTerm = string.Concat(ExtractTokens(term));
+        string compactPara = string.Concat(ExtractTokens(surroundingParagraph));
+        int idx = compactTerm.Length > 0 ? compactPara.IndexOf(compactTerm, StringComparison.Ordinal) : -1;
+        if (idx < 0) return new ContextAnchor(titleHash, string.Empty, string.Empty);
+
+        int beforeStart = Math.Max(0, idx - AnchorSideMaxChars);
+        if (beforeStart > 0 && char.IsLowSurrogate(compactPara[beforeStart])) beforeStart++;
+        int afterStart = idx + compactTerm.Length;
+        int afterLen = Math.Min(AnchorSideMaxChars, compactPara.Length - afterStart);
+        if (afterLen > 0 && char.IsHighSurrogate(compactPara[afterStart + afterLen - 1])) afterLen--;
+        return new ContextAnchor(titleHash, compactPara.Substring(beforeStart, idx - beforeStart), compactPara.Substring(afterStart, afterLen));
+    }
+
+    public static bool IsAnchorCompatible(ContextAnchor cached, ContextAnchor query) =>
+        string.Equals(cached.TitleHash, query.TitleHash, StringComparison.Ordinal)
+        && !(cached.Before.Length + cached.After.Length < StarvedAnchorMaxChars
+            && query.Before.Length + query.After.Length >= RichAnchorMinChars)
+        && ((cached.Before.Length >= MinSideCompareChars && query.Before.Length >= MinSideCompareChars)
+            || (cached.After.Length >= MinSideCompareChars && query.After.Length >= MinSideCompareChars))
+        && !SidesDisagree(cached.Before, query.Before, compareSuffix: true)
+        && !SidesDisagree(cached.After, query.After, compareSuffix: false);
 
     public static string BuildInFlightKey(CaptureContext ctx, AppSettings cfg, bool isWebSearch = false)
     {
@@ -47,13 +77,21 @@ internal static class LookupContextKeyHelper
     }
 
     public static void CacheResult(
+        DefinitionCacheStore cache, UnfoldDefinition def, CaptureContext ctx, AppSettings cfg,
+        IReadOnlyList<string>? extraContextKeys = null) =>
+        CacheResult(
+            cache, def, ctx.TopicHint, GetExternalContextKey(ctx), cfg, ctx.Term, extraContextKeys,
+            string.IsNullOrWhiteSpace(ctx.TopicHint) ? BuildContextAnchor(ctx.Term, ctx.SourceAppTitle, ctx.SurroundingParagraph) : null);
+
+    public static void CacheResult(
         DefinitionCacheStore cache,
         UnfoldDefinition def,
         string? hint,
         string? contextKey,
         AppSettings cfg,
         string? lookupTerm = null,
-        IReadOnlyList<string>? extraContextKeys = null)
+        IReadOnlyList<string>? extraContextKeys = null,
+        ContextAnchor? contextAnchor = null)
     {
         // Caching is best-effort; transient disk locks must not fail a completed lookup.
         void Put(UnfoldDefinition d, string? ctxKey) =>
@@ -65,7 +103,8 @@ internal static class LookupContextKeyHelper
                 cfg.OutputLanguage,
                 ctxKey,
                 lookupTerm,
-                extraContextKeys));
+                extraContextKeys,
+                contextAnchor));
 
         Put(def, contextKey);
         if (string.IsNullOrWhiteSpace(hint)) return;
@@ -107,6 +146,12 @@ internal static class LookupContextKeyHelper
             definition = key is not null && cache.TryGetByContext(
                 ctx.Term, key, cfg.ShowQuickExample, cfg.ShowOfficialDocsLink, cfg.ShowAskDeeperButton, cfg.OutputLanguage,
                 out UnfoldDefinition? hit) ? hit : null;
+
+            if (definition is null && ctx.TriggerKind == CaptureTriggerKind.Hover
+                && BuildContextAnchor(ctx.Term, ctx.SourceAppTitle, ctx.SurroundingParagraph) is { } anchor
+                && cache.TryGetByAnchor(ctx.Term, anchor, IsAnchorCompatible,
+                    cfg.ShowQuickExample, cfg.ShowOfficialDocsLink, cfg.ShowAskDeeperButton, cfg.OutputLanguage, out UnfoldDefinition? anchorHit))
+                definition = anchorHit;
         }
 
         if (definition is null) return false;
@@ -352,5 +397,18 @@ internal static class LookupContextKeyHelper
         }
 
         return sb.ToString();
+    }
+
+    private static string HashHex(string input) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input)).AsSpan(0, 8)).ToLowerInvariant();
+
+    private static bool SidesDisagree(string a, string b, bool compareSuffix)
+    {
+        int minLen = Math.Min(a.Length, b.Length);
+        int matched = 0;
+        while (matched < minLen
+            && (compareSuffix ? a[a.Length - 1 - matched] == b[b.Length - 1 - matched] : a[matched] == b[matched]))
+            matched++;
+        return matched < (minLen < MinSideCompareChars ? minLen : minLen - 1);
     }
 }

@@ -207,7 +207,6 @@ public sealed class UnfoldLookupService : IDisposable
         CaptureContext ctx, AppSettings cfg, InFlightLookupEntry entry, CancellationToken ct)
     {
         void Notify(string s) => NotifyStatus(entry, s);
-        string? contextKey = LookupContextKeyHelper.GetExternalContextKey(ctx);
 
         var pass1 = await RunProviderAsync(
             ctx, cfg, web: false, entry.TryAbortIfPreloadOnly, entry.TryAbortPass1BeforeStartOrMarkStarted,
@@ -225,7 +224,7 @@ public sealed class UnfoldLookupService : IDisposable
             // normalized term (e.g. "LLMs" -> saved "LLM").
             if (!entry.IsPreloadOnly
                 || (_preloads.IsEligible(ctx.Term, _settings.Current) && _preloads.IsEligible(term, _settings.Current)))
-                LookupContextKeyHelper.CacheResult(_cache, pass1Def, ctx.TopicHint, contextKey, cfg, ctx.Term);
+                LookupContextKeyHelper.CacheResult(_cache, pass1Def, ctx, cfg);
             return pass1Def;
         }
 
@@ -241,19 +240,19 @@ public sealed class UnfoldLookupService : IDisposable
             if (pass2Def.FoundWebInfo)
             {
                 var webDef = pass2Def with { UsedWebSearch = true, FoundWebInfo = true, NeedsWebSearch = false };
-                LookupContextKeyHelper.CacheResult(_cache, webDef, ctx.TopicHint, contextKey, cfg, ctx.Term);
+                LookupContextKeyHelper.CacheResult(_cache, webDef, ctx, cfg);
                 PreloadRelatedTerms(webDef, ctx.SourceAppTitle);
                 return webDef;
             }
 
             var contextDef = pass1Def with { NeedsWebSearch = false, UsedWebSearch = true, FoundWebInfo = false };
-            LookupContextKeyHelper.CacheResult(_cache, contextDef, ctx.TopicHint, contextKey, cfg, ctx.Term);
+            LookupContextKeyHelper.CacheResult(_cache, contextDef, ctx, cfg);
             PreloadRelatedTerms(contextDef, ctx.SourceAppTitle);
             return contextDef;
         }
         catch (Exception) when (!_disposeCts.IsCancellationRequested)
         {
-            LookupContextKeyHelper.CacheResult(_cache, pass1Def, ctx.TopicHint, contextKey, cfg, ctx.Term);
+            LookupContextKeyHelper.CacheResult(_cache, pass1Def, ctx, cfg);
             return pass1Def;
         }
     }
@@ -273,16 +272,14 @@ public sealed class UnfoldLookupService : IDisposable
         var def = exec.Definition with { UsedWebSearch = true, NeedsWebSearch = false };
         if (def.FoundWebInfo)
         {
-            string? contextKey = LookupContextKeyHelper.GetExternalContextKey(ctx);
             List<string>? extraKeys = LookupContextKeyHelper.RemoveSupersededContextKeys(_cache, cfg, def, ctx.TopicHint, fallbackPass1);
-            LookupContextKeyHelper.CacheResult(_cache, def, ctx.TopicHint, contextKey, cfg, ctx.Term, extraKeys);
+            LookupContextKeyHelper.CacheResult(_cache, def, ctx, cfg, extraKeys);
             PreloadRelatedTerms(def, ctx.SourceAppTitle);
         }
         else if (fallbackPass1 is not null)
         {
-            string? contextKey = LookupContextKeyHelper.GetExternalContextKey(ctx);
             var unmatched = fallbackPass1 with { NeedsWebSearch = false, UsedWebSearch = true, FoundWebInfo = false };
-            LookupContextKeyHelper.CacheResult(_cache, unmatched, ctx.TopicHint, contextKey, cfg, ctx.Term);
+            LookupContextKeyHelper.CacheResult(_cache, unmatched, ctx, cfg);
         }
 
         return def;

@@ -10,9 +10,12 @@ public sealed record KnownWordEntry(
     DateTimeOffset MarkedKnownAtUtc
 );
 
+public sealed record ContextAnchor(string TitleHash, string Before, string After);
+
 public sealed record CachedDefinitionEntry(
     string CacheKey,
     UnfoldDefinition Definition,
     DateTimeOffset SavedAtUtc,
-    IReadOnlyList<string>? ContextKeys = null
+    IReadOnlyList<string>? ContextKeys = null,
+    ContextAnchor? ContextAnchor = null
 );

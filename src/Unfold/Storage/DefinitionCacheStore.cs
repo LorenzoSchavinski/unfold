@@ -67,100 +67,92 @@ public sealed class DefinitionCacheStore : IDisposable
     }
 
     public static string BuildKey(
-        string term,
-        string topic,
-        bool includeExample,
-        bool includeDocs,
-        bool includeFollowUp,
-        string outputLanguage = "English")
-    {
-        string normalizedTerm = WordsJournalCodec.NormalizeTerm(term);
-        string normalizedTopic = WordsJournalCodec.NormalizeTerm(topic);
-        string normalizedLanguage = NormalizeOutputLanguage(outputLanguage);
-        return $"{normalizedTerm}|{normalizedTopic}|{(includeExample ? '1' : '0')}{(includeDocs ? '1' : '0')}{(includeFollowUp ? '1' : '0')}|{normalizedLanguage}";
-    }
+        string term, string topic, bool includeExample, bool includeDocs, bool includeFollowUp, string outputLanguage = "English") =>
+        $"{WordsJournalCodec.NormalizeTerm(term)}|{WordsJournalCodec.NormalizeTerm(topic)}{BuildSuffix(includeExample, includeDocs, includeFollowUp, outputLanguage)}";
+
+    private static string BuildSuffix(bool includeExample, bool includeDocs, bool includeFollowUp, string outputLanguage) =>
+        $"|{(includeExample ? '1' : '0')}{(includeDocs ? '1' : '0')}{(includeFollowUp ? '1' : '0')}|{NormalizeOutputLanguage(outputLanguage)}";
 
     public UnfoldDefinition? TryGet(
-        string term,
-        string topic,
-        bool includeExample,
-        bool includeDocs,
-        bool includeFollowUp,
-        string outputLanguage = "English")
+        string term, string topic, bool includeExample, bool includeDocs, bool includeFollowUp, string outputLanguage = "English")
     {
-        if (WordsJournalCodec.NormalizeTerm(term).Length == 0)
-        {
-            return null;
-        }
-
+        if (WordsJournalCodec.NormalizeTerm(term).Length == 0) return null;
         string key = BuildKey(term, topic, includeExample, includeDocs, includeFollowUp, outputLanguage);
 
         lock (_gate)
         {
-            if (!_entries.TryGetValue(key, out (CachedDefinitionEntry Entry, long Sequence) existing))
-            {
-                return null;
-            }
-
-            CachedDefinitionEntry refreshed = existing.Entry with { SavedAtUtc = DateTimeOffset.UtcNow };
-            _entries[key] = (refreshed, ++_sequence);
-
+            if (!_entries.TryGetValue(key, out (CachedDefinitionEntry Entry, long Sequence) existing)) return null;
+            _entries[key] = (existing.Entry with { SavedAtUtc = DateTimeOffset.UtcNow }, ++_sequence);
             return WithFromCache(existing.Entry.Definition, fromCache: true);
         }
     }
 
     public bool TryGetByContext(
-        string term,
-        string? contextKey,
-        bool includeExample,
-        bool includeDocs,
-        bool includeFollowUp,
-        string outputLanguage,
+        string term, string? contextKey, bool includeExample, bool includeDocs, bool includeFollowUp, string outputLanguage,
         out UnfoldDefinition? definition)
     {
         definition = null;
-        if (WordsJournalCodec.NormalizeTerm(term).Length == 0 || string.IsNullOrWhiteSpace(contextKey))
-        {
-            return false;
-        }
+        if (WordsJournalCodec.NormalizeTerm(term).Length == 0 || string.IsNullOrWhiteSpace(contextKey)) return false;
 
-        string contextScopedKey = BuildKey(
-            term,
-            contextKey,
-            includeExample,
-            includeDocs,
-            includeFollowUp,
-            outputLanguage);
+        string contextScopedKey = BuildKey(term, contextKey, includeExample, includeDocs, includeFollowUp, outputLanguage);
 
         lock (_gate)
         {
             if (!_byContextKey.TryGetValue(contextScopedKey, out string? canonicalKey) ||
                 !_entries.TryGetValue(canonicalKey, out (CachedDefinitionEntry Entry, long Sequence) existing))
-            {
                 return false;
-            }
 
-            CachedDefinitionEntry refreshed = existing.Entry with { SavedAtUtc = DateTimeOffset.UtcNow };
-            _entries[canonicalKey] = (refreshed, ++_sequence);
+            _entries[canonicalKey] = (existing.Entry with { SavedAtUtc = DateTimeOffset.UtcNow }, ++_sequence);
             definition = WithFromCache(existing.Entry.Definition, fromCache: true);
             return true;
         }
     }
 
-    public void Put(
-        UnfoldDefinition definition,
-        bool includeExample,
-        bool includeDocs,
-        bool includeFollowUp,
-        string outputLanguage = "English",
-        string? contextKey = null,
-        string? lookupTerm = null,
-        IReadOnlyList<string>? extraContextKeys = null)
+    public bool TryGetByAnchor(
+        string term, ContextAnchor anchor, Func<ContextAnchor, ContextAnchor, bool> isCompatible,
+        bool includeExample, bool includeDocs, bool includeFollowUp, string outputLanguage,
+        out UnfoldDefinition? definition)
     {
-        if (definition is null)
+        definition = null;
+        string normalizedTerm = WordsJournalCodec.NormalizeTerm(term);
+        if (normalizedTerm.Length == 0 || anchor is null || string.IsNullOrWhiteSpace(anchor.TitleHash))
+            return false;
+
+        string termPrefix = normalizedTerm + "|";
+        string suffix = BuildSuffix(includeExample, includeDocs, includeFollowUp, outputLanguage);
+
+        lock (_gate)
         {
-            throw new ArgumentNullException(nameof(definition));
+            string? bestKey = null;
+            CachedDefinitionEntry? bestEntry = null;
+            long bestSeq = 0;
+
+            foreach (var (key, (entry, seq)) in _entries)
+            {
+                if (entry.ContextAnchor is not { } cachedAnchor
+                    || !entry.CacheKey.EndsWith(suffix, StringComparison.Ordinal)
+                    || !EntryMatchesTerm(entry, termPrefix)
+                    || !isCompatible(cachedAnchor, anchor))
+                    continue;
+
+                if (bestEntry is null || entry.SavedAtUtc > bestEntry.SavedAtUtc
+                    || (entry.SavedAtUtc == bestEntry.SavedAtUtc && seq > bestSeq))
+                    (bestKey, bestEntry, bestSeq) = (key, entry, seq);
+            }
+
+            if (bestKey is null || bestEntry is null) return false;
+            _entries[bestKey] = (bestEntry with { SavedAtUtc = DateTimeOffset.UtcNow }, ++_sequence);
+            definition = WithFromCache(bestEntry.Definition, fromCache: true);
+            return true;
         }
+    }
+
+    public void Put(
+        UnfoldDefinition definition, bool includeExample, bool includeDocs, bool includeFollowUp,
+        string outputLanguage = "English", string? contextKey = null, string? lookupTerm = null,
+        IReadOnlyList<string>? extraContextKeys = null, ContextAnchor? contextAnchor = null)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
 
         string key = BuildKey(definition.Term, definition.Topic, includeExample, includeDocs, includeFollowUp, outputLanguage);
         UnfoldDefinition storedDefinition = WithFromCache(definition, fromCache: false);
@@ -169,24 +161,27 @@ public sealed class DefinitionCacheStore : IDisposable
         {
             // A different summary under the same key is a different meaning, so the old entry's
             // sentence keys would resolve to the wrong definition. Keys passed to this call are still kept.
-            IReadOnlyList<string>? existingContextKeys =
+            bool preserveExisting =
                 _entries.TryGetValue(key, out (CachedDefinitionEntry Entry, long Sequence) existing) &&
-                string.Equals(existing.Entry.Definition.Summary, storedDefinition.Summary, StringComparison.Ordinal)
-                    ? existing.Entry.ContextKeys
-                    : null;
+                string.Equals(existing.Entry.Definition.Summary, storedDefinition.Summary, StringComparison.Ordinal);
 
             IReadOnlyList<string>? mergedContextKeys = MergeContextKeys(
-                existingContextKeys,
+                preserveExisting ? existing.Entry.ContextKeys : null,
                 extraContextKeys,
                 storedDefinition.Term,
                 lookupTerm,
                 contextKey);
 
+            ContextAnchor? storedAnchor = contextAnchor is { TitleHash.Length: > 0 }
+                ? contextAnchor
+                : (preserveExisting ? existing.Entry.ContextAnchor : null);
+
             CachedDefinitionEntry entry = new CachedDefinitionEntry(
                 key,
                 storedDefinition,
                 DateTimeOffset.UtcNow,
-                mergedContextKeys);
+                mergedContextKeys,
+                storedAnchor);
 
             _entries[key] = (entry, ++_sequence);
 
@@ -217,22 +212,14 @@ public sealed class DefinitionCacheStore : IDisposable
     }
 
     public IReadOnlyList<string>? Remove(
-        string term,
-        string topic,
-        bool includeExample,
-        bool includeDocs,
-        bool includeFollowUp,
-        string outputLanguage = "English")
+        string term, string topic, bool includeExample, bool includeDocs, bool includeFollowUp, string outputLanguage = "English")
     {
         string key = BuildKey(term, topic, includeExample, includeDocs, includeFollowUp, outputLanguage);
         IReadOnlyList<string>? removedContextKeys;
 
         lock (_gate)
         {
-            if (!_entries.Remove(key, out (CachedDefinitionEntry Entry, long Sequence) existing))
-            {
-                return null;
-            }
+            if (!_entries.Remove(key, out (CachedDefinitionEntry Entry, long Sequence) existing)) return null;
 
             _byContextKey = BuildContextIndex(BuildNewestFirst());
             removedContextKeys = existing.Entry.ContextKeys;
@@ -410,6 +397,10 @@ public sealed class DefinitionCacheStore : IDisposable
 
         return merged.Count > 0 ? merged.AsReadOnly() : null;
     }
+
+    private static bool EntryMatchesTerm(CachedDefinitionEntry entry, string termPrefix) =>
+        entry.CacheKey.StartsWith(termPrefix, StringComparison.Ordinal)
+        || (entry.ContextKeys is { Count: > 0 } keys && keys.Any(k => k.StartsWith(termPrefix, StringComparison.Ordinal)));
 
     private static Dictionary<string, string> BuildContextIndex(IReadOnlyList<CachedDefinitionEntry> newestFirst)
     {
