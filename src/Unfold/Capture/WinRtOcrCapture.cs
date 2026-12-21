@@ -78,8 +78,9 @@ public sealed class WinRtOcrCapture : ITextCaptureSource
                 return (null, CaptureFailureReason.CaptureBlocked);
             }
 
-            int cropWidth = Math.Min(OcrTextLayout.ContextWidth, boundsWidth);
-            int cropHeight = Math.Min(OcrTextLayout.ContextHeight, boundsHeight);
+            (NativeMethods.RECT monitor, _, _) = NativeMethods.GetMonitorMetricsAtPoint(physicalPoint.PhysicalX, physicalPoint.PhysicalY);
+            (int cropWidth, int cropHeight) = OcrTextLayout.GetHoverCropSize(
+                monitor.Right - monitor.Left, monitor.Bottom - monitor.Top, boundsWidth, boundsHeight, (int)(OcrEngine.MaxImageDimension / UpscaleFactor));
 
             int cropLeft = Math.Clamp(physicalPoint.PhysicalX - (cropWidth / 2), bounds.Left, bounds.Right - cropWidth);
             int cropTop = Math.Clamp(physicalPoint.PhysicalY - (cropHeight / 2), bounds.Top, bounds.Bottom - cropHeight);

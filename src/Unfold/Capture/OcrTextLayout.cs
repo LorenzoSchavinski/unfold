@@ -10,6 +10,15 @@ internal static class OcrTextLayout
     internal const int ContextWidth = 560;
     internal const int ContextHeight = 220;
 
+    internal static (int Width, int Height) GetHoverCropSize(
+        int monitorWidth, int monitorHeight, int boundsWidth, int boundsHeight, int maxOcrDimension)
+    {
+        int effectiveWidth = monitorHeight > 0 ? Math.Min(monitorWidth, monitorHeight * 2) : monitorWidth;
+        int width = Math.Min(Math.Max(ContextWidth, effectiveWidth / 2), Math.Min(boundsWidth, maxOcrDimension));
+        int height = Math.Min(Math.Max(ContextHeight, effectiveWidth / 10), Math.Min(boundsHeight, maxOcrDimension));
+        return (Math.Max(1, width), Math.Max(1, height));
+    }
+
     // Maps a horizontal fraction of a word box to the UTF-16 start of the rune under it, weighting runes by visual
     // width so wide glyphs in mixed words such as "愛love" do not shift the offset. Never lands on a low surrogate.
     public static int GetRuneStartAtFraction(string text, double fraction)
