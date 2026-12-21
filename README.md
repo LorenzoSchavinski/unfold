@@ -73,7 +73,7 @@ JMdict and KANJIDIC2 by [EDRDG](https://www.edrdg.org/edrdg/licence.html) and en
 <details>
 <summary>Build from source</summary>
 
-On Windows with the .NET 9 SDK, run this from the repository root.
+On Windows with the .NET 10 SDK, run this from the repository root.
 
 ```powershell
 dotnet run --project src/Unfold
